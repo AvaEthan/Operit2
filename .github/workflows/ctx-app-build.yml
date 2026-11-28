@@ -204,7 +204,7 @@ jobs:
           if ($version.Count -ne 1) {
             throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
           }
-          python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --application-id app.operit.test --enforce-lockfile
+          python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --application-id app.operit.test --enforce-lockfile --without-llama --without-mnn
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
