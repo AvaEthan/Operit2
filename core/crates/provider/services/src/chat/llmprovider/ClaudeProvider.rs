@@ -305,7 +305,10 @@ impl ClaudeProvider {
         }
     }
 
-    /// Adds the same three stable breakpoints as Kotlin, without replacing caller policies.
+    /// Adds tools/system/last-message breakpoints plus a rolling anchor on the
+    /// previous turn, keeping Anthropic's four-breakpoint budget. The rolling
+    /// anchor preserves the cached prefix while the newest turn is still being
+    /// written, without replacing caller policies.
     pub fn apply_stable_cache_breakpoints(&self, request_object: &mut Map<String, Value>) {
         for field in ["tools", "system"] {
             if let Some(block) = request_object
@@ -323,6 +326,7 @@ impl ClaudeProvider {
             .get_mut("messages")
             .and_then(Value::as_array_mut)
         {
+            let mut marked = 0usize;
             for message in messages.iter_mut().rev() {
                 let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
                     continue;
@@ -331,7 +335,10 @@ impl ClaudeProvider {
                     block
                         .entry("cache_control")
                         .or_insert_with(|| self.cache_control_object());
-                    break;
+                    marked += 1;
+                    if marked == 2 {
+                        break;
+                    }
                 }
             }
         }

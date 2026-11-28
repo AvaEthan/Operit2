@@ -52,9 +52,9 @@ fn cache_count(value: &Value) -> usize {
 }
 
 #[test]
-fn breakpoints_match_kotlin_tools_system_and_last_message_block() {
+fn breakpoints_match_tools_system_last_message_and_rolling_anchor() {
     let body = provider(false).create_request_body(&request()).unwrap();
-    assert_eq!(cache_count(&body), 3);
+    assert_eq!(cache_count(&body), 4);
     assert!(body["tools"][0].get("cache_control").is_none());
     assert_eq!(
         body["tools"][1]["cache_control"],
@@ -68,7 +68,10 @@ fn breakpoints_match_kotlin_tools_system_and_last_message_block() {
     );
     let messages = body["messages"].as_array().unwrap();
     assert!(messages[0]["content"][0].get("cache_control").is_none());
-    assert!(messages[1]["content"][0].get("cache_control").is_none());
+    assert_eq!(
+        messages[1]["content"][0]["cache_control"],
+        json!({"type":"ephemeral"})
+    );
     assert_eq!(
         messages[2]["content"][0]["cache_control"],
         json!({"type":"ephemeral"})
@@ -76,7 +79,7 @@ fn breakpoints_match_kotlin_tools_system_and_last_message_block() {
 }
 
 #[test]
-fn one_hour_ttl_is_applied_at_all_three_breakpoints_for_both_stream_modes() {
+fn one_hour_ttl_is_applied_at_all_four_breakpoints_for_both_stream_modes() {
     for stream in [false, true] {
         let mut request = request();
         request.stream = stream;
@@ -84,6 +87,7 @@ fn one_hour_ttl_is_applied_at_all_three_breakpoints_for_both_stream_modes() {
         let expected = json!({"type":"ephemeral", "ttl":"1h"});
         assert_eq!(body["tools"][1]["cache_control"], expected);
         assert_eq!(body["system"][0]["cache_control"], expected);
+        assert_eq!(body["messages"][1]["content"][0]["cache_control"], expected);
         assert_eq!(body["messages"][2]["content"][0]["cache_control"], expected);
     }
 }
@@ -117,9 +121,57 @@ fn final_block_search_skips_empty_or_non_object_content_and_is_not_user_specific
         object["messages"][1]["content"][0]["cache_control"],
         json!({"type":"ephemeral"})
     );
+    assert_eq!(
+        object["messages"][0]["content"][0]["cache_control"],
+        json!({"type":"ephemeral"})
+    );
+}
+
+#[test]
+fn rolling_anchor_skips_trailing_non_object_messages_and_stays_within_budget() {
+    let mut object = json!({"messages":[
+        {"role":"user","content":[{"type":"text","text":"first"}]},
+        {"role":"assistant","content":[{"type":"text","text":"answer"}]},
+        {"role":"user","content":[{"type":"text","text":"second"}]},
+        {"role":"user","content":[]},
+        {"role":"user","content":"not an array"}
+    ]})
+    .as_object()
+    .unwrap()
+    .clone();
+    provider(false).apply_stable_cache_breakpoints(&mut object);
+    assert_eq!(
+        object["messages"][2]["content"][0]["cache_control"],
+        json!({"type":"ephemeral"})
+    );
+    assert_eq!(
+        object["messages"][1]["content"][0]["cache_control"],
+        json!({"type":"ephemeral"})
+    );
     assert!(object["messages"][0]["content"][0]
         .get("cache_control")
         .is_none());
+    assert_eq!(cache_count(&Value::Object(object)), 2);
+}
+
+#[test]
+fn rolling_anchor_preserves_caller_policy_on_previous_turn() {
+    let mut object = json!({"messages":[
+        {"role":"assistant","content":[{"type":"text","text":"answer","cache_control":{"type":"ephemeral","ttl":"5m"}}]},
+        {"role":"user","content":[{"type":"text","text":"last"}]}
+    ]})
+    .as_object()
+    .unwrap()
+    .clone();
+    let expected = {
+        let mut expected = object.clone();
+        expected["messages"][0]["content"][0]["cache_control"] = json!({"type":"ephemeral","ttl":"5m"});
+        expected["messages"][1]["content"][0]["cache_control"] = json!({"type":"ephemeral","ttl":"1h"});
+        expected
+    };
+    provider(true).apply_stable_cache_breakpoints(&mut object);
+    provider(true).apply_stable_cache_breakpoints(&mut object);
+    assert_eq!(object, expected);
 }
 
 #[test]

@@ -62,7 +62,9 @@ impl std::ops::DerefMut for LockedConnection<'_> {
 impl SqliteStore {
     /// Locks the currently open database connection.
     fn lockedConnection(&self) -> Result<LockedConnection<'_>, SqliteStoreError> {
-        let guard = self.connection.lock().map_err(|_| SqliteStoreError::MutexPoisoned)?;
+        // Self-heal: a panic while holding the lock must not permanently disable
+        // every database operation (this silently broke manual backups in the field).
+        let guard = self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if guard.is_none() {
             return Err(SqliteStoreError::Message("SQLite database is closed".into()));
         }
@@ -101,7 +103,7 @@ impl SqliteStore {
 
     /// Closes SQLite while copying its file and reopens the same shared connection afterward.
     pub fn withDatabaseFile<T>(&self, copy: impl FnOnce() -> Result<T, SqliteStoreError>) -> Result<T, SqliteStoreError> {
-        let mut guard = self.connection.lock().map_err(|_| SqliteStoreError::MutexPoisoned)?;
+        let mut guard = self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if guard.is_none() {
             return Err(SqliteStoreError::Message("SQLite database is closed".into()));
         }
@@ -189,7 +191,7 @@ impl SqliteStore {
         let mut observers = self
             .observers
             .lock()
-            .map_err(|_| SqliteStoreError::ObserverMutexPoisoned)?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         observers.push(Arc::new(observer));
         Ok(())
     }
@@ -200,7 +202,7 @@ impl SqliteStore {
         let observers = self
             .observers
             .lock()
-            .map_err(|_| SqliteStoreError::ObserverMutexPoisoned)?
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         for observer in observers {
             observer(self)?;
@@ -650,5 +652,50 @@ mod transaction_lifecycle_tests {
         assert_eq!(store.transaction(|_| Ok(7)).unwrap(), 7);
         let state = state.lock().unwrap();
         assert_eq!((state.commits, state.rollbacks), (1, 0));
+    }
+
+    /// A panic while holding the connection lock must not disable later operations forever.
+    #[test]
+    fn poisoned_connection_mutex_self_heals() {
+        let (store, _state) = lifecycleStore(false);
+        let connection = store.connection.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = connection.lock().unwrap();
+            panic!("inject connection mutex poisoning");
+        }));
+        assert!(store.connection.is_poisoned());
+        // The lifecycle host rejects plain execute with a Host error; receiving that
+        // error (instead of MutexPoisoned) proves the lock was recovered.
+        let error = store.execute("SELECT 1", Vec::new()).unwrap_err();
+        assert!(matches!(error, SqliteStoreError::Host(_)));
+    }
+
+    /// Backup's withDatabaseFile path must also survive a poisoned connection lock.
+    #[test]
+    fn poisoned_connection_mutex_does_not_block_with_database_file() {
+        let (store, _state) = lifecycleStore(false);
+        let connection = store.connection.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = connection.lock().unwrap();
+            panic!("inject connection mutex poisoning");
+        }));
+        // The lifecycle host's execute rejects the reopen PRAGMA, so a Host error
+        // (not MutexPoisoned) proves withDatabaseFile got past the poisoned lock.
+        let error = store.withDatabaseFile(|| Ok(())).unwrap_err();
+        assert!(matches!(error, SqliteStoreError::Host(_)));
+    }
+
+    /// Observer registration and notification must survive a poisoned observer lock.
+    #[test]
+    fn poisoned_observer_mutex_self_heals() {
+        let (store, _state) = lifecycleStore(false);
+        let observers = store.observers.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = observers.lock().unwrap();
+            panic!("inject observer mutex poisoning");
+        }));
+        assert!(store.observers.is_poisoned());
+        store.addInvalidationObserver(|_| Ok(())).unwrap();
+        store.notifyInvalidated().unwrap();
     }
 }

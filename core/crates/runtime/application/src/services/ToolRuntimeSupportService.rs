@@ -1132,7 +1132,11 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                         outputTokens,
                         cachedInputTokens,
                     )
-                    .map_err(|error| error.to_string())?;
+                    // Usage bookkeeping must never abort a completed response: a DB
+                    // failure here previously poisoned the shared connection mutex.
+                    .unwrap_or_else(|error| {
+                        eprintln!("usage token update failed (non-fatal): {error}");
+                    });
                 let totalDurationMs = (completedAtMs - startedAtMs).max(0);
                 let waitDurationMs = firstOutputAtMs
                     .map(|first| (first - startedAtMs).max(0))
@@ -1154,7 +1158,7 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                     ),
                     None => (0.0, String::new()),
                 };
-                operit_store::repository::UsageStatisticsStore::UsageStatisticsStore::new()
+                let _ = operit_store::repository::UsageStatisticsStore::UsageStatisticsStore::new()
                     .recordProviderModelRequestDetailed(
                         operit_store::repository::UsageStatisticsStore::UsageRequestCapture {
                             providerModel,
@@ -1181,7 +1185,9 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                             stream: false,
                         },
                     )
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| {
+                        eprintln!("usage request record failed (non-fatal): {error}");
+                    });
             }
             Ok(output)
         })
