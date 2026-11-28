@@ -13,7 +13,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android:
@@ -213,3 +213,13 @@ jobs:
           path: tools/release/dist/operit2-app-android-arm64-v8a-*.apk
           if-no-files-found: error
           retention-days: 14
+
+      # Prerelease assets are mirror-friendly (gh proxies) and need no expiring Azure links.
+      - name: Publish APK as prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "ctx-$($env:GITHUB_SHA.Substring(0, 8))"
+          $apk = Get-ChildItem tools/release/dist/operit2-app-android-arm64-v8a-*.apk | Select-Object -First 1
+          gh release create $tag $apk.FullName --prerelease --title "ctx iteration $tag" --notes "Auto build from $env:GITHUB_SHA (build/ctx-window-v4.1). Test package; no local inference engines."
