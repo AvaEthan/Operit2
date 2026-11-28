@@ -1500,6 +1500,42 @@ fn createUsageResetTable(store: &SqliteStore) -> Result<(), SqliteStoreError> {
 /// Adds a durable reset boundary without rewriting existing telemetry.
 fn MIGRATION_31_32(database: &AppDatabase) -> Result<(), SqliteStoreError> {
     database.store.transaction(|transaction| {
+        // Legacy test builds stamped user_version=31 with the blob-table migration
+        // before upstream claimed 30->31 for the usage columns, so those databases
+        // reach this step without the new columns. Re-apply the additive column
+        // DDL idempotently; databases migrated by upstream skip every ALTER.
+        let rows = transaction.queryRows("PRAGMA table_info(\"usage_request_records\")", Vec::new())?;
+        let existing: std::collections::HashSet<String> = rows
+            .into_iter()
+            .map(|row| row.get::<_, String>("name"))
+            .collect::<Result<_, _>>()?;
+        for (column, ddl) in [
+            ("cacheWriteTokens", "ALTER TABLE usage_request_records ADD COLUMN cacheWriteTokens INTEGER NOT NULL DEFAULT 0"),
+            ("reasoningTokens", "ALTER TABLE usage_request_records ADD COLUMN reasoningTokens INTEGER NOT NULL DEFAULT 0"),
+            ("waitDurationMs", "ALTER TABLE usage_request_records ADD COLUMN waitDurationMs INTEGER NOT NULL DEFAULT 0"),
+            ("outputDurationMs", "ALTER TABLE usage_request_records ADD COLUMN outputDurationMs INTEGER NOT NULL DEFAULT 0"),
+            ("totalDurationMs", "ALTER TABLE usage_request_records ADD COLUMN totalDurationMs INTEGER NOT NULL DEFAULT 0"),
+            ("status", "ALTER TABLE usage_request_records ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'"),
+            ("originNodeId", "ALTER TABLE usage_request_records ADD COLUMN originNodeId TEXT NOT NULL DEFAULT ''"),
+            ("providerId", "ALTER TABLE usage_request_records ADD COLUMN providerId TEXT NOT NULL DEFAULT ''"),
+            ("keyId", "ALTER TABLE usage_request_records ADD COLUMN keyId TEXT NOT NULL DEFAULT ''"),
+            ("keyFingerprint", "ALTER TABLE usage_request_records ADD COLUMN keyFingerprint TEXT NOT NULL DEFAULT ''"),
+            ("estimatedCost", "ALTER TABLE usage_request_records ADD COLUMN estimatedCost REAL NOT NULL DEFAULT 0.0"),
+            ("currency", "ALTER TABLE usage_request_records ADD COLUMN currency TEXT NOT NULL DEFAULT ''"),
+            ("stream", "ALTER TABLE usage_request_records ADD COLUMN stream INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !existing.contains(column) {
+                transaction.execute(ddl, Vec::new())?;
+            }
+        }
+        transaction.execute(
+            "CREATE INDEX IF NOT EXISTS index_usage_request_records_originNodeId ON usage_request_records(originNodeId)",
+            Vec::new(),
+        )?;
+        transaction.execute(
+            "CREATE INDEX IF NOT EXISTS index_usage_request_records_providerId ON usage_request_records(providerId)",
+            Vec::new(),
+        )?;
         transaction.execute("CREATE TABLE IF NOT EXISTS usage_reset_watermark (id INTEGER PRIMARY KEY CHECK(id = 1), beforeMs INTEGER NOT NULL)", sqliteParams![])?;
         transaction.execute("PRAGMA user_version = 32", sqliteParams![])?;
         Ok(())

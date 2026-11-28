@@ -434,6 +434,60 @@ fn version32_upgrade_adds_empty_tool_result_blob_tables_without_changing_records
     assert!(database.store.queryRows("PRAGMA foreign_key_check", Vec::new()).unwrap().is_empty());
 }
 
+/// Legacy test builds stamped version 31 with the blob tables before upstream
+/// claimed 30->31 for usage columns; 31_32 must backfill them without data loss.
+#[test]
+fn legacy_version31_blob_stamp_gets_usage_columns_backfilled() {
+    let _guard = DATABASE_MUTEX.lock().unwrap();
+    let (_, database) = version27Database("database-legacy-v31-blob-stamp");
+    MIGRATION_27_28(&database).unwrap();
+    MIGRATION_28_29(&database).unwrap();
+    MIGRATION_29_30(&database).unwrap();
+    // Reproduce the legacy test-build state: blob tables exist, usage columns do not,
+    // and user_version was stamped 31 by the old blob migration.
+    database.store.execute(
+        r#"CREATE TABLE IF NOT EXISTS tool_result_blobs (
+            chatId TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            bytes INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            PRIMARY KEY(chatId, hash)
+        )"#,
+        Vec::new(),
+    ).unwrap();
+    database.store.execute(
+        r#"CREATE TABLE IF NOT EXISTS pending_tool_result_blobs (
+            chatId TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            participantId TEXT,
+            participantKey TEXT NOT NULL,
+            extensionOwner TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY(chatId, hash, participantKey, extensionOwner)
+        )"#,
+        Vec::new(),
+    ).unwrap();
+    database.store.execute("PRAGMA user_version = 31", Vec::new()).unwrap();
+
+    MIGRATION_31_32(&database).unwrap();
+
+    let columns: std::collections::HashSet<String> = database
+        .store
+        .queryRows("PRAGMA table_info(\"usage_request_records\")", Vec::new())
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get::<_, String>("name").unwrap())
+        .collect();
+    for required in ["cacheWriteTokens", "reasoningTokens", "status", "stream", "estimatedCost"] {
+        assert!(columns.contains(required), "backfilled column missing: {required}");
+    }
+
+    MIGRATION_32_33(&database).unwrap();
+    assert_eq!(database.store.getUserVersion().unwrap(), 33);
+    assert!(database.store.queryRows("PRAGMA foreign_key_check", Vec::new()).unwrap().is_empty());
+}
+
 #[test]
 fn fresh_and_migrated_current_version_have_identical_schema() {
     let _guard = DATABASE_MUTEX.lock().unwrap();
