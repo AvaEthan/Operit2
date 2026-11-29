@@ -58,17 +58,28 @@ jobs:
         run: |
           run_test() {
             local package="$1" filter="$2" log
+            shift 2
             log=$(mktemp)
-            cargo test --locked --manifest-path core/Cargo.toml -p "$package" --lib "$filter" 2>&1 | tee "$log"
-            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+            echo "::group::$package / $filter"
+            if ! cargo test --locked --manifest-path core/Cargo.toml -p "$package" "$@" "$filter" 2>&1 | tee "$log"; then
+              echo '::endgroup::'
+              echo "::error::$package / $filter failed to compile or run"
+              return 1
+            fi
+            echo '::endgroup::'
+            if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"; then
+              echo "::error::No passing test matched $package / $filter"
+              return 1
+            fi
           }
-          run_test operit-runtime deadline_drops_only_the_stalled_concurrent_hook
-          run_test operit-runtime before_hook_policy_denial_is_not_swallowed
-          run_test operit-js-bridge before_hook_deadline_does_not_wait_for_occupied_js_mailbox
-          run_test operit-js-bridge before_hook_timeout_does_not_cancel_an_unrelated_ordinary_await
-          run_test operit-tools before_hook_timeout_keeps_owner_and_stage_without_a_frontend
-          run_test operit-tools read_only_builtins_enter_batch_without_waiting_for_predecessors
-          run_test operit-tools ai_tool_batch_keeps_repeated_calls_serial_and_ordered
+          run_test operit-runtime deadline_drops_only_the_stalled_concurrent_hook --lib
+          run_test operit-runtime before_hook_policy_denial_is_not_swallowed --lib
+          run_test operit-runtime automatic_summary_tests --lib
+          run_test operit-js-bridge before_hook_deadline_does_not_wait_for_occupied_js_mailbox --lib
+          run_test operit-js-bridge before_hook_timeout_does_not_cancel_an_unrelated_ordinary_await --lib
+          run_test operit-tools before_hook_timeout_keeps_owner_and_stage_without_a_frontend --lib
+          run_test operit-tools read_only_builtins_enter_batch_without_waiting_for_predecessors --lib
+          run_test operit-tools ai_tool_batch_keeps_repeated_calls_serial_and_ordered --lib
       - name: Parse all bundled packages with the production loader
         run: .venv/bin/python plugins/tools/sync_plugin_packages.py --source runtime --no-hot-reload
 
@@ -284,8 +295,8 @@ jobs:
           $title = "ctx iteration $tag"
           $notes = "Auto build from $env:GITHUB_SHA ($env:GITHUB_REF_NAME). Test package; no local inference engines."
           if ($env:GITHUB_REF_NAME -eq 'build/toolpkg-parallel-stall') {
-            $title = "并行卡顿修复测试包 ($tag)"
-            $notes = "Android arm64-v8a 签名测试包 (app.operit.test)，提交 $env:GITHUB_SHA。Core 定向回归已通过；实机并发仍待验收。不含本地推理引擎。"
+            $title = "并行卡顿与重复压缩修复测试包 ($tag)"
+            $notes = "Android arm64-v8a 签名测试包 (app.operit.test)，提交 $env:GITHUB_SHA。包含工具并行卡顿修复，以及已有新摘要且窗口复核低于阈值时跳过重复压缩。Core 定向回归已通过；实机仍待验收。不含本地推理引擎。"
           }
           gh release create $tag $apk.FullName --target $env:GITHUB_SHA --prerelease --title $title --notes $notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
