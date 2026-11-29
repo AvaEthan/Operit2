@@ -16,7 +16,65 @@ permissions:
   contents: write
 
 jobs:
+  core-regression:
+    if: github.ref == 'refs/heads/build/toolpkg-parallel-stall'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -Awarnings
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.10
+          actions-cache-folder: emsdk-cache
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core -> target
+          key: toolpkg-parallel-regression
+      - name: Prepare plugin build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libclang-dev
+          python -m venv .venv
+          npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
+          corepack enable
+      - name: Core regression tests
+        shell: bash
+        run: |
+          run_test() {
+            local package="$1" filter="$2" log
+            log=$(mktemp)
+            cargo test --locked --manifest-path core/Cargo.toml -p "$package" --lib "$filter" 2>&1 | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          }
+          run_test operit-runtime deadline_drops_only_the_stalled_concurrent_hook
+          run_test operit-runtime before_hook_policy_denial_is_not_swallowed
+          run_test operit-js-bridge before_hook_deadline_does_not_wait_for_occupied_js_mailbox
+          run_test operit-js-bridge before_hook_timeout_does_not_cancel_an_unrelated_ordinary_await
+          run_test operit-tools before_hook_timeout_keeps_owner_and_stage_without_a_frontend
+          run_test operit-tools read_only_builtins_enter_batch_without_waiting_for_predecessors
+          run_test operit-tools ai_tool_batch_keeps_repeated_calls_serial_and_ordered
+      - name: Parse all bundled packages with the production loader
+        run: .venv/bin/python plugins/tools/sync_plugin_packages.py --source runtime --no-hot-reload
+
   build-android:
+    needs: core-regression
+    if: ${{ !cancelled() && (needs.core-regression.result == 'success' || github.ref != 'refs/heads/build/toolpkg-parallel-stall' && needs.core-regression.result == 'skipped') }}
     runs-on: windows-2025
     timeout-minutes: 120
     env:
@@ -222,4 +280,12 @@ jobs:
         run: |
           $tag = "ctx-$($env:GITHUB_SHA.Substring(0, 8))"
           $apk = Get-ChildItem tools/release/dist/operit2-app-android-arm64-v8a-*.apk | Select-Object -First 1
-          gh release create $tag $apk.FullName --prerelease --title "ctx iteration $tag" --notes "Auto build from $env:GITHUB_SHA (build/ctx-window-v4.1). Test package; no local inference engines."
+          if (-not $apk) { throw "Signed APK not found" }
+          $title = "ctx iteration $tag"
+          $notes = "Auto build from $env:GITHUB_SHA ($env:GITHUB_REF_NAME). Test package; no local inference engines."
+          if ($env:GITHUB_REF_NAME -eq 'build/toolpkg-parallel-stall') {
+            $title = "并行卡顿修复测试包 ($tag)"
+            $notes = "Android arm64-v8a 签名测试包 (app.operit.test)，提交 $env:GITHUB_SHA。Core 定向回归已通过；实机并发仍待验收。不含本地推理引擎。"
+          }
+          gh release create $tag $apk.FullName --target $env:GITHUB_SHA --prerelease --title $title --notes $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
