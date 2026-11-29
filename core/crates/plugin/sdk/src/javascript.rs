@@ -467,7 +467,7 @@ pub trait JsExecutionProvider: Send + Sync {
         &self,
         execution_host: Arc<dyn JsExecutionHost>,
         context: ToolPkgExecutionContext,
-    ) -> JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>>;
+    ) -> JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>>;
 
     /// Creates one package executor bound to caller-owned runtime contracts.
     fn create_package_executor(

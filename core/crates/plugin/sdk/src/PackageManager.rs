@@ -597,7 +597,7 @@ mod tests {
         #[allow(non_snake_case)]
         fn acquireToolPkgExecutionEngine(
             &self, context: ToolPkgExecutionContext,
-        ) -> crate::javascript::JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>> {
+        ) -> crate::javascript::JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
             let result = self.createToolPkgExecutionEngine(context);
             Box::pin(async move { result })
         }

@@ -227,7 +227,7 @@ impl operit_plugin_sdk::javascript::JsExecutionProvider for TestPackageProvider 
     }
     fn acquire_toolpkg_execution_engine(&self, host: Arc<dyn operit_plugin_sdk::javascript::JsExecutionHost>,
         context: ToolPkgExecutionContext)
-        -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<Arc<dyn operit_plugin_sdk::javascript::JsExecutionEngine>, String>> {
+        -> operit_plugin_sdk::javascript::JsExecutionCompletion<Result<Arc<dyn operit_plugin_sdk::javascript::JsExecutionEngine>, String>> {
         self.inner.acquire_toolpkg_execution_engine(host, context)
     }
     fn create_package_executor(&self, runtime: Arc<dyn operit_plugin_sdk::javascript::JsPackageRuntime>,

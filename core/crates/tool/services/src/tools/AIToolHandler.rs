@@ -2294,7 +2294,7 @@ mod tests {
         fn acquire_toolpkg_execution_engine(&self,
             host: Arc<dyn operit_plugin_sdk::javascript::JsExecutionHost>,
             context: operit_plugin_sdk::javascript::ToolPkgExecutionContext,
-        ) -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<Arc<dyn operit_plugin_sdk::javascript::JsExecutionEngine>, String>> {
+        ) -> operit_plugin_sdk::javascript::JsExecutionCompletion<Result<Arc<dyn operit_plugin_sdk::javascript::JsExecutionEngine>, String>> {
             self.inner.acquire_toolpkg_execution_engine(host, context)
         }
 

@@ -901,37 +901,38 @@ impl PreparedJsEngine {
     ) -> Result<JsEngine, String> {
         context.validate()?;
         let host = executionHost.for_toolpkg_execution_context(&context)?;
-        let engine = &mut self.engine;
+        let worker = &mut self.engine.worker;
         let boundHost = host.clone();
-        engine
-            .worker
-            .runtimeHost
-            .executeHostJavaScriptRuntimeStateAsyncTask(
-                engine.worker.stateHandle,
-                HostJavaScriptExecutionInterrupt::unlimited(),
-                Box::new(move |state, _interrupt| {
-                    Box::pin(async move {
-                        let state = state.downcast_mut::<JsEngineState>().ok_or_else(|| {
-                            HostError::new("JavaScript runtime state type does not match")
-                        })?;
-                        state
-                            .packageBinding
-                            .set(JsPackageBinding {
+        // Keep the affine state task on its Host. Only the binding result crosses back.
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        worker.runtimeHost.enqueueHostJavaScriptRuntimeStateTask(
+            worker.stateHandle,
+            HostJavaScriptExecutionInterrupt::unlimited(),
+            Box::new(move |state, _interrupt| {
+                Box::pin(async move {
+                    if !sender.is_closed() {
+                        let result = (|| {
+                            let state = state.downcast_mut::<JsEngineState>().ok_or_else(|| {
+                                HostError::new("JavaScript runtime state type does not match")
+                            })?;
+                            state.packageBinding.set(JsPackageBinding {
                                 executionHost: boundHost.clone(),
                                 context: context.clone(),
-                            })
-                            .map_err(|_| {
-                                HostError::new("ToolPkg execution context is already bound")
-                            })?;
-                        state.executionHost = Some(boundHost);
-                        state.toolPkgContext = Some(context);
-                        Ok(Box::new(()) as HostJavaScriptRuntimeStateOutput)
-                    })
-                }),
-            )
-            .await
+                            }).map_err(|_| HostError::new("ToolPkg execution context is already bound"))?;
+                            state.executionHost = Some(boundHost);
+                            state.toolPkgContext = Some(context);
+                            Ok::<(), HostError>(())
+                        })();
+                        let _ = sender.send(result);
+                    }
+                    Ok(Box::new(()) as HostJavaScriptRuntimeStateOutput)
+                })
+            }),
+        ).map_err(|error| error.to_string())?;
+        receiver.await
+            .map_err(|_| "JavaScript runtime state worker disconnected during ToolPkg binding".to_string())?
             .map_err(|error| error.to_string())?;
-        engine.worker.executionHost = Some(host);
+        worker.executionHost = Some(host);
         Ok(self.engine)
     }
 }

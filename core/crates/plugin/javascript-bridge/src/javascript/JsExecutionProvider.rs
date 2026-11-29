@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use operit_plugin_sdk::javascript::{
-    JsExecutionEngine, JsExecutionFuture, JsExecutionHost, JsExecutionProvider, JsPackageExecutor,
+    JsExecutionEngine, JsExecutionCompletion, JsExecutionHost, JsExecutionProvider, JsPackageExecutor,
     JsPackageRuntime, ToolPkgExecutionContext,
 };
 use operit_plugin_sdk::toolpkg::ToolPkgManager::ToolPkgExecutionEngineFactory;
@@ -79,7 +79,7 @@ impl ToolPkgExecutionEngineFactory for HostJsExecutionEngineFactory {
     fn acquireToolPkgExecutionEngine(
         &self,
         context: ToolPkgExecutionContext,
-    ) -> JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>> {
+    ) -> JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
         acquirePreparedEngine(
             self.prepared_engines.clone(),
             self.execution_host.clone(),
@@ -115,7 +115,7 @@ impl JsExecutionProvider for HostJsExecutionProvider {
         &self,
         execution_host: Arc<dyn JsExecutionHost>,
         context: ToolPkgExecutionContext,
-    ) -> JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>> {
+    ) -> JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
         acquirePreparedEngine(self.prepared_engines.clone(), execution_host, context)
     }
 
@@ -141,7 +141,7 @@ fn acquirePreparedEngine(
     pool: Arc<PreparedEnginePool<PreparedJsEngine>>,
     host: Arc<dyn JsExecutionHost>,
     context: ToolPkgExecutionContext,
-) -> JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>> {
+) -> JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
     Box::pin(async move {
         context.validate()?;
         let engine = pool

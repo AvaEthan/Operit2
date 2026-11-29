@@ -163,7 +163,7 @@ impl ToolPkgExecutionEngineFactory for RuntimeToolPkgExecutionEngineFactory {
     fn acquireToolPkgExecutionEngine(
         &self,
         context: ToolPkgExecutionContext,
-    ) -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>>
+    ) -> operit_plugin_sdk::javascript::JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>>
     {
         self.jsExecutionProvider
             .acquire_toolpkg_execution_engine(Arc::new(self.toolHandler.clone()), context)

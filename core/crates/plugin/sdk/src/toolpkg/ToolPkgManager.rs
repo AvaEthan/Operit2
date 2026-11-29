@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use operit_vfs::VisualFileSystem::VisualFileSystem;
 use serde_json::Value;
 
-use crate::javascript::{JsExecutionFuture, JsExecutionEngine, ToolPkgExecutionContext, ToolPkgTextResourceHost};
+use crate::javascript::{JsExecutionCompletion, JsExecutionEngine, ToolPkgExecutionContext, ToolPkgTextResourceHost};
 use crate::package::ToolPackage;
 use crate::toolpkg::ToolPkgHooks::{ToolPkgHookDispatcher, ToolPkgHookInvocation};
 use crate::toolpkg::ToolPkgParser::{
@@ -40,12 +40,12 @@ pub trait ToolPkgExecutionEngineFactory: Send + Sync {
         context: ToolPkgExecutionContext,
     ) -> Result<Arc<dyn JsExecutionEngine>, String>;
 
-    /// Acquires an isolated prepared engine for a package through asynchronous scheduling.
+    /// Acquires a prepared engine through the Host; only the completion must be `Send`.
     #[allow(non_snake_case)]
     fn acquireToolPkgExecutionEngine(
         &self,
         context: ToolPkgExecutionContext,
-    ) -> JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>>;
+    ) -> JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>>;
 }
 
 /// Resolves embedded ToolPkg archive bytes owned by the embedding application.
@@ -1663,7 +1663,7 @@ mod tests {
         #[allow(non_snake_case)]
         fn acquireToolPkgExecutionEngine(
             &self, context: ToolPkgExecutionContext,
-        ) -> crate::javascript::JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>> {
+        ) -> crate::javascript::JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
             let result = self.createToolPkgExecutionEngine(context);
             Box::pin(async move { result })
         }
@@ -2464,8 +2464,10 @@ mod tests {
         fn wake(self: Arc<Self>) {}
     }
 
-    /// Polls the recording factory's immediate asynchronous acquisition exactly once.
-    fn finishImmediateAcquisition(future: impl std::future::Future<Output = Result<(), String>>) -> Result<(), String> {
+    /// Checks that acquisition is `Send` and polls the recording factory once.
+    fn finishImmediateAcquisition(
+        future: impl std::future::Future<Output = Result<(), String>> + Send,
+    ) -> Result<(), String> {
         let waker = std::task::Waker::from(Arc::new(AcquisitionTestWaker));
         let mut context = std::task::Context::from_waker(&waker);
         let mut future = std::pin::pin!(future);
