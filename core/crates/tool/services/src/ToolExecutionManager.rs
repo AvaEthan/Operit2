@@ -334,10 +334,22 @@ pub enum ToolExecutionPolicy {
     Direct,
 }
 
+/// Built-in tools whose effects are strictly read-only: safe to run without a
+/// batch position because they cannot observe or mutate another call's writes.
+/// Package tools (qualified names) never qualify: their effects are undeclared.
+const READ_ONLY_BATCH_BYPASS: &[&str] = &[
+    "read_file", "read_file_part", "list_files", "find_files", "grep_code", "file_info",
+];
+
 impl ToolExecutionManager {
     /// Reserves a position only for an outer AI invocation in the currently scoped batch.
     pub(crate) fn reserveBatchTurn() -> Option<ToolBatchTurn> {
         TOOL_BATCH_SEQUENCE.try_with(ToolBatchSequence::reserve).ok()
+    }
+
+    /// Read-only builtins skip batch ordering: they commute with every other call.
+    pub(crate) fn isReadOnlyBatchBypass(toolName: &str) -> bool {
+        READ_ONLY_BATCH_BYPASS.contains(&toolName)
     }
 
     /// Returns the native context captured for the current invocation and its awaited hooks.
@@ -453,6 +465,13 @@ impl ToolExecutionManager {
             operit_util::AppLogger::VERBOSE_LEVEL_3,
         );
         toolHandler.registerDefaultTools();
+        // H1: read-only builtins commute with every other call, so consecutive
+        // read-only runs are dispatched together; FuturesOrdered keeps result
+        // order identical to request order. Non-read runs still await serially
+        // and drain pending reads first, preserving read/write ordering.
+        use futures_util::stream::{FuturesOrdered, StreamExt};
+        type InvocationOutcome = Result<(String, ToolInvocation, Vec<ToolResult>), String>;
+        let mut pendingReads: FuturesOrdered<futures_util::future::BoxFuture<'_, InvocationOutcome>> = FuturesOrdered::new();
         for invocation in invocations.iter().cloned() {
             let displayToolName = Self::resolveDisplayToolName(&invocation.tool);
             AppLogger::trace_detail(
@@ -464,43 +483,30 @@ impl ToolExecutionManager {
                     invocation.rawText.len()
                 ),
             );
-            let collected = toolHandler
-                .executeToolInvocation(
-                    &ToolCall::from(&invocation.tool),
-                    ToolExecutionPolicy::Ai { exposure: toolExposureMode.clone() },
-                )
-                .await?;
-            AppLogger::v_with_level(
-                TAG,
-                &format!(
-                    "tool.execution.raw_results tool={} rawResultCount={}",
-                    displayToolName,
-                    collected.len()
-                ),
-                operit_util::AppLogger::VERBOSE_LEVEL_3,
-            );
-            {
-                let last = collected.last().expect("collected not empty");
-                let finalResult = Self::combineInvocationResults(&displayToolName, &collected, false);
-                let modelResult = Self::combineInvocationResults(&displayToolName, &collected, true);
-                if let Some(intent) = Self::routeChangeIntentForResult(&invocation.tool, last) {
-                    routeChangeIntent = Some(intent);
+            let readOnly = Self::isReadOnlyBatchBypass(&displayToolName);
+            if !readOnly {
+                while let Some(entry) = pendingReads.next().await {
+                    Self::collectInvocationOutcome(entry?, &toolHandler, &mut routeChangeIntent, &mut displays, &mut results, &mut modelResults);
                 }
-                AppLogger::v_with_level(
-                    TAG,
-                    &format!(
-                        "tool.execution.complete tool={} success={} rawResultCount={} combinedBytes={}",
-                        displayToolName,
-                        finalResult.success,
-                        collected.len(),
-                        finalResult.result.toString().len()
-                    ),
-                    operit_util::AppLogger::VERBOSE_LEVEL_3,
-                );
-                displays.push(toolHandler.toolDisplayDeclaration(&displayToolName));
-                results.push(finalResult);
-                modelResults.push(modelResult);
             }
+            let handler = toolHandler.clone();
+            let exposure = toolExposureMode.clone();
+            let call = ToolCall::from(&invocation.tool);
+            let run = async move {
+                let collected = handler
+                    .executeToolInvocation(&call, ToolExecutionPolicy::Ai { exposure })
+                    .await?;
+                Ok((displayToolName, invocation, collected))
+            };
+            if readOnly {
+                pendingReads.push_back(run.boxed());
+            } else {
+                let entry = run.boxed().await?;
+                Self::collectInvocationOutcome(entry, &toolHandler, &mut routeChangeIntent, &mut displays, &mut results, &mut modelResults);
+            }
+        }
+        while let Some(entry) = pendingReads.next().await {
+            Self::collectInvocationOutcome(entry?, &toolHandler, &mut routeChangeIntent, &mut displays, &mut results, &mut modelResults);
         }
 
         let blobHashes: Vec<Option<String>> = if let Some(chatId) = callerChatId.as_deref() {
@@ -576,6 +582,49 @@ impl ToolExecutionManager {
             }).collect::<Vec<_>>().join("\n").trim().to_string())
         };
         ToolResult { toolName: toolName.to_string(), success: last.success, result, error: last.error.clone() }
+    }
+
+
+    /// Post-processes one finished invocation: logs, route intent, display + result push.
+    #[allow(non_snake_case)]
+    fn collectInvocationOutcome(
+        entry: (String, ToolInvocation, Vec<ToolResult>),
+        toolHandler: &AIToolHandler,
+        routeChangeIntent: &mut Option<RouteChangeIntent>,
+        displays: &mut Vec<Option<operit_plugin_sdk::js_sdk::tool_display::ToolDisplayDeclaration>>,
+        results: &mut Vec<ToolResult>,
+        modelResults: &mut Vec<ToolResult>,
+    ) {
+        let (displayToolName, invocation, collected) = entry;
+        AppLogger::v_with_level(
+            TAG,
+            &format!(
+                "tool.execution.raw_results tool={} rawResultCount={}",
+                displayToolName,
+                collected.len()
+            ),
+            operit_util::AppLogger::VERBOSE_LEVEL_3,
+        );
+        let last = collected.last().expect("collected not empty");
+        let finalResult = Self::combineInvocationResults(&displayToolName, &collected, false);
+        let modelResult = Self::combineInvocationResults(&displayToolName, &collected, true);
+        if let Some(intent) = Self::routeChangeIntentForResult(&invocation.tool, last) {
+            *routeChangeIntent = Some(intent);
+        }
+        AppLogger::v_with_level(
+            TAG,
+            &format!(
+                "tool.execution.complete tool={} success={} rawResultCount={} combinedBytes={}",
+                displayToolName,
+                finalResult.success,
+                collected.len(),
+                finalResult.result.toString().len()
+            ),
+            operit_util::AppLogger::VERBOSE_LEVEL_3,
+        );
+        displays.push(toolHandler.toolDisplayDeclaration(&displayToolName));
+        results.push(finalResult);
+        modelResults.push(modelResult);
     }
 
     /// Builds a route-change intent from the successful switch_core tool result.

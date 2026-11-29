@@ -976,7 +976,10 @@ impl AIToolHandler {
             }
         }
         let batchTurn = if matches!(policy, ToolExecutionPolicy::Ai { .. })
-            && request.resolveTarget(&context).is_ok_and(|target| target.name != "package_wait") {
+            && request.resolveTarget(&context).is_ok_and(|target| {
+                target.name != "package_wait"
+                    && !ToolExecutionManager::isReadOnlyBatchBypass(&target.name)
+            }) {
             ToolExecutionManager::reserveBatchTurn()
         } else { None };
         if let Some(turn) = &batchTurn { turn.wait().await; }
@@ -3488,6 +3491,69 @@ mod tests {
         }
         let results = batch.await.unwrap().results;
         assert_eq!(results.iter().map(|result| result.result.toString()).collect::<Vec<_>>(), ["0", "1", "2"]);
+    }
+
+    /// Read-only builtins bypass batch serialization: all enter before any completes.
+    #[tokio::test]
+    async fn read_only_builtins_enter_batch_without_waiting_for_predecessors() {
+        operit_host_api::HostManager::setDefaultHostJavaScriptRuntimeHost(Arc::new(
+            operit_host_native_scheduler::NativeHostJavaScriptRuntimeHost::new(),
+        ));
+        let mut fixture = PipelineFixture::new();
+        let context = fixture.handler.getContext();
+        operit_store::RuntimeStorageHost::setDefaultRuntimeStorageHost(context.runtimeStorageHost.unwrap());
+        operit_store::RuntimeStorageHost::setDefaultRuntimeSqliteHost(context.runtimeSqliteHost.unwrap());
+        fixture.handler.getToolPermissionSystem().saveAiPermissionMode(AiPermissionMode::Full).unwrap();
+        let entered = Arc::new(Mutex::new(Vec::new()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let calls = entered.clone();
+        let permit = release.clone();
+        // Builtin names reject the public registration helpers; publish the probe
+        // executor directly so the batch path sees a registered read_file.
+        fixture.handler.publishToolExecutor(
+            "read_file".into(),
+            RegisteredToolExecutor::Asynchronous(Box::new(AsyncFnToolExecutor {
+                validate: Arc::new(|_| ToolValidationResult { valid: true, errorMessage: String::new() }),
+                effect: ToolEffect::READ,
+                invoke: Arc::new(move |tool, _| {
+                    let calls = calls.clone();
+                    let permit = permit.clone();
+                    Box::pin(async move {
+                        let index = tool.parameters[0].value.clone();
+                        calls.lock().unwrap().push(index.clone());
+                        permit.notified().await;
+                        ToolResult { toolName: tool.name, success: true, result: operit_plugin_sdk::js_sdk::results::ToolResultData::FileContentData(
+                            operit_plugin_sdk::js_sdk::results::FileContentData {
+                                path: format!("/probe/{index}"),
+                                content: index.clone(),
+                                size: index.len() as i64,
+                            },
+                        ), error: None }
+                    })
+                }),
+            })),
+            ToolRegistrationVisibility::PUBLIC,
+        );
+        let invocations = (0..3).map(|index| crate::ToolExecutionManager::ToolInvocation {
+            tool: AITool { name: "read_file".into(), parameters: vec![ToolParameter {
+                name: "index".into(), value: index.to_string(),
+            }] }, rawText: String::new(), responseLocation: (0, 0),
+        }).collect::<Vec<_>>();
+        let mut batch = Box::pin(ToolExecutionManager::executeInvocations(
+            &invocations, &mut fixture.handler, None, Some("chat".into()), None,
+            None, Vec::new(), ToolExposureMode::FULL, "configuration-owner".into(), Default::default(),
+        ));
+        // All three read-only calls must enter without any release: no serial queue.
+        for _ in 0..50 {
+            let _ = futures_util::poll!(&mut batch);
+            if entered.lock().unwrap().len() == 3 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(entered.lock().unwrap().len(), 3, "read-only calls must not queue behind predecessors");
+        release.notify_waiters();
+        let results = batch.await.unwrap().results;
+        assert_eq!(results.iter().map(|result| result.result.toString()).collect::<Vec<_>>(),
+            ["Content of /probe/0:\n0", "Content of /probe/1:\n1", "Content of /probe/2:\n2"]);
     }
 
     /// Keeps timed-out package tasks ordered while another batch uses the same handler concurrently.
