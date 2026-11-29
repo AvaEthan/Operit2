@@ -53,6 +53,10 @@ jobs:
           python -m venv .venv
           npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
           corepack enable
+      - name: Prepare bundled models catalog
+        run: python tools/build_scripts/models_dev_bundle.py
+      - name: Parse all bundled packages with the production loader
+        run: .venv/bin/python plugins/tools/sync_plugin_packages.py --source runtime --no-hot-reload
       - name: Core regression tests
         shell: bash
         run: |
@@ -80,8 +84,6 @@ jobs:
           run_test operit-tools before_hook_timeout_keeps_owner_and_stage_without_a_frontend --lib
           run_test operit-tools read_only_builtins_enter_batch_without_waiting_for_predecessors --lib
           run_test operit-tools ai_tool_batch_keeps_repeated_calls_serial_and_ordered --lib
-      - name: Parse all bundled packages with the production loader
-        run: .venv/bin/python plugins/tools/sync_plugin_packages.py --source runtime --no-hot-reload
 
   build-android:
     needs: core-regression
