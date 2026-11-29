@@ -318,14 +318,20 @@ class _DrawerContentState extends State<DrawerContent> {
     if (mounted) setState(() => _errorMessage = null);
     try {
       if (chatId != widget.currentChatId) ChatSelectionTransition.begin(chatId);
+      final transition = ChatSelectionTransition.requests.value;
+      final selection = transition?.chatId == chatId ? transition?.generation : null;
+      ClientLogger.i('stage=activate chatId=$chatId selection=$selection', tag: 'ChatPageDiag');
       widget.onConversationActivated();
+      ClientLogger.i('stage=command_begin chatId=$chatId selection=$selection', tag: 'ChatPageDiag');
       await _chatCoreProxy.switchChat(chatId: chatId);
+      ClientLogger.i('stage=command_reply chatId=$chatId selection=$selection', tag: 'ChatPageDiag');
       ClientLogger.v(
         'chat_switch.command_completed chatId=$chatId elapsedMs=${switchStartedAt.elapsedMilliseconds}',
         tag: 'ChatSwitchTrace',
         verboseLevel: VerboseLevel.level2,
       );
     } catch (error, stackTrace) {
+      ClientLogger.i('stage=command_error chatId=$chatId kind=${error.runtimeType}', tag: 'ChatPageDiag');
       ChatSelectionTransition.complete(chatId);
       debugPrint('Failed to switch chat: $error\n$stackTrace');
       if (mounted) setState(() => _errorMessage = error.toString());

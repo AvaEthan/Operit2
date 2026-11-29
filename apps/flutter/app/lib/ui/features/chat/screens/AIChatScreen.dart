@@ -418,6 +418,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     PluginHotReload.revision.addListener(_requestChatUiContextRefresh);
     unawaited(_reloadChatUiContext());
     if (!widget.embedded) {
+      _tracePage('screen_mount');
       ChatSelectionTransition.requests.addListener(_onChatSelectionTransition);
       PendingChatDraftHandler.revision.addListener(_consumePendingChatDraft);
       _onChatSelectionTransition();
@@ -461,6 +462,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// Releases chat state and subscriptions.
   @override
   void dispose() {
+    _tracePage('screen_dispose');
     IncomingAttachmentService.instance.clearComposer(this);
     _saveCurrentInputDraft();
     ChatSelectionTransition.requests.removeListener(_onChatSelectionTransition);
@@ -2228,9 +2230,23 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     );
   }
 
+  String? _lastPageDiagBuild;
+  int _interruptDiagSequence = 0;
+
+  void _tracePage(String stage, {String detail = ''}) {
+    ClientLogger.i(
+      'stage=$stage screen=${identityHashCode(this)} '
+      'selection=$_lastChatSelectionTransitionGeneration bind=$_chatFlowBindingGeneration '
+      'current=$_currentChatId requested=$_requestedChatFlowChatId '
+      'pending=$_pendingChatSwitchTargetId switching=$_isPreparingChatSwitch $detail',
+      tag: 'ChatPageDiag',
+    );
+  }
+
   /// Rebinds the two per-chat Core watches after the selected chat changes.
   void _bindChatFlows(String? chatId) {
     if (_hasBoundChatFlow && chatId == _requestedChatFlowChatId) {
+      if (_isPreparingChatSwitch) _tracePage('bind_reused');
       return;
     }
     _hasBoundChatFlow = true;
@@ -2250,6 +2266,10 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         : null;
     var firstMessagesLogged = false;
     var firstStateLogged = false;
+    var firstDiagMessages = true;
+    var firstDiagState = true;
+    var firstDiagRejectedState = true;
+    _tracePage('bind_begin', detail: 'target=$chatId watch=$generation');
     final previousMessagesSubscription = _messagesSubscription;
     final previousChatStateSubscription = _chatStateSubscription;
     _messagesSubscription = null;
@@ -2279,6 +2299,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       );
     }
     if (!mounted || generation != _chatFlowBindingGeneration) {
+      _tracePage('bind_abandoned', detail: 'target=$chatId watch=$generation mounted=$mounted');
       return;
     }
     if (chatId == null || chatId.isEmpty) {
@@ -2306,6 +2327,10 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         .watchMessages(chatId)
         .listen(
           (messages) {
+            if (firstDiagMessages) {
+              firstDiagMessages = false;
+              _tracePage('messages_first', detail: 'target=$chatId watch=$generation count=${messages.length}');
+            }
             if (generation == _chatFlowBindingGeneration &&
                 _requestedChatFlowChatId == chatId) {
               if (!firstMessagesLogged && switchTimer != null) {
@@ -2320,6 +2345,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             }
           },
           onError: (Object error, StackTrace stackTrace) {
+            _tracePage('messages_watch_error', detail: 'target=$chatId watch=$generation kind=${error.runtimeType}');
             _handleBoundChatFlowError(
               error: error,
               stackTrace: stackTrace,
@@ -2328,13 +2354,19 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             );
           },
         );
+    _tracePage('messages_listening', detail: 'target=$chatId watch=$generation');
     _chatStateSubscription = _viewModel
         .watchChatState(chatId)
         .listen(
           (state) {
-            if (generation == _chatFlowBindingGeneration &&
+            final accepted = generation == _chatFlowBindingGeneration &&
                 _requestedChatFlowChatId == chatId &&
-                state.currentChatId == chatId) {
+                state.currentChatId == chatId;
+            if (!accepted && firstDiagRejectedState) {
+              firstDiagRejectedState = false;
+              _tracePage('state_filtered', detail: 'target=$chatId watch=$generation actual=${state.currentChatId}');
+            }
+            if (accepted) {
               if (!firstStateLogged && switchTimer != null) {
                 firstStateLogged = true;
                 ClientLogger.v(
@@ -2343,10 +2375,17 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
                   verboseLevel: VerboseLevel.level2,
                 );
               }
+              final traceApply = firstDiagState || _isPreparingChatSwitch;
+              if (traceApply) {
+                firstDiagState = false;
+                _tracePage('state_apply_begin', detail: 'target=$chatId watch=$generation mounted=$mounted');
+              }
               _applyChatState(state);
+              if (traceApply) _tracePage('state_apply_return', detail: 'target=$chatId watch=$generation');
             }
           },
           onError: (Object error, StackTrace stackTrace) {
+            _tracePage('state_watch_error', detail: 'target=$chatId watch=$generation kind=${error.runtimeType}');
             _handleBoundChatFlowError(
               error: error,
               stackTrace: stackTrace,
@@ -2354,7 +2393,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
               generation: generation,
             );
           },
+          onDone: () => _tracePage('state_watch_done', detail: 'target=$chatId watch=$generation'),
         );
+    _tracePage('state_listening', detail: 'target=$chatId watch=$generation');
   }
 
   /// Applies a message-window change without changing chat execution state.
@@ -2404,6 +2445,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         _mutateChatContentData(() {
           _isPreparingChatSwitch = false;
         });
+        _tracePage('overlay_published', detail: 'source=transition_clear');
       }
       _updateIncomingAttachmentReceiver();
       return;
@@ -2412,6 +2454,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       _lastChatSelectionTransitionGeneration = request.generation;
       _chatSelectionGeneration += 1;
     }
+    _tracePage('selection_observed', detail: 'target=${request.chatId}');
     if (request.chatId == _currentChatId && !_isPreparingChatSwitch) {
       ChatSelectionTransition.complete(request.chatId);
       return;
@@ -2424,6 +2467,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       _isMultiSelectMode = false;
       _selectedMessageTimestamps = const <int>{};
     });
+    _tracePage('overlay_published', detail: 'source=transition_begin');
     _updateIncomingAttachmentReceiver();
   }
 
@@ -2473,7 +2517,8 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _hasNewerDisplayHistory = state.hasNewerDisplayHistory;
     _isLoadingDisplayWindow = state.isLoadingDisplayWindow;
     _toolPermissionRequests = state.toolPermissionRequests;
-    if (_pendingChatSwitchTargetId == state.currentChatId) {
+    final resolvesSwitch = _pendingChatSwitchTargetId == state.currentChatId;
+    if (resolvesSwitch) {
       _pendingChatSwitchTargetId = null;
       _isPreparingChatSwitch = false;
       ChatSelectionTransition.complete(state.currentChatId);
@@ -2483,6 +2528,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       pendingQueueMessages: state.pendingQueueMessages,
       isPendingQueueExpanded: state.isPendingQueueExpanded,
     );
+    if (resolvesSwitch) _tracePage('overlay_published', detail: 'source=state_apply');
     _updateTopBarTitle();
     if ((workspaceChanged || chatChanged) && mounted) {
       setState(() {});
@@ -2573,17 +2619,32 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
 
   /// Explicitly cancels the active turn before sending the current draft.
   void _interruptAndSendMessage() {
-    unawaited(_sendMessageWithHooks(_BusyDraftSendMode.interrupt));
+    final attempt = ++_interruptDiagSequence;
+    final chat = _currentChatId;
+    final timer = Stopwatch()..start();
+    void trace(String stage) {
+      ClientLogger.i(
+        'stage=$stage chatId=$chat current=$_currentChatId '
+        'screen=${identityHashCode(this)} attempt=$attempt elapsedMs=${timer.elapsedMilliseconds}',
+        tag: 'ChatInterruptDiag',
+      );
+    }
+    trace('tap');
+    unawaited(_sendMessageWithHooks(_BusyDraftSendMode.interrupt, trace: trace));
   }
 
   /// Dispatches submit_requested before mutating the visible input field.
   ///
   /// Runs unawaited from [_sendMessage]; a failed hook dispatch or send must stay
   /// visible as a toast instead of surfacing only as an uncaught zone error.
-  Future<void> _sendMessageWithHooks(_BusyDraftSendMode busyMode) async {
+  Future<void> _sendMessageWithHooks(
+    _BusyDraftSendMode busyMode, {
+    void Function(String)? trace,
+  }) async {
     try {
-      await _sendMessageWithHooksInner(busyMode);
+      await _sendMessageWithHooksInner(busyMode, trace: trace);
     } catch (error, stackTrace) {
+      trace?.call('flow_error');
       ClientLogger.e(
         'Failed to send chat message',
         tag: 'AIChatScreen',
@@ -2597,7 +2658,10 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   }
 
   /// Applies the submit decision before changing the composer or starting a send.
-  Future<void> _sendMessageWithHooksInner(_BusyDraftSendMode busyMode) async {
+  Future<void> _sendMessageWithHooksInner(
+    _BusyDraftSendMode busyMode, {
+    void Function(String)? trace,
+  }) async {
     final text = _messageController.text.trim();
     final hasAttachments = _attachments.isNotEmpty;
     if (text.isEmpty && !hasAttachments) {
@@ -2629,6 +2693,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
 
     final chatId = _currentChatId!;
     final inputValue = _messageController.value;
+    trace?.call('submit_hook_begin');
     final decision = await _viewModel.dispatchChatInputSubmitRequested(
       chatId: chatId,
       text: text,
@@ -2637,7 +2702,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       attachments: _attachments,
       replyToMessageTimestamp: _replyToMessage?.timestamp,
     );
+    trace?.call('submit_hook_reply');
     if (!mounted || _currentChatId != chatId) {
+      trace?.call('submit_context_changed');
       return;
     }
     if (decision != null) {
@@ -2647,6 +2714,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       }
       if (decision.action == chatInputActionBlock ||
           decision.action == chatInputActionConsume) {
+        trace?.call('submit_not_forwarded');
         if (decision.action == chatInputActionConsume && decision.clearInput) {
           _clearMentionSuggestionState();
           _messageController.clear();
@@ -2683,12 +2751,14 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       return;
     }
     if (busyMode == _BusyDraftSendMode.interrupt) {
+      trace?.call('cancel_begin');
       await _viewModel.cancelMessage(chatId);
+      trace?.call('cancel_reply');
     }
     _clearMentionSuggestionState();
     _messageController.clear();
     _inputFocusNode.unfocus();
-    _startSendMessageText(submittedText, chatId);
+    _startSendMessageText(submittedText, chatId, trace: trace);
   }
 
   /// Replaces the draft with a finished voice transcript and refocuses it.
@@ -2704,8 +2774,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   }
 
   /// Starts one send while retaining the chat id that accepted the submit hook.
-  void _startSendMessageText(String text, String chatId) {
+  void _startSendMessageText(String text, String chatId, {void Function(String)? trace}) {
     if (_currentChatId != chatId) {
+      trace?.call('send_context_changed');
       return;
     }
     _clearChatFlowError();
@@ -2718,7 +2789,8 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       );
     });
     _scheduleScrollToBottom();
-    _sendMessageAfterNextFrame(text, chatId);
+    trace?.call('send_frame_queued');
+    _sendMessageAfterNextFrame(text, chatId, trace: trace);
   }
 
   /// Requests the latest display window before ChatArea follows layout growth.
@@ -2740,11 +2812,13 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   }
 
   /// Sends the submitted text after layout has accepted the optimistic UI state.
-  void _sendMessageAfterNextFrame(String text, String chatId) {
+  void _sendMessageAfterNextFrame(String text, String chatId, {void Function(String)? trace}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
+        trace?.call('send_unmounted');
         return;
       }
+      trace?.call('send_rpc_begin');
       _viewModel
           .sendUserMessage(
             text,
@@ -2752,6 +2826,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             chatIdOverride: chatId,
           )
           .then((_) async {
+            trace?.call('send_rpc_reply');
             if (!mounted || _currentChatId != chatId) {
               return null;
             }
@@ -2760,6 +2835,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             return null;
           })
           .catchError((Object error, StackTrace stackTrace) {
+            trace?.call('send_chain_error');
             debugPrint('Failed to send chat message: $error\n$stackTrace');
             if (!mounted) {
               return null;
@@ -3378,6 +3454,11 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     return ValueListenableBuilder<_ChatContentData>(
       valueListenable: _chatContentDataNotifier,
       builder: (context, data, _) {
+        final buildKey = '$_lastChatSelectionTransitionGeneration:${data.currentChatId}:${data.isPreparingChatSwitch}';
+        if (_lastPageDiagBuild != buildKey) {
+          _lastPageDiagBuild = buildKey;
+          _tracePage('overlay_build', detail: 'dataChat=${data.currentChatId} overlay=${data.isPreparingChatSwitch}');
+        }
         final attachmentRequest = ChatAttachmentRequest(
           chatId: data.currentChatId,
           chatSelectionGeneration: _chatSelectionGeneration,

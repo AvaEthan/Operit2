@@ -140,13 +140,24 @@ public final class HostWebVisitManager {
             main.post(() -> { if (visit != null) visit.syncPresentation(); });
           }
         };
-        if (visit != null && !visit.finished) visit.attach(frame, owner);
+        if (visit != null && !visit.finished) {
+          android.util.Log.i("HostWebVisitDiag", "stage=attach_begin requestId=" + visit.id
+              + " viewId=" + viewId + " frame=" + System.identityHashCode(frame)
+              + " existingFrame=" + System.identityHashCode(visit.presented));
+          visit.attach(frame, owner);
+          android.util.Log.i("HostWebVisitDiag", "stage=attach_return requestId=" + visit.id
+              + " viewId=" + viewId + " frame=" + System.identityHashCode(frame));
+        }
         return new PlatformView() {
           /** Returns the interactive container placed inside the Flutter workspace. */
           @Override public View getView() { return frame; }
           /** Returns the browser to its private display while its task is still running. */
           @Override public void dispose() {
-            if (visit != null) visit.detach(frame);
+            if (visit != null) {
+              android.util.Log.i("HostWebVisitDiag", "stage=dispose requestId=" + visit.id
+                  + " viewId=" + viewId + " frame=" + System.identityHashCode(frame));
+              visit.detach(frame);
+            }
           }
         };
       }
@@ -361,6 +372,8 @@ public final class HostWebVisitManager {
 
     /** Returns a running browser to its private display when the workspace stops showing it. */
     void detach(FrameLayout target) {
+      android.util.Log.i("HostWebVisitDiag", "stage=detach requestId=" + id
+          + " frame=" + System.identityHashCode(target) + " matches=" + (presented == target));
       if (presented != target) return;
       removeParent();
       presented = null;
