@@ -107,11 +107,11 @@ jobs:
       - name: Rust cache (cargo registry + target)
         uses: Swatinem/rust-cache@v2
         with:
-          # Gradle builds the bridge crate (its own workspace/target dir), not core.
-          # Caching core/target never matched the real build outputs (v42/v43 full rebuilds).
+          # Only core is cached. Restored bridge/target fingerprints mark v8 as
+          # fresh while the rusty_v8 build-script output (native search path) is
+          # not reproducible across runners, breaking the Android link step.
           workspaces: |
             core
-            apps/flutter/native/operit-flutter-bridge
           cache-targets: "true"
           key: ctx-iter
 
