@@ -84,6 +84,10 @@ jobs:
           run_test operit-tools before_hook_timeout_keeps_owner_and_stage_without_a_frontend --lib
           run_test operit-tools read_only_builtins_enter_batch_without_waiting_for_predecessors --lib
           run_test operit-tools ai_tool_batch_keeps_repeated_calls_serial_and_ordered --lib
+          run_test operit-tools remote_config_normalizes_only_known_transport_aliases --lib
+          run_test operit-tools startup_status_preserves_last_success_on_failure_and_clears_error_on_recovery --lib
+          run_test operit-tools streamable_http_alias_connects_and_keeps_negotiated_session --lib
+          node --test tools/tests/mcp_startup_contracts.test.mjs tools/tests/host_capability_dispatch.test.mjs
 
   build-android:
     needs: core-regression
@@ -270,6 +274,8 @@ jobs:
 
       - name: Build and package Android app (APK only, no module)
         shell: pwsh
+        env:
+          OPERIT_ANDROID_OFFICIAL_REPOSITORIES: "1"
         run: |
           $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
           if ($version.Count -ne 1) {
@@ -297,8 +303,8 @@ jobs:
           $title = "ctx iteration $tag"
           $notes = "Auto build from $env:GITHUB_SHA ($env:GITHUB_REF_NAME). Test package; no local inference engines."
           if ($env:GITHUB_REF_NAME -eq 'build/toolpkg-parallel-stall') {
-            $title = "并行卡顿与重复压缩修复测试包 ($tag)"
-            $notes = "Android arm64-v8a 签名测试包 (app.operit.test)，提交 $env:GITHUB_SHA。包含工具并行卡顿修复，以及已有新摘要且窗口复核低于阈值时跳过重复压缩。Core 定向回归已通过；实机仍待验收。不含本地推理引擎。"
+            $title = "并行卡顿、重复压缩与 MCP 修复测试包 ($tag)"
+            $notes = "Android arm64-v8a 签名测试包 (app.operit.test)，提交 $env:GITHUB_SHA。包含工具并行卡顿修复、重复压缩复核、MCP Streamable HTTP 配置兼容与启动状态修复。Core 定向回归已通过；实机仍待验收。不含本地推理引擎。"
           }
           gh release create $tag $apk.FullName --target $env:GITHUB_SHA --prerelease --title $title --notes $notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

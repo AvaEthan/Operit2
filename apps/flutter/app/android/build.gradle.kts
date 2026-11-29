@@ -1,16 +1,22 @@
 allprojects {
     buildscript {
         repositories {
-            maven { url = uri("https://maven.aliyun.com/repository/google") }
-            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
-            maven { url = uri("https://maven.aliyun.com/repository/public") }
+            // Hosted CI uses canonical repositories; local builds can keep regional mirrors.
+            if (System.getenv("OPERIT_ANDROID_OFFICIAL_REPOSITORIES") != "1") {
+                maven { url = uri("https://maven.aliyun.com/repository/google") }
+                maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+                maven { url = uri("https://maven.aliyun.com/repository/public") }
+            }
             google()
             mavenCentral()
         }
     }
     repositories {
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
+        // Hosted CI uses canonical repositories; local builds can keep regional mirrors.
+        if (System.getenv("OPERIT_ANDROID_OFFICIAL_REPOSITORIES") != "1") {
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+        }
         maven { url = uri("https://jitpack.io") }
         google()
         mavenCentral()
