@@ -16,7 +16,7 @@ use crate::data::preferences::ApiPreferences::ApiPreferences;
 use crate::data::preferences::FunctionalConfigManager::FunctionalConfigManager;
 use crate::data::preferences::ModelConfigManager::ModelConfigManager;
 use crate::services::core::ChatHistoryDelegate::ChatHistoryDelegate;
-use crate::services::core::MessageCoordinationDelegate::{MessageCoordinationDelegate, SummaryContinuationRequest};
+use crate::services::core::MessageCoordinationDelegate::{latestSummaryTimestamp, MessageCoordinationDelegate, SummaryContinuationRequest};
 use crate::services::RuntimeHostInteractionService::{
     publishOwnerAppNotification, RuntimeHostInteractionAppNotificationPayload,
 };
@@ -2112,6 +2112,8 @@ impl MessageProcessingDelegate {
 
         let participantName = configuration.profile.name.clone();
         let requestMessageContent = finalMessageContent;
+        let sourceSummaryTimestamp = latestSummaryTimestamp(&request.chatHistory);
+        let maxTokens = request.maxTokens;
         let summaryContextBase = {
             let mut source = request.chatHistory.clone();
             if shouldAddUserMessageToChat && userMessage.displayMode != ChatMessageDisplayMode::HIDDEN_PLACEHOLDER {
@@ -2891,6 +2893,9 @@ impl MessageProcessingDelegate {
                                     options,
                                     completionChatId.clone(),
                                     completionTurnId,
+                                    sourceSummaryTimestamp,
+                                    maxTokens,
+                                    tokenUsageThreshold,
                                 )
                                 .await;
                             return;
@@ -3099,6 +3104,9 @@ impl MessageProcessingDelegate {
         turnOptions: ChatTurnOptions,
         chatId: String,
         turnId: u64,
+        sourceSummaryTimestamp: Option<i64>,
+        maxTokens: i32,
+        tokenUsageThreshold: f64,
     ) {
         let Some((receipt, executionLease)) = self.continuationOwnership(&chatId, turnId) else {
             return;
@@ -3116,6 +3124,9 @@ impl MessageProcessingDelegate {
                     chatModelIdOverride,
                     turnOptions,
                     executionLease,
+                    sourceSummaryTimestamp,
+                    maxTokens,
+                    tokenUsageThreshold,
                 },
             )
             .await

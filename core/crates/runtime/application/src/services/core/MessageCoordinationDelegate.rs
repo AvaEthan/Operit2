@@ -45,6 +45,9 @@ pub(crate) struct SummaryContinuationRequest {
     pub chatModelIdOverride: Option<String>,
     pub turnOptions: ChatTurnOptions,
     pub executionLease: ChatExecutionLease,
+    pub sourceSummaryTimestamp: Option<i64>,
+    pub maxTokens: i32,
+    pub tokenUsageThreshold: f64,
 }
 
 /// Captures the exact history and execution context of one summary operation.
@@ -58,6 +61,20 @@ struct ConversationSummaryRequest {
     autoContinue: bool,
     requireCurrentChat: bool,
     trigger: Option<SummaryTriggerContext>,
+}
+
+/// Identifies the latest summary in the source or persisted conversation.
+pub(crate) fn latestSummaryTimestamp(messages: &[ChatMessage]) -> Option<i64> {
+    messages.iter().filter(|message| message.sender == "summary")
+        .map(|message| message.timestamp).max()
+}
+
+/// A new summary alone is not enough: the remaining window must be below the original guard.
+fn canReuseSummaryAfterTokenLimit(
+    source: Option<i64>, latest: Option<i64>, window: i64, maxTokens: i32, threshold: f64,
+) -> bool {
+    latest > source && window > 0 && maxTokens > 0 && threshold.is_finite()
+        && !AIMessageManager::shouldGenerateSummary(window, maxTokens, threshold, true)
 }
 
 /// Uses the original snapshot while it remains a prefix, otherwise uses current history.
@@ -1284,33 +1301,71 @@ impl MessageCoordinationDelegate {
         {
             return Err("Summary continuation no longer owns the chat turn".to_string());
         }
-        let configuration = enhancedAiService.resolveChatConfigurationForOptions(&SendMessageOptions {
-            chatId: Some(request.chatId.clone()),
-            executionParticipantId: request.participantId.clone(),
-            promptFunctionType: request.promptFunctionType.clone(),
-            chatProviderIdOverride: request.chatProviderIdOverride.clone(),
-            chatModelIdOverride: request.chatModelIdOverride.clone(),
-            ..SendMessageOptions::new()
-        }).await.map_err(|error| error.to_string())?;
-        let messages = self
-            .chatHistoryDelegate
-            .getRuntimeChatHistory(request.chatId.clone());
-        self.launchSummary(
-            enhancedAiService,
-            messages,
-            ConversationSummaryRequest {
-                chatId: request.chatId.clone(),
-                configuration,
-                participantId: request.participantId.clone(),
+        let messages = self.chatHistoryDelegate.getRuntimeChatHistory(request.chatId.clone());
+        let latest = latestSummaryTimestamp(&messages);
+        // The interrupted tool round may have started with an older history even if the
+        // summary worker has already unregistered. Compare with that round's snapshot.
+        let mut reusedSummary = false;
+        if latest > request.sourceSummaryTimestamp {
+            match Self::calculateStableWindowForHistoryFromDelegates(
+                &self.chatHistoryDelegate,
+                enhancedAiService,
+                &request.chatId,
+                request.participantId.clone(),
+                request.promptFunctionType.clone(),
+                request.chatProviderIdOverride.clone(),
+                request.chatModelIdOverride.clone(),
+                messages.clone(),
+            ).await {
+                Ok((window, _)) => {
+                    reusedSummary = canReuseSummaryAfterTokenLimit(
+                        request.sourceSummaryTimestamp, latest, window,
+                        request.maxTokens, request.tokenUsageThreshold,
+                    );
+                    AppLogger::v_with_level(
+                        "MessageCoordinationDelegate",
+                        &format!("chat.summary.overflow_recheck chatId={} turnId={} window={} maxTokens={} threshold={} reusedSummary={}",
+                            request.chatId, request.turnId, window, request.maxTokens,
+                            request.tokenUsageThreshold, reusedSummary),
+                        operit_util::AppLogger::VERBOSE_LEVEL_2,
+                    );
+                }
+                Err(error) => AppLogger::w(
+                    "MessageCoordinationDelegate",
+                    &format!("chat.summary.overflow_recheck_failed chatId={} turnId={} error={error}",
+                        request.chatId, request.turnId),
+                ),
+            }
+        }
+        if !self.messageProcessingDelegate.isCurrentChatTurn(&request.chatId, request.turnId) {
+            return Err("Summary continuation no longer owns the chat turn".to_string());
+        }
+        if !reusedSummary {
+            let configuration = enhancedAiService.resolveChatConfigurationForOptions(&SendMessageOptions {
+                chatId: Some(request.chatId.clone()),
+                executionParticipantId: request.participantId.clone(),
                 promptFunctionType: request.promptFunctionType.clone(),
                 chatProviderIdOverride: request.chatProviderIdOverride.clone(),
                 chatModelIdOverride: request.chatModelIdOverride.clone(),
-                autoContinue: true,
-                requireCurrentChat: false,
-                trigger: None,
-            },
-        )?
-        .await?;
+                ..SendMessageOptions::new()
+            }).await.map_err(|error| error.to_string())?;
+            self.launchSummary(
+                enhancedAiService,
+                messages,
+                ConversationSummaryRequest {
+                    chatId: request.chatId.clone(),
+                    configuration,
+                    participantId: request.participantId.clone(),
+                    promptFunctionType: request.promptFunctionType.clone(),
+                    chatProviderIdOverride: request.chatProviderIdOverride.clone(),
+                    chatModelIdOverride: request.chatModelIdOverride.clone(),
+                    autoContinue: true,
+                    requireCurrentChat: false,
+                    trigger: None,
+                },
+            )?
+            .await?;
+        }
         if !self
             .messageProcessingDelegate
             .isCurrentChatTurn(&request.chatId, request.turnId)
@@ -1470,6 +1525,21 @@ mod automatic_summary_tests {
         assert!(AIMessageManager::shouldGenerateSummary(
             400_000, max_tokens, threshold, true,
         ));
+    }
+
+    #[test]
+    fn token_limit_reuses_only_a_new_summary_with_headroom() {
+        let old = ChatMessage::new_with_markdown_timestamp("summary".into(), "old".into(), 1);
+        let new = ChatMessage::new_with_markdown_timestamp("summary".into(), "new".into(), 2);
+        let user = ChatMessage::new_with_markdown_timestamp("user".into(), "question".into(), 3);
+        let source = latestSummaryTimestamp(&[old.clone(), user.clone()]);
+        let latest = latestSummaryTimestamp(&[old, new, user]);
+        assert!(canReuseSummaryAfterTokenLimit(source, latest, 39, 100, 0.4));
+        assert!(canReuseSummaryAfterTokenLimit(None, latest, 39, 100, 0.4));
+        assert!(!canReuseSummaryAfterTokenLimit(source, latest, 40, 100, 0.4));
+        assert!(!canReuseSummaryAfterTokenLimit(source, source, 39, 100, 0.4));
+        assert!(!canReuseSummaryAfterTokenLimit(source, None, 39, 100, 0.4));
+        assert!(!canReuseSummaryAfterTokenLimit(source, latest, 0, 100, 0.4));
     }
 
     /// Changed history is reconsidered; a new turn alone preserves the captured boundary.
