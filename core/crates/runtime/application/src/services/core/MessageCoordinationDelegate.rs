@@ -1330,11 +1330,13 @@ impl MessageCoordinationDelegate {
                         operit_util::AppLogger::VERBOSE_LEVEL_2,
                     );
                 }
-                Err(error) => AppLogger::w(
-                    "MessageCoordinationDelegate",
-                    &format!("chat.summary.overflow_recheck_failed chatId={} turnId={} error={error}",
-                        request.chatId, request.turnId),
-                ),
+                Err(error) => {
+                    AppLogger::w(
+                        "MessageCoordinationDelegate",
+                        &format!("chat.summary.overflow_recheck_failed chatId={} turnId={} error={error}",
+                            request.chatId, request.turnId),
+                    );
+                }
             }
         }
         if !self.messageProcessingDelegate.isCurrentChatTurn(&request.chatId, request.turnId) {
