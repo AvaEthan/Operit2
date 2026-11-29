@@ -475,6 +475,7 @@ impl JsEngineWorker {
                     "JavaScript runtime was destroyed",
                 ));
             }
+            let deadlineMillis = timeout.map(scriptRequestDeadline).transpose()?;
             // Prepare immutable modules before entering the affine page queue. A suspended
             // compiler wait therefore cannot hold the page state or its JS worker.
             let textResources = match textResources {
@@ -502,11 +503,10 @@ impl JsEngineWorker {
                 Some(_) => return Err(JsExecutionError::invalid_request("Module snapshot requires Compose execution")),
                 None => None,
             };
-            let deadlineMillis = timeout.map(scriptRequestDeadline).transpose()?;
-            let interrupt = match timeout {
-                Some(duration) => HostJavaScriptExecutionInterrupt::new(
-                    u64::try_from(duration.as_millis()).map_err(|_| JsExecutionError::invalid_request("Before hook timeout exceeds the host range"))?,
-                ).map_err(javaScriptExecutionErrorFromHost)?,
+            let remaining = deadlineMillis.map(remainingScriptRequestMillis).transpose()?;
+            let interrupt = match remaining {
+                Some(millis) => HostJavaScriptExecutionInterrupt::new(millis)
+                    .map_err(javaScriptExecutionErrorFromHost)?,
                 None => HostJavaScriptExecutionInterrupt::unlimited(),
             };
             let callId = format!("operit_call_{}", Uuid::new_v4().simple());
@@ -541,34 +541,6 @@ impl JsEngineWorker {
                 deadlineMillis,
                 ipcTiming: ipcTiming.clone(),
             };
-            // Only finite requests schedule a wall-clock completion deadline.
-            if let Some(deadlineMillis) = deadlineMillis {
-                let weakCompletion = Arc::downgrade(&completion);
-                let deadlineWorker = worker.clone();
-                let deadlineCallId = request.callId.clone();
-                let deadlineInterrupt = interrupt.clone();
-                defaultHostRuntimeTaskSchedulerHost()
-                    .scheduleDelayedHostRuntimeTask(
-                        "operit-js-deadline",
-                        remainingScriptRequestMillis(deadlineMillis)?,
-                        Box::new(move || {
-                            if let Some(completion) = weakCompletion.upgrade() {
-                                let sender = completion
-                                    .lock()
-                                    .expect("JavaScript completion mutex poisoned")
-                                    .take();
-                                if let Some(sender) = sender {
-                                    deadlineWorker.cancelScriptRequest(deadlineCallId, &cancelled, &deadlineInterrupt);
-                                    let _ = sender.send(Err(JsExecutionError::timeout(format!(
-                                        "Script execution timed out after {} milliseconds",
-                                        timeout.expect("Timed before hook must own a duration").as_millis(),
-                                    ))));
-                                }
-                            }
-                        }),
-                    )
-                    .map_err(javaScriptExecutionErrorFromHost)?;
-            }
             let completionForStart = completion.clone();
             let timingForStart = request.ipcTiming.clone();
             let aliveForStart = worker.alive.clone();
@@ -594,11 +566,36 @@ impl JsEngineWorker {
             ).map_err(javaScriptExecutionErrorFromHost)?;
             // The queued task owns completion; dropping an unstarted task must disconnect its caller.
             drop(completion);
-            let result = receiver.await.map_err(|_| {
-                JsExecutionError::worker_unavailable(
-                    "JavaScript execution completion channel disconnected",
-                )
-            }).and_then(|result| result);
+            let receive = async {
+                receiver.await.map_err(|_| {
+                    JsExecutionError::worker_unavailable(
+                        "JavaScript execution completion channel disconnected",
+                    )
+                }).and_then(|result| result)
+            };
+            // A finite call is bounded even when the blocking pool cannot pick up
+            // timer jobs. Losing this race drops the lease and cancels only this call.
+            let result = if let Some(deadline) = deadlineMillis {
+                match remainingScriptRequestMillis(deadline) {
+                    Ok(millis) => {
+                        let timer = defaultHostRuntimeTaskSchedulerHost().waitForHostRuntimeDelay(millis);
+                        tokio::select! {
+                            biased;
+                            elapsed = timer => match elapsed {
+                                Ok(()) => Err(JsExecutionError::timeout(format!(
+                                    "Script execution timed out after {} milliseconds",
+                                    timeout.expect("Timed before hook must own a duration").as_millis(),
+                                ))),
+                                Err(error) => Err(javaScriptExecutionErrorFromHost(error)),
+                            },
+                            result = receive => result,
+                        }
+                    }
+                    Err(error) => Err(error),
+                }
+            } else {
+                receive.await
+            };
             let outcome = match &result {
                 Ok(_) => "success".to_string(),
                 Err(error) => format!("error kind={:?} error={}", error.kind, summarizeText(&error.message)),
@@ -1281,6 +1278,11 @@ impl JsEngineState {
                     return Err(JsExecutionError::worker_unavailable(
                         "JavaScript execution was cancelled",
                     ));
+                }
+                // An expired Start can still be in the affine mailbox while cancellation
+                // is in flight. Do not let it evaluate guest code after its deadline.
+                if let Some(deadline) = request.deadlineMillis {
+                    remainingScriptRequestMillis(deadline)?;
                 }
                 let pending = self.startScriptFunctionForRequest(request).await?;
                 if let Some(timing) = &pending.context.ipcTiming {

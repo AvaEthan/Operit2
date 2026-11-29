@@ -3534,7 +3534,7 @@ mod tests {
             })),
             ToolRegistrationVisibility::PUBLIC,
         );
-        let invocations = (0..3).map(|index| crate::ToolExecutionManager::ToolInvocation {
+        let invocations = (0..6).map(|index| crate::ToolExecutionManager::ToolInvocation {
             tool: AITool { name: "read_file".into(), parameters: vec![ToolParameter {
                 name: "index".into(), value: index.to_string(),
             }] }, rawText: String::new(), responseLocation: (0, 0),
@@ -3543,17 +3543,25 @@ mod tests {
             &invocations, &mut fixture.handler, None, Some("chat".into()), None,
             None, Vec::new(), ToolExposureMode::FULL, "configuration-owner".into(), Default::default(),
         ));
-        // All three read-only calls must enter without any release: no serial queue.
+        // Four reads enter together. The next two wait until space opens up.
         for _ in 0..50 {
             let _ = futures_util::poll!(&mut batch);
-            if entered.lock().unwrap().len() == 3 { break; }
+            if entered.lock().unwrap().len() >= 4 { break; }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert_eq!(entered.lock().unwrap().len(), 3, "read-only calls must not queue behind predecessors");
+        assert_eq!(entered.lock().unwrap().len(), 4, "reads should remain parallel with a bounded window");
         release.notify_waiters();
-        let results = batch.await.unwrap().results;
+        for _ in 0..50 {
+            let _ = futures_util::poll!(&mut batch);
+            if entered.lock().unwrap().len() == 6 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(entered.lock().unwrap().len(), 6, "the next reads should run once entries finish");
+        release.notify_waiters();
+        let results = tokio::time::timeout(std::time::Duration::from_secs(3), batch)
+            .await.expect("bounded batch must finish").unwrap().results;
         assert_eq!(results.iter().map(|result| result.result.toString()).collect::<Vec<_>>(),
-            ["Content of /probe/0:\n0", "Content of /probe/1:\n1", "Content of /probe/2:\n2"]);
+            (0..6).map(|index| format!("Content of /probe/{index}:\n{index}")).collect::<Vec<_>>());
     }
 
     /// Keeps timed-out package tasks ordered while another batch uses the same handler concurrently.

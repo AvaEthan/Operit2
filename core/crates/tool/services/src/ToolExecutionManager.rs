@@ -469,6 +469,9 @@ impl ToolExecutionManager {
         // read-only runs are dispatched together; FuturesOrdered keeps result
         // order identical to request order. Non-read runs still await serially
         // and drain pending reads first, preserving read/write ordering.
+        // Bound both active futures and out-of-order completions in this batch.
+        // Each read can also submit plugin hooks before touching the filesystem.
+        const MAX_IN_FLIGHT_READS: usize = 4;
         use futures_util::stream::{FuturesOrdered, StreamExt};
         type InvocationOutcome = Result<(String, ToolInvocation, Vec<ToolResult>), String>;
         let mut pendingReads: FuturesOrdered<futures_util::future::BoxFuture<'_, InvocationOutcome>> = FuturesOrdered::new();
@@ -500,6 +503,11 @@ impl ToolExecutionManager {
             };
             if readOnly {
                 pendingReads.push_back(run.boxed());
+                if pendingReads.len() == MAX_IN_FLIGHT_READS {
+                    if let Some(entry) = pendingReads.next().await {
+                        Self::collectInvocationOutcome(entry?, &toolHandler, &mut routeChangeIntent, &mut displays, &mut results, &mut modelResults);
+                    }
+                }
             } else {
                 let entry = run.boxed().await?;
                 Self::collectInvocationOutcome(entry, &toolHandler, &mut routeChangeIntent, &mut displays, &mut results, &mut modelResults);

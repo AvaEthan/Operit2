@@ -1,5 +1,5 @@
 use crate::data::preferences::ApiPreferences::ApiPreferences;
-use operit_host_api::TimeUtils::currentTimeMillis;
+use operit_host_api::{HostManager::defaultHostRuntimeTaskSchedulerHost, TimeUtils::currentTimeMillis};
 use operit_tools::tools::packTool::RuntimePackageManager::RuntimePackageManager;
 
 /// Tracks the single total deadline shared by one ToolPkg pre-hook dispatch chain.
@@ -57,21 +57,26 @@ impl ToolPkgPreHookTimeout {
         match budget {
             Some(budget) => {
                 let timeout = budget.remainingForHook(manager, packageName, hookId, stage)?;
-                let result = manager
-                    .runToolPkgMainHookWithTimeoutMillis(
-                        packageName,
-                        functionName,
-                        event,
-                        Some(stage),
-                        Some(hookId),
-                        functionSource,
-                        payload,
-                        None,
-                        None,
-                        None,
-                        timeout,
-                    )
-                    .await?;
+                // Race the whole dispatch, including asynchronous setup before the JS
+                // request reaches its worker. Never enqueue the watchdog on that worker.
+                let timer = defaultHostRuntimeTaskSchedulerHost().waitForHostRuntimeDelay(timeout);
+                let result = awaitBeforeHook(timer, async {
+                    manager
+                        .runToolPkgMainHookWithTimeoutMillis(
+                            packageName,
+                            functionName,
+                            event,
+                            Some(stage),
+                            Some(hookId),
+                            functionSource,
+                            payload,
+                            None,
+                            None,
+                            None,
+                            timeout,
+                        )
+                        .await
+                }, || manager.reportToolPkgHookTimeout(packageName, hookId, stage)).await?;
                 if budget.hasExpired() {
                     return Err(manager.reportToolPkgHookTimeout(packageName, hookId, stage));
                 }
@@ -128,12 +133,61 @@ impl ToolPkgPreHookTimeout {
     }
 }
 
+/// Keeps the deadline in the waiting caller rather than the pool used by the hook.
+#[allow(non_snake_case)]
+async fn awaitBeforeHook<T>(
+    deadline: impl std::future::Future<Output = operit_host_api::HostResult<()>>,
+    hook: impl std::future::Future<Output = Result<T, String>>,
+    timedOut: impl FnOnce() -> String,
+) -> Result<T, String> {
+    tokio::select! {
+        biased;
+        timerResult = deadline => match timerResult {
+            Ok(()) => Err(timedOut()),
+            Err(error) => Err(format!("Before-hook deadline timer unavailable: {error}")),
+        },
+        result = hook => result,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use super::ToolPkgPreHookTimeout;
+    use super::{awaitBeforeHook, ToolPkgPreHookTimeout};
+
+    /// A queued or suspended hook cannot prevent other requests from seeing a terminal result.
+    #[tokio::test]
+    async fn deadline_drops_only_the_stalled_concurrent_hook() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct DropFlag<'a>(&'a AtomicBool);
+        impl Drop for DropFlag<'_> {
+            fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); }
+        }
+        let dropped = AtomicBool::new(false);
+        let (started, observed) = tokio::sync::oneshot::channel();
+        let stalled = awaitBeforeHook(
+            async { observed.await.unwrap(); Ok(()) },
+            async {
+                let _guard = DropFlag(&dropped);
+                started.send(()).unwrap();
+                std::future::pending::<Result<u8, String>>().await
+            },
+            || "deadline".to_string(),
+        );
+        let independent = awaitBeforeHook(std::future::pending(), async { Ok(7u8) }, || panic!("timer never resolves"));
+        let (stalled, independent) = tokio::join!(stalled, independent);
+        assert_eq!(stalled, Err("deadline".to_string()));
+        assert_eq!(independent, Ok(7));
+        assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn before_hook_policy_denial_is_not_swallowed() {
+        let result = awaitBeforeHook(std::future::pending(), async { Err::<(), _>("denied".to_string()) }, || panic!("timer never resolves")).await;
+        assert_eq!(result, Err("denied".to_string()));
+    }
 
     /// Keeps after-event notifications and custom notification stages outside the before-hook deadline policy.
     #[test]

@@ -5964,6 +5964,39 @@ async fn discarded_queued_start_finishes_without_a_wall_deadline() {
     assert_eq!(error.kind, JsExecutionErrorKind::WorkerUnavailable);
 }
 
+/// A request times out before its JS worker becomes free and never evaluates late.
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test(flavor = "current_thread")]
+async fn before_hook_deadline_does_not_wait_for_occupied_js_mailbox() {
+    let engine = newTestToolPkgRegistrationEngine();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, blocked) = tokio::sync::oneshot::channel();
+    engine.worker.runtimeHost.enqueueHostJavaScriptRuntimeStateTask(
+        engine.worker.stateHandle,
+        operit_host_api::HostJavaScriptExecutionInterrupt::unlimited(),
+        Box::new(move |_, _| Box::pin(async move {
+            let _ = entered.send(());
+            let _ = blocked.await;
+            Ok(Box::new(()) as operit_host_api::HostJavaScriptRuntimeStateOutput)
+        })),
+    ).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), started).await.unwrap().unwrap();
+
+    let expired = tokio::time::timeout(Duration::from_secs(2), engine.execute_script_function_with_timeout_millis(
+        "exports.before = function() { globalThis.__expiredHookRan = true; };",
+        "before", &testParams(), &BTreeMap::new(), None, true, 50, None,
+    )).await.expect("timeout must be returned while the mailbox is occupied");
+    assert_eq!(expired.unwrap_err().kind, JsExecutionErrorKind::Timeout);
+
+    release.send(()).unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(2), engine.execute_script_function(
+        "exports.next = function() { return globalThis.__expiredHookRan === true; };",
+        "next", &testParams(), &BTreeMap::new(), None, true, None,
+    )).await.unwrap().unwrap();
+    assert_eq!(next.as_deref(), Some("false"));
+    engine.destroy();
+}
+
 /// Keeps an ordinary await alive when another call in the same runtime exhausts its before-hook deadline.
 #[tokio::test(flavor = "current_thread")]
 async fn before_hook_timeout_does_not_cancel_an_unrelated_ordinary_await() {

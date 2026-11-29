@@ -779,6 +779,27 @@ impl ToolPkgManager {
         self.publishExecutionEngine(contextKey, containerPackageName, acquireLease, containerOwned, generation, created)
     }
 
+    /// Leases a hook realm without blocking the caller on cold worker creation.
+    async fn leaseHookExecutionEngineAsync(
+        &self, contextKey: &str, containerPackageName: &str, containerOwned: bool,
+    ) -> Result<(Arc<dyn JsExecutionEngine>, ToolPkgExecutionEngineLease), String> {
+        let (cached, generation) = self.cachedExecutionEngine(contextKey, containerPackageName, true, containerOwned)?;
+        let engine = if let Some(engine) = cached {
+            engine
+        } else {
+            let context = self.executionContext(contextKey, containerPackageName)?;
+            let prepared = self.executionEngineFactory.acquireToolPkgExecutionEngine(context).await?;
+            self.publishExecutionEngine(contextKey, containerPackageName, true, containerOwned, generation, prepared)?
+        };
+        let lease = ToolPkgExecutionEngineLease {
+            manager: self.clone(),
+            contextKey: contextKey.to_string(),
+            containerPackageName: containerPackageName.to_string(),
+            engine: engine.clone(),
+        };
+        Ok((engine, lease))
+    }
+
     /// Acquires a counted page lease while awaiting a prepared engine outside registry locks.
     #[allow(non_snake_case)]
     pub async fn acquireToolPkgExecutionEngineAsync(
@@ -1120,9 +1141,16 @@ impl ToolPkgHookDispatcher for ToolPkgManager {
         crate::execution_result::JsExecutionResult<Option<String>>,
     > {
         let prepared = self.prepareToolPkgHook(enabledPackageNames, &invocation);
+        let manager = self.clone();
         Box::pin(async move {
-            let (engine, script, params, _lease) =
+            let (package, contextKey, script, params) =
                 prepared.map_err(crate::execution_result::JsExecutionError::invalid_request)?;
+            let isMain = contextKey == format!("toolpkg_main:{package}");
+            let (engine, _lease) = if invocation.timeoutMillis.is_some() {
+                manager.leaseHookExecutionEngineAsync(&contextKey, &package, isMain).await
+            } else {
+                manager.leaseExecutionEngine(&contextKey, &package, isMain)
+            }.map_err(crate::execution_result::JsExecutionError::invalid_request)?;
             match invocation.timeoutMillis {
                 Some(timeout) => {
                     engine
@@ -1166,17 +1194,17 @@ impl ToolPkgManager {
             .await
     }
 
-    /// Resolves the engine, script, and event parameters shared by hook execution APIs.
+    /// Captures the script snapshot, realm key and event parameters before waiting for an engine.
     #[allow(non_snake_case)]
     fn prepareToolPkgHook(
         &self,
         enabledPackageNames: &[String],
         invocation: &ToolPkgHookInvocation,
     ) -> Result<(
-        Arc<dyn JsExecutionEngine>,
+        String,
+        String,
         String,
         BTreeMap<String, Value>,
-        ToolPkgExecutionEngineLease,
     ), String> {
         let containerPackageName = invocation.containerPackageName.trim();
         let runtime = self
@@ -1291,12 +1319,7 @@ impl ToolPkgManager {
         }
 
         let contextKey = resolveToolPkgExecutionContextKey(&runtime.packageName, &params);
-        let (engine, lease) = if contextKey == format!("toolpkg_main:{}", runtime.packageName) {
-            self.leaseToolPkgMainExecutionEngine(&runtime.packageName)?
-        } else {
-            self.leaseToolPkgExecutionEngine(&contextKey, &runtime.packageName)?
-        };
-        Ok((engine, script, params, lease))
+        Ok((runtime.packageName.clone(), contextKey, script, params))
     }
 }
 

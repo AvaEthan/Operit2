@@ -4696,10 +4696,10 @@ impl RuntimePackageManager {
         )
     }
 
-    /// Reports the exact timed-out before hook through the active frontend and returned error.
+    /// Returns the exact timed-out before hook without waiting for frontend presentation.
     #[allow(non_snake_case)]
     pub fn reportToolPkgHookTimeout(&self, packageName: &str, hookId: &str, event: &str) -> String {
-        notifyToolPkgHookTimeout(&self.context, packageName, hookId, event)
+        toolPkgHookTimeoutError(packageName, hookId, event)
     }
 
     /// Runs a main hook exported by a ToolPkg container.
@@ -6123,61 +6123,26 @@ pub(crate) fn openComposeDslSessionForContext(
     Ok(id)
 }
 
-/// Publishes a before-hook deadline failure and preserves presentation errors in the returned failure.
+/// The existing request error stream presents this failure. A synchronous
+/// frontend toast would make an expired operation depend on another host ACK.
 #[allow(non_snake_case)]
-fn notifyToolPkgHookTimeout(
-    context: &HostManager,
-    packageName: &str,
-    hookId: &str,
-    event: &str,
-) -> String {
+fn toolPkgHookTimeoutError(packageName: &str, hookId: &str, event: &str) -> String {
     let message =
         format!("前置插件「{packageName}:{hookId}」响应超时（{event}），本次 Hook 已终止。");
     AppLogger::e("ToolPkgHookTimeout", &message);
-    let notification = context
-        .toastHost
-        .as_ref()
-        .ok_or_else(|| "Frontend Toast host is unavailable".to_string())
-        .and_then(|host| host.toast(&message).map_err(|error| error.to_string()));
-    match notification {
-        Ok(()) => format!("TOOLPKG_BEFORE_HOOK_TIMEOUT: {message}"),
-        Err(error) => format!("TOOLPKG_BEFORE_HOOK_TIMEOUT: {message} 超时提示显示失败：{error}"),
-    }
+    format!("TOOLPKG_BEFORE_HOOK_TIMEOUT: {message}")
 }
 
 #[cfg(test)]
-mod hook_timeout_notification_tests {
+mod hook_timeout_error_tests {
     use super::*;
 
-    /// Presents the exact owner and stage while returning the same terminal timeout to the caller.
     #[test]
-    fn before_hook_timeout_is_presented_and_propagated() {
-        let messages = Arc::new(Mutex::new(Vec::new()));
-        let received = messages.clone();
-        let context = HostManager::new().withToastHost(Arc::new(move |message: &str| {
-            received.lock().unwrap().push(message.to_string());
-            Ok(())
-        }));
-        let error =
-            notifyToolPkgHookTimeout(&context, "bridge.wechat", "before-send", "submit_requested");
-        let messages = messages.lock().unwrap();
-        assert_eq!(messages.as_slice(), ["前置插件「bridge.wechat:before-send」响应超时（submit_requested），本次 Hook 已终止。"]);
+    fn before_hook_timeout_keeps_owner_and_stage_without_a_frontend() {
         assert_eq!(
-            error,
-            format!("TOOLPKG_BEFORE_HOOK_TIMEOUT: {}", messages[0])
+            toolPkgHookTimeoutError("bridge.wechat", "before-send", "submit_requested"),
+            "TOOLPKG_BEFORE_HOOK_TIMEOUT: 前置插件「bridge.wechat:before-send」响应超时（submit_requested），本次 Hook 已终止。"
         );
-    }
-
-    /// Propagates a failed presenter instead of claiming that a timeout notice was displayed.
-    #[test]
-    fn before_hook_timeout_preserves_presentation_failure() {
-        let context = HostManager::new().withToastHost(Arc::new(|_message: &str| {
-            Err(operit_host_api::HostError::new("toast channel closed"))
-        }));
-        let error =
-            notifyToolPkgHookTimeout(&context, "bridge.wechat", "before-send", "submit_requested");
-        assert!(error.starts_with("TOOLPKG_BEFORE_HOOK_TIMEOUT: "));
-        assert!(error.ends_with("超时提示显示失败：toast channel closed"));
     }
 }
 
