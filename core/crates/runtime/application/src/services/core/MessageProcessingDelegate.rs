@@ -1658,6 +1658,7 @@ impl MessageProcessingDelegate {
         &mut self, chatId: String, keepPartialResponse: bool, expectedTurnId: Option<u64>,
         settleCancellation: impl FnOnce(Result<Option<ChatMessage>, String>) -> Result<Option<ChatMessage>, String> + 'static,
     ) -> impl std::future::Future<Output = Result<Option<ChatMessage>, String>> + 'static {
+        AppLogger::i("ChatCancelDiag", &format!("stage=reserve_begin chatId={chatId} expectedTurnId={expectedTurnId:?}"));
         if expectedTurnId.is_none() { self.cancelSummaryTasks(Some(&chatId)); }
         let cancellation = self.withExistingRuntime(Some(chatId.clone()), |runtime| {
             runtime.reserveCancellation(expectedTurnId, self.isChatProcessing(&chatId)).map(|reservation|
@@ -1667,23 +1668,45 @@ impl MessageProcessingDelegate {
         let mut delegate = self.clone_for_core();
         async move {
             let Some(reservation) = cancellation else {
+                AppLogger::i("ChatCancelDiag", &format!("stage=no_runtime chatId={chatId}"));
                 if expectedTurnId.is_some() { return Err("Work runtime no longer exists".to_string()); }
                 return Ok(None);
             };
-            let Some((cancelledTurnId, cancellationTurnId, responseStream, service, workspaceToolHook)) = reservation? else { return Ok(None); };
+            if reservation.is_err() {
+                AppLogger::i("ChatCancelDiag", &format!("stage=reserve_error chatId={chatId}"));
+            }
+            let Some((cancelledTurnId, cancellationTurnId, responseStream, service, workspaceToolHook)) = reservation? else {
+                AppLogger::i("ChatCancelDiag", &format!("stage=no_reservation chatId={chatId}"));
+                return Ok(None);
+            };
+            let startedMs = operit_host_api::TimeUtils::currentTimeMillis();
+            let trace = |stage: &str| {
+                let elapsedMs = operit_host_api::TimeUtils::currentTimeMillis().saturating_sub(startedMs);
+                AppLogger::i("ChatCancelDiag", &format!(
+                    "stage={stage} chatId={chatId} turnId={cancelledTurnId} cancellationTurnId={cancellationTurnId} elapsedMs={elapsedMs}"
+                ));
+            };
+            trace("signal_sent");
             if expectedTurnId.is_some() { delegate.cancelSummaryTasks(Some(&chatId)); }
             // The turn owns cancellation even before a send registers or after its stream closes.
+            trace("provider_begin");
             let usageResult = match service {
                 Some(mut service) => service.cancelConversation().await,
                 None => Ok(()),
             };
-            if let Some(registration) = workspaceToolHook { registration.close(); }
+            trace("provider_end");
+            if let Some(registration) = workspaceToolHook {
+                trace("workspace_close_begin");
+                registration.close();
+                trace("workspace_close_end");
+            }
             let ownsCancellation = delegate.withExistingRuntime(Some(chatId.clone()), |runtime| {
                 runtime.activeTurnId == cancellationTurnId && runtime.isCancelling
             }).unwrap_or(false);
             if !ownsCancellation {
                 return usageResult.map(|()| None).map_err(|error| error.to_string());
             }
+            trace("partial_begin");
             let partialMessage = keepPartialResponse
                 .then(|| delegate.detachStreamingAiMessage(chatId.clone()))
                 .flatten();
@@ -1692,7 +1715,10 @@ impl MessageProcessingDelegate {
             }
             // Commit partial output and settle its receipt before admitting another turn.
             // Duplicate cancellation reservations never reach this callback.
+            trace("receipt_begin");
             let result = settleCancellation(usageResult.map(|()| partialMessage).map_err(|error| error.to_string()));
+            trace("receipt_end");
+            trace("lease_begin");
             let cancelled = delegate
                 .withExistingRuntime(Some(chatId.clone()), |runtime| {
                     if runtime.activeTurnId != cancellationTurnId || !runtime.isCancelling {
@@ -1721,7 +1747,11 @@ impl MessageProcessingDelegate {
                     &format!("response_cancelled chatId={} turnId={}", chatId, cancelledTurnId),
                     operit_util::AppLogger::VERBOSE_LEVEL_2,
                 );
-                delegate.finishChatExecution(chatId, InputProcessingState::Idle);
+                trace("lease_stage_end");
+                delegate.finishChatExecution(chatId.clone(), InputProcessingState::Idle);
+                trace("idle_published");
+            } else {
+                trace("ownership_lost");
             }
             result
         }

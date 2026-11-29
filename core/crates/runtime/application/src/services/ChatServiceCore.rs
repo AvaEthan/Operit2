@@ -964,7 +964,10 @@ impl ChatServiceCore {
     /// Reserves the current generation under Holder and completes cancellation after releasing it.
     #[operit_route_macros::operit_core_route(binding = chatId)]
     pub fn cancelMessage(&mut self, chatId: String) -> impl std::future::Future<Output = Result<(), String>> + 'static {
+        AppLogger::i("ChatCancelDiag", &format!("stage=core_entry chatId={chatId}"));
         let turn = self.messageProcessingDelegate.readCurrentTurnCancellationSnapshot(chatId.clone());
+        let snapshotTurnId = turn.as_ref().map(|snapshot| snapshot.turnId);
+        AppLogger::i("ChatCancelDiag", &format!("stage=snapshot_read chatId={chatId} turnId={snapshotTurnId:?}"));
         let processing = self.messageProcessingDelegate.clone_for_core();
         let mut history = self.chatHistoryDelegate.clone_for_core();
         let pending = self.messageProcessingDelegate.cancelMessage(chatId.clone(), move |result| {

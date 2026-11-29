@@ -799,7 +799,13 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
                       onGuideMessage: widget.onGuideMessage,
                       onInterruptAndSendMessage:
                           widget.onInterruptAndSendMessage,
-                      onCancelMessage: widget.onCancelMessage,
+                      onCancelMessage: () {
+                        ClientLogger.i(
+                          'stage=button_tap chatId=${widget.currentChatId}',
+                          tag: 'ChatCancelDiag',
+                        );
+                        widget.onCancelMessage();
+                      },
                       voiceInput: widget.voiceInput,
                       inputExpanded: _inputExpanded,
                       onToggleInputExpansion: _toggleInputExpansion,

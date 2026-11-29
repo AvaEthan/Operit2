@@ -153,6 +153,14 @@ fn ensureRootfsAbsolutePath(rootfsDir: &Path, absolutePath: &Path) -> HostResult
             "Android managed runtime path must be absolute: {value}"
         )));
     }
-    std::fs::create_dir_all(rootfsDir.join(value.trim_start_matches('/')))?;
+    let target = rootfsDir.join(value.trim_start_matches('/'));
+    std::fs::create_dir_all(&target).map_err(|error| {
+        let mut hostError = HostError::from(error);
+        hostError.message = format!(
+            "Cannot prepare Android PRoot directory {value} in {} (create_dir_all): {}",
+            rootfsDir.display(), hostError.message,
+        );
+        hostError
+    })?;
     Ok(())
 }

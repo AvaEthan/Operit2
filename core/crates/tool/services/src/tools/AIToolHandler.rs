@@ -1056,6 +1056,21 @@ impl AIToolHandler {
         let legacyTool = std::sync::OnceLock::new();
         let tool = || legacyTool.get_or_init(|| request.toLegacyTool());
         let isAiInvocation = matches!(policy, ToolExecutionPolicy::Ai { .. });
+        // Diagnostic build only: trace the candidate without logging parameters or paths.
+        let traceId = (isAiInvocation && request.name == "make_directory").then(|| {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT_TRACE_ID: AtomicUsize = AtomicUsize::new(1);
+            NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed)
+        });
+        let trace = |stage: &str| {
+            if let Some(callId) = traceId {
+                let chatId = context.turnSnapshot().and_then(|turn| turn.callerChatId.as_deref()).unwrap_or("none");
+                operit_util::AppLogger::i("ChatToolDiag", &format!(
+                    "stage={stage} tool=make_directory chatId={chatId} callId={callId}"
+                ));
+            }
+        };
+        trace("request_begin");
         let logExecution = if isAiInvocation {
             ChainLogger::info
         } else {
@@ -1086,29 +1101,37 @@ impl AIToolHandler {
             }
             // Reading admitted executions must not queue behind the package hooks being observed.
             if isAiInvocation && request.name != "package_wait" {
+                trace("interception_begin");
                 let interception = self.checkToolInterception(tool()).await?;
                 if let AIToolHookDecision::Block(_) = interception {
                     return Ok(vec![Self::toolInterceptionResult(tool(), interception)]);
                 }
             }
+            trace("activation_begin");
             if !self.getToolExecutorOrActivate(&request.name).await? {
                 return Ok(vec![Self::failedInvocation(tool(), format!("Tool not found: {}", request.name))]);
             }
             let executor = self.getToolExecutor(&request.name)
                 .ok_or_else(|| format!("Registered executor disappeared: {}", request.name))?;
+            trace("prepare_begin");
             let prepared = match executor.prepare(request, context, isAiInvocation) {
                 Ok(prepared) => prepared,
                 Err(error) => return Ok(vec![Self::failedInvocation(tool(), format!("Invalid tool invocation: {error}"))]),
             };
             if isAiInvocation {
                 if let Some(access) = prepared.access {
+                    trace("permissions_begin");
                     if let Err(denied) = self.executeAccessPreflightAsync(tool(), access).await {
                         return Ok(vec![denied]);
                     }
                 }
+                trace("started_hooks_begin");
                 self.notifyToolExecutionStarted(tool());
+                trace("started_hooks_end");
             }
+            trace("invoke_begin");
             let collected = prepared.invoke.await;
+            trace("invoke_end");
             if let Some(name) = BuiltinToolName::from_name(&request.name) {
                 for result in &collected {
                     assert!(result.toolName == request.name,
@@ -1123,6 +1146,7 @@ impl AIToolHandler {
             }
             Ok(collected)
         }.await;
+        trace("result_hooks_begin");
         match &execution {
             Ok(results) => {
                 if isAiInvocation {
@@ -1144,6 +1168,7 @@ impl AIToolHandler {
                 ChainLogger::error(TOOL_CHAIN, "tool.execute.error", &[("tool", request.name.clone()), ("error", error.clone())]);
             }
         }
+        trace("result_hooks_end");
         execution
     }
 

@@ -2785,12 +2785,26 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (chatId == null ||
         _isPreparingChatSwitch ||
         _requestedChatFlowChatId != chatId) {
+      ClientLogger.i(
+        'stage=screen_rejected chatId=$chatId '
+        'switching=$_isPreparingChatSwitch '
+        'flowMatch=${_requestedChatFlowChatId == chatId}',
+        tag: 'ChatCancelDiag',
+      );
       return;
     }
-    _viewModel.cancelMessage(chatId).catchError((
-      Object error,
-      StackTrace stackTrace,
-    ) {
+    final timer = Stopwatch()..start();
+    ClientLogger.i('stage=dispatch chatId=$chatId', tag: 'ChatCancelDiag');
+    _viewModel.cancelMessage(chatId).then<void>((_) {
+      ClientLogger.i(
+        'stage=reply chatId=$chatId elapsedMs=${timer.elapsedMilliseconds}',
+        tag: 'ChatCancelDiag',
+      );
+    }).catchError((Object error, StackTrace stackTrace) {
+      ClientLogger.i(
+        'stage=reply_error chatId=$chatId elapsedMs=${timer.elapsedMilliseconds}',
+        tag: 'ChatCancelDiag',
+      );
       debugPrint('Failed to cancel chat message: $error\n$stackTrace');
     });
   }

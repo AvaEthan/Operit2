@@ -655,7 +655,9 @@ impl WorkspaceToolHookSession {
     }
 
     pub fn close(&self) {
+        self.traceBackupStage("close_lock_begin");
         let state = self.state.lock().expect("WorkspaceToolHookSession mutex poisoned");
+        self.traceBackupStage("close_lock_acquired");
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -663,6 +665,7 @@ impl WorkspaceToolHookSession {
             return;
         }
         let vfs = self.manager.vfs();
+        self.traceBackupStage("finalize_begin");
         self.manager.finalizeTurn(
             &vfs,
             &self.workspacePath,
@@ -672,6 +675,14 @@ impl WorkspaceToolHookSession {
             &state.beforeFiles,
             &state.affectedPaths,
         );
+        self.traceBackupStage("finalize_end");
+    }
+
+    fn traceBackupStage(&self, stage: &str) {
+        let chatId = self.chatScopeId.as_deref().unwrap_or("none");
+        operit_util::AppLogger::i("ChatBackupDiag", &format!(
+            "stage={stage} chatId={chatId} hookId={}", self.id
+        ));
     }
 }
 
@@ -690,12 +701,18 @@ impl AIToolHook for WorkspaceToolHookSession {
             return;
         }
 
+        let trace = |stage: &str| {
+            if tool.name == "make_directory" { self.traceBackupStage(stage); }
+        };
+        trace("start_lock_begin");
         let mut state = self.state.lock().expect("WorkspaceToolHookSession mutex poisoned");
+        trace("start_lock_acquired");
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
         if !state.initialized {
             let vfs = self.manager.vfs();
+            trace("snapshot_init_begin");
             let Some(gitignoreRules) = self.manager.beginTurn(
                 &vfs,
                 &self.workspacePath,
@@ -704,6 +721,7 @@ impl AIToolHook for WorkspaceToolHookSession {
             ) else {
                 return;
             };
+            trace("snapshot_init_end");
             state.gitignoreRules = gitignoreRules;
             state.initialized = true;
         }
@@ -713,6 +731,7 @@ impl AIToolHook for WorkspaceToolHookSession {
             .manager
             .objectsDir(&self.workspacePath, self.chatScopeId.as_deref());
         let gitignoreRules = state.gitignoreRules.clone();
+        trace("capture_begin");
         for path in affectedPaths {
             // A path first touched later in the same turn must keep its original
             // before-state; paths created by an earlier tool have no before blob.
@@ -729,6 +748,7 @@ impl AIToolHook for WorkspaceToolHookSession {
                 );
             }
         }
+        trace("capture_end");
     }
 
     fn onToolExecutionResult(&self, tool: &AITool, result: &ToolResult) {
