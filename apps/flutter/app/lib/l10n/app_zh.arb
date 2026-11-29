@@ -3562,5 +3562,7 @@
   "settingsUsageWeekdayMon": "周一",
   "settingsUsageWeekdayWed": "周三",
   "settingsUsageWeekdayFri": "周五",
-  "settingsUsageWeekdaySun": "周日"
+  "settingsUsageWeekdaySun": "周日",
+  "workspaceCopyAll": "复制全文",
+  "workspaceShareFile": "分享文件"
 }

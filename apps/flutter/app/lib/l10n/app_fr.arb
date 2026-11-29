@@ -3658,5 +3658,7 @@
   "settingsUsageWeekdayMon": "Lun",
   "settingsUsageWeekdayWed": "Mer",
   "settingsUsageWeekdayFri": "Ven",
-  "settingsUsageWeekdaySun": "Dim"
+  "settingsUsageWeekdaySun": "Dim",
+  "workspaceCopyAll": "Copier tout le texte",
+  "workspaceShareFile": "Partager le fichier"
 }

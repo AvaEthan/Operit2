@@ -4135,5 +4135,7 @@
   "settingsUsageWeekdayMon": "Mon",
   "settingsUsageWeekdayWed": "Wed",
   "settingsUsageWeekdayFri": "Fri",
-  "settingsUsageWeekdaySun": "Sun"
+  "settingsUsageWeekdaySun": "Sun",
+  "workspaceCopyAll": "Copy all text",
+  "workspaceShareFile": "Share file"
 }
