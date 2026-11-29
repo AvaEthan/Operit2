@@ -680,7 +680,7 @@ impl WorkspaceToolHookSession {
 
     fn traceBackupStage(&self, stage: &str) {
         let chatId = self.chatScopeId.as_deref().unwrap_or("none");
-        operit_util::AppLogger::i("ChatBackupDiag", &format!(
+        operit_util::AppLogger::AppLogger::i("ChatBackupDiag", &format!(
             "stage={stage} chatId={chatId} hookId={}", self.id
         ));
     }

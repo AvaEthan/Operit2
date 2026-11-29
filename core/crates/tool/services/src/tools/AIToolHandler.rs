@@ -1065,7 +1065,7 @@ impl AIToolHandler {
         let trace = |stage: &str| {
             if let Some(callId) = traceId {
                 let chatId = context.turnSnapshot().and_then(|turn| turn.callerChatId.as_deref()).unwrap_or("none");
-                operit_util::AppLogger::i("ChatToolDiag", &format!(
+                operit_util::AppLogger::AppLogger::i("ChatToolDiag", &format!(
                     "stage={stage} tool=make_directory chatId={chatId} callId={callId}"
                 ));
             }
