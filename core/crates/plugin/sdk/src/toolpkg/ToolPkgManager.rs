@@ -425,7 +425,10 @@ impl ToolPkgManager {
             *previous = revisions;
             revoked
         };
-        *self.containers.write().expect("toolpkg container runtime lock poisoned") = containers;
+        // Publish the source map and invalidate changed generations under the same
+        // container guard. Script readers take this guard before the engine registry.
+        let mut currentContainers = self.containers.write().expect("toolpkg container runtime lock poisoned");
+        *currentContainers = containers;
         *self.subpackageByPackageName.write().expect("toolpkg subpackage runtime lock poisoned") = subpackages;
         self.takeExecutionEnginesMatching(
             |entry| revoked.contains(&entry.containerPackageName),
@@ -783,12 +786,19 @@ impl ToolPkgManager {
     async fn leaseHookExecutionEngineAsync(
         &self, contextKey: &str, containerPackageName: &str, containerOwned: bool,
     ) -> Result<(Arc<dyn JsExecutionEngine>, ToolPkgExecutionEngineLease), String> {
+        let trace = crate::javascript::current_toolpkg_wait_trace();
+        let mark = |stage| { if let Some(trace) = &trace { trace(stage); } };
+        mark("hook_realm_cache_begin");
         let (cached, generation) = self.cachedExecutionEngine(contextKey, containerPackageName, true, containerOwned)?;
         let engine = if let Some(engine) = cached {
+            mark("hook_realm_cache_hit");
             engine
         } else {
+            mark("hook_realm_cache_miss");
             let context = self.executionContext(contextKey, containerPackageName)?;
+            mark("hook_realm_pool_begin");
             let prepared = self.executionEngineFactory.acquireToolPkgExecutionEngine(context).await?;
+            mark("hook_realm_publish_begin");
             self.publishExecutionEngine(contextKey, containerPackageName, true, containerOwned, generation, prepared)?
         };
         let lease = ToolPkgExecutionEngineLease {
@@ -1023,13 +1033,13 @@ impl ToolPkgManager {
     /// Shares the main source for one catalog generation and rejects publication after revocation.
     #[allow(non_snake_case)]
     fn readToolPkgMainScript(&self, runtime: &ToolPkgContainerRuntime) -> Option<String> {
-        let containers = self.containers.read().expect("toolpkg container runtime lock poisoned");
-        let registered = containers.get(&runtime.packageName)?;
-        if registered.sourceType != runtime.sourceType || registered.sourcePath != runtime.sourcePath
-            || registered.mainEntry != runtime.mainEntry {
-            return None;
-        }
+        let sourceMatches = |registered: &ToolPkgContainerRuntime| {
+            registered.sourceType == runtime.sourceType && registered.sourcePath == runtime.sourcePath
+                && registered.mainEntry == runtime.mainEntry
+        };
         let generation = {
+            let containers = self.containers.read().expect("toolpkg container runtime lock poisoned");
+            if !sourceMatches(containers.get(&runtime.packageName)?) { return None; }
             let mut registry = self.toolPkgExecutionEngines.lock().expect("toolpkg execution engine mutex poisoned");
             if registry.closed { return None; }
             if let Some(script) = registry.mainScripts.get(&runtime.packageName) {
@@ -1037,7 +1047,10 @@ impl ToolPkgManager {
             }
             *registry.packageGenerations.entry(runtime.packageName.clone()).or_insert(0)
         };
+        // VFS and archive decoding must not keep catalog publication waiting.
         let script = self.readToolPkgResourceText(runtime, &runtime.mainEntry)?;
+        let containers = self.containers.read().expect("toolpkg container runtime lock poisoned");
+        if !sourceMatches(containers.get(&runtime.packageName)?) { return None; }
         let mut registry = self.toolPkgExecutionEngines.lock().expect("toolpkg execution engine mutex poisoned");
         if registry.closed || registry.packageGenerations.get(&runtime.packageName) != Some(&generation) {
             return None;
@@ -1146,12 +1159,17 @@ impl ToolPkgHookDispatcher for ToolPkgManager {
             let (package, contextKey, script, params) =
                 prepared.map_err(crate::execution_result::JsExecutionError::invalid_request)?;
             let isMain = contextKey == format!("toolpkg_main:{package}");
-            let (engine, _lease) = if invocation.timeoutMillis.is_some() {
+            let trace = crate::javascript::current_toolpkg_wait_trace();
+            let mark = |stage| { if let Some(trace) = &trace { trace(stage); } };
+            mark("hook_lease_begin");
+            let (engine, lease) = if invocation.timeoutMillis.is_some() {
                 manager.leaseHookExecutionEngineAsync(&contextKey, &package, isMain).await
             } else {
                 manager.leaseExecutionEngine(&contextKey, &package, isMain)
             }.map_err(crate::execution_result::JsExecutionError::invalid_request)?;
-            match invocation.timeoutMillis {
+            mark("hook_lease_end");
+            mark("hook_dispatch_begin");
+            let result = match invocation.timeoutMillis {
                 Some(timeout) => {
                     engine
                         .execute_script_function_with_timeout_millis(
@@ -1177,7 +1195,12 @@ impl ToolPkgHookDispatcher for ToolPkgManager {
                         )
                         .await
                 }
-            }
+            };
+            mark("hook_dispatch_end");
+            mark("hook_lease_release_begin");
+            drop(lease);
+            mark("hook_lease_release_end");
+            result
         })
     }
 }

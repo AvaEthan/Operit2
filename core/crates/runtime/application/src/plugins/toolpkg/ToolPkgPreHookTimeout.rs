@@ -159,6 +159,160 @@ async fn awaitBeforeHook<T>(
 
 #[cfg(test)]
 mod tests {
+
+    mod prepare_handoff_regression {
+        use super::super::awaitBeforeHook;
+        use std::cell::Cell;
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        use std::sync::Arc;
+        use std::task::{Context, Poll, Waker};
+        use tokio::sync::oneshot;
+
+        const DEADLINE: &str = "manual before-hook deadline";
+        const HOOK_VALUE: u8 = 7;
+
+        #[derive(Default)]
+        struct JsCounts {
+            polls: AtomicUsize,
+            drops: AtomicUsize,
+        }
+
+        struct JsProbe(Arc<JsCounts>);
+
+        impl Future for JsProbe {
+            type Output = Result<u8, String>;
+
+            fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+                self.get_mut().0.polls.fetch_add(1, Relaxed);
+                Poll::Ready(Ok(HOOK_VALUE))
+            }
+        }
+
+        impl Drop for JsProbe {
+            fn drop(&mut self) {
+                self.0.drops.fetch_add(1, Relaxed);
+            }
+        }
+
+        // Adapter for the current inline prepare handoff. Replace this with the
+        // production receive/await helper when one is available. `entered_wait` marks
+        // entry into the caller's receive path, not entry into a real scheduler job.
+        async fn await_prepared<F: Future<Output = Result<u8, String>>>(
+            receiver: oneshot::Receiver<(F, i64)>,
+            entered_wait: &Cell<bool>,
+        ) -> Result<u8, String> {
+            entered_wait.set(true);
+            let (pending, _prepared_at) = receiver
+                .await
+                .map_err(|_| "ToolPkg hook preparation did not return".to_string())?;
+            pending.await
+        }
+
+        async fn manual_deadline(receiver: oneshot::Receiver<()>) -> operit_host_api::HostResult<()> {
+            receiver.await.expect("test unexpectedly dropped the deadline sender");
+            Ok(())
+        }
+
+        #[test]
+        fn deadline_closes_wait_and_late_prepare_drops_unpolled() {
+            let (fire, deadline) = oneshot::channel();
+            let (publish, prepared) = oneshot::channel();
+            let (finish_prepare, finish_requested) = oneshot::channel::<()>();
+            let entered_wait = Cell::new(false);
+            let counts = Arc::new(JsCounts::default());
+            let mut caller = std::pin::pin!(awaitBeforeHook(
+                manual_deadline(deadline),
+                await_prepared(prepared, &entered_wait),
+                || DEADLINE.to_string(),
+            ));
+            let mut cx = Context::from_waker(Waker::noop());
+            let prepare_counts = Arc::clone(&counts);
+            let mut prepare_job = std::pin::pin!(async move {
+                // Models the worker's initial cancellation check, followed by
+                // preparation that is already in flight and may return after expiry.
+                assert!(!publish.is_closed());
+                finish_requested.await.expect("test must release preparation");
+                let pending = JsProbe(prepare_counts);
+                publish.send((pending, 0_i64))
+            });
+
+            // Manual polls put caller and preparation in flight before the deadline.
+            assert!(caller.as_mut().poll(&mut cx).is_pending());
+            assert!(entered_wait.get());
+            assert!(prepare_job.as_mut().poll(&mut cx).is_pending());
+
+            fire.send(()).expect("deadline receiver should still be live");
+            assert_eq!(
+                caller.as_mut().poll(&mut cx),
+                Poll::Ready(Err(DEADLINE.to_string())),
+            );
+
+            // Release preparation while `caller` is still in scope: select must
+            // already have dropped the receiver, so the late send returns ownership.
+            finish_prepare.send(()).expect("preparation should still be in flight");
+            let rejected = match prepare_job.as_mut().poll(&mut cx) {
+                Poll::Ready(Err(payload)) => payload,
+                Poll::Ready(Ok(())) => panic!("late preparation was accepted after timeout"),
+                Poll::Pending => panic!("preparation did not return after release"),
+            };
+            // Match the patch's `let _ = sender.send(...)`: discard the payload.
+            assert_eq!(counts.drops.load(Relaxed), 0);
+            drop(rejected);
+            assert_eq!(counts.drops.load(Relaxed), 1);
+            assert_eq!(counts.polls.load(Relaxed), 0);
+        }
+
+        #[test]
+        fn prepared_hook_runs_when_published_before_deadline() {
+            let (_fire, deadline) = oneshot::channel(); // Live but never signalled.
+            let (publish, prepared) = oneshot::channel();
+            let entered_wait = Cell::new(false);
+            let counts = Arc::new(JsCounts::default());
+            let mut caller = std::pin::pin!(awaitBeforeHook(
+                manual_deadline(deadline),
+                await_prepared(prepared, &entered_wait),
+                || panic!("deadline was not signalled"),
+            ));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(caller.as_mut().poll(&mut cx).is_pending());
+            assert!(entered_wait.get());
+
+            assert!(publish.send((JsProbe(counts.clone()), 0_i64)).is_ok());
+            assert_eq!(counts.polls.load(Relaxed), 0, "publishing must not poll JS");
+            assert_eq!(caller.as_mut().poll(&mut cx), Poll::Ready(Ok(HOOK_VALUE)));
+            assert_eq!(counts.polls.load(Relaxed), 1);
+            assert_eq!(counts.drops.load(Relaxed), 1);
+        }
+
+        #[test]
+        fn biased_deadline_discards_a_buffered_prepare_result() {
+            let (fire, deadline) = oneshot::channel();
+            let (publish, prepared) = oneshot::channel();
+            let entered_wait = Cell::new(false);
+            let counts = Arc::new(JsCounts::default());
+            let mut caller = std::pin::pin!(awaitBeforeHook(
+                manual_deadline(deadline),
+                await_prepared(prepared, &entered_wait),
+                || DEADLINE.to_string(),
+            ));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(caller.as_mut().poll(&mut cx).is_pending());
+            assert!(entered_wait.get());
+
+            // Make both inputs ready without polling the caller in between.
+            assert!(publish.send((JsProbe(counts.clone()), 0_i64)).is_ok());
+            fire.send(()).expect("deadline receiver should still be live");
+            assert_eq!(counts.drops.load(Relaxed), 0);
+            assert_eq!(
+                caller.as_mut().poll(&mut cx),
+                Poll::Ready(Err(DEADLINE.to_string())),
+            );
+            assert_eq!(counts.polls.load(Relaxed), 0);
+            assert_eq!(counts.drops.load(Relaxed), 1);
+        }
+    }
     use std::thread;
     use std::time::Duration;
 

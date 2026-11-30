@@ -175,6 +175,33 @@ pub type JsExecutionFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 /// Represents a Send result while its local JavaScript session is driven by the owning Host.
 pub type JsExecutionCompletion<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
+// Diagnostic scope covers one Rust poll only. The Host receives an explicit clone
+// when a request crosses to a different thread; no trace is a guest parameter.
+#[doc(hidden)]
+pub type ToolPkgWaitTrace = Arc<dyn Fn(&'static str) + Send + Sync>;
+thread_local! {
+    static TOOLPKG_WAIT_TRACE: std::cell::RefCell<Option<ToolPkgWaitTrace>> = const { std::cell::RefCell::new(None) };
+}
+
+#[doc(hidden)]
+pub fn current_toolpkg_wait_trace() -> Option<ToolPkgWaitTrace> {
+    TOOLPKG_WAIT_TRACE.with(|slot| slot.borrow().clone())
+}
+
+#[doc(hidden)]
+pub async fn with_toolpkg_wait_trace<T>(trace: Option<ToolPkgWaitTrace>, mut future: JsExecutionCompletion<T>) -> T {
+    struct Restore(Option<ToolPkgWaitTrace>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TOOLPKG_WAIT_TRACE.with(|slot| { slot.replace(self.0.take()); });
+        }
+    }
+    std::future::poll_fn(move |cx| {
+        let _restore = Restore(TOOLPKG_WAIT_TRACE.with(|slot| slot.replace(trace.clone())));
+        future.as_mut().poll(cx)
+    }).await
+}
+
 /// Identifies the storage scope selected before a ToolPkg registration is evaluated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

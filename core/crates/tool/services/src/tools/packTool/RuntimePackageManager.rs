@@ -4757,7 +4757,10 @@ impl RuntimePackageManager {
         let startedAt = currentTimeMillis();
         let packageName = self.normalizePackageName(containerPackageName);
         let timedFunction = functionName.to_string();
+        use crate::tools::AIToolHandler::AIToolHandler;
         let timedEvent = eventName.unwrap_or(event).to_string();
+        let traceHook = pluginId.unwrap_or("-");
+        AIToolHandler::traceWaitChain("hook_prepare_begin", &packageName, traceHook);
         let pending = self.toolPkgManager().dispatchToolPkgHook(
             &self.getEnabledPackageNames(),
             ToolPkgHookInvocation {
@@ -4778,10 +4781,22 @@ impl RuntimePackageManager {
             },
         );
         let preparedAt = currentTimeMillis();
+        AIToolHandler::traceWaitChain("hook_prepare_returned", &packageName, traceHook);
         let manager = self.clone();
         let hookId = pluginId.map(str::to_owned);
         Box::pin(async move {
-            let result = pending.await;
+            let trace = AIToolHandler::waitChainCallId().map(|callId| {
+                let traceHook = hookId.as_deref().unwrap_or("-");
+                let owner = packageName.clone();
+                let hook = traceHook.to_owned();
+                std::sync::Arc::new(move |stage: &'static str| {
+                    AppLogger::i("ChatWaitDiag", &format!(
+                        "callId={callId} stage={stage} owner={owner} hook={hook} thread={:?}",
+                        std::thread::current().id(),
+                    ));
+                }) as operit_plugin_sdk::javascript::ToolPkgWaitTrace
+            });
+            let result = operit_plugin_sdk::javascript::with_toolpkg_wait_trace(trace, pending).await;
             let completedAt = currentTimeMillis();
             AppLogger::v_with_level(
                 "ToolPkgTiming",

@@ -467,7 +467,10 @@ impl JsEngineWorker {
         textResources: Option<Arc<ToolPkgTextResources>>,
         useComposeDslTextResources: bool,
     ) -> JsExecutionCompletion<JsExecutionResult<Option<Value>>> {
+        let waitTrace = operit_plugin_sdk::javascript::current_toolpkg_wait_trace();
+        if let Some(trace) = &waitTrace { trace("hook_js_scope_begin"); }
         let executionHost = self.executionHost.as_ref().map(|host| host.capture_tool_invocation_host());
+        if let Some(trace) = &waitTrace { trace("hook_js_scope_end"); }
         let worker = self.clone();
         Box::pin(async move {
             if !worker.alive.load(Ordering::Acquire) {
@@ -545,9 +548,12 @@ impl JsEngineWorker {
             let timingForStart = request.ipcTiming.clone();
             let aliveForStart = worker.alive.clone();
             let task = scriptRequestStepTask(JsScriptRequestStep::Start(request));
+            if let Some(trace) = &waitTrace { trace("hook_js_enqueue_begin"); }
+            let workerTrace = waitTrace.clone();
             worker.runtimeHost.enqueueHostJavaScriptRuntimeStateTask(
                 worker.stateHandle, interrupt,
                 Box::new(move |state, interrupt| Box::pin(scopedJavaScriptTask(async move {
+                    if let Some(trace) = &workerTrace { trace("hook_js_worker_start"); }
                     let result = async {
                         if let Some(timing) = &timingForStart {
                             timing.mark("schedulerWaitMs").map_err(javaScriptExecutionErrorFromHost)?;
@@ -564,10 +570,13 @@ impl JsEngineWorker {
                     Ok(Box::new(()) as HostJavaScriptRuntimeStateOutput)
                 }))),
             ).map_err(javaScriptExecutionErrorFromHost)?;
+            if let Some(trace) = &waitTrace { trace("hook_js_enqueue_end"); }
             // The queued task owns completion; dropping an unstarted task must disconnect its caller.
             drop(completion);
             let receive = async {
-                receiver.await.map_err(|_| {
+                let response = receiver.await;
+                if let Some(trace) = &waitTrace { trace("hook_js_reply_observed"); }
+                response.map_err(|_| {
                     JsExecutionError::worker_unavailable(
                         "JavaScript execution completion channel disconnected",
                     )
@@ -900,11 +909,16 @@ impl PreparedJsEngine {
         context: ToolPkgExecutionContext,
     ) -> Result<JsEngine, String> {
         context.validate()?;
+        let waitTrace = operit_plugin_sdk::javascript::current_toolpkg_wait_trace();
+        let mark = |stage| { if let Some(trace) = &waitTrace { trace(stage); } };
+        mark("hook_bind_auth_begin");
         let host = executionHost.for_toolpkg_execution_context(&context)?;
+        mark("hook_bind_auth_end");
         let worker = &mut self.engine.worker;
         let boundHost = host.clone();
         // Keep the affine state task on its Host. Only the binding result crosses back.
         let (sender, receiver) = tokio::sync::oneshot::channel();
+        mark("hook_bind_enqueue_begin");
         worker.runtimeHost.enqueueHostJavaScriptRuntimeStateTask(
             worker.stateHandle,
             HostJavaScriptExecutionInterrupt::unlimited(),
@@ -929,9 +943,11 @@ impl PreparedJsEngine {
                 })
             }),
         ).map_err(|error| error.to_string())?;
+        mark("hook_bind_enqueue_end");
         receiver.await
             .map_err(|_| "JavaScript runtime state worker disconnected during ToolPkg binding".to_string())?
             .map_err(|error| error.to_string())?;
+        mark("hook_bind_reply");
         worker.executionHost = Some(host);
         Ok(self.engine)
     }
