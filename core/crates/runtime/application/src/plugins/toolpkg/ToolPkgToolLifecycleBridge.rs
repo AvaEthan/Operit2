@@ -8,6 +8,7 @@ use operit_plugin_sdk::toolpkg::ToolPkgHooks::ToolPkgToolLifecycleHookRegistrati
 use operit_plugin_sdk::toolpkg::ToolPkgParser::ToolPkgContainerRuntime;
 use operit_tools::tools::climode::CliToolModeSupport::HiddenToolCatalogEntry;
 use operit_tools::tools::packTool::RuntimePackageManager::RuntimePackageManager;
+use operit_tools::tools::AIToolHandler::AIToolHandler;
 use operit_tools::tools::AIToolHook::{AIToolHook, AIToolHookDecision};
 use operit_tools::ConversationMarkupManager::ToolResult;
 use operit_tools::ToolExecutionManager::{AITool, ToolExecutionManager, ToolRuntimeContext};
@@ -135,15 +136,18 @@ impl AIToolHook for ToolLifecycleBridge {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<AIToolHookDecision, String>> + Send + 'a>> {
         let executionContext = ToolExecutionManager::currentToolRuntimeContext();
         Box::pin(async move {
-            let manager = RuntimePackageManager::readySnapshot(
-                self.runtime.tool_handler().getOrCreatePackageManager(),
-            )
-            .await?;
+            AIToolHandler::traceWaitChain("get_pkg_manager_begin", "core", "-");
+            let manager = self.runtime.tool_handler().getOrCreatePackageManager();
+            AIToolHandler::traceWaitChain("get_pkg_manager_end", "core", "-");
+            let manager = RuntimePackageManager::readySnapshot(manager).await?;
+            AIToolHandler::traceWaitChain("validate_ctx_begin", "core", "-");
             ToolPkgToolLifecycleBridge::validateExecutionContext(
                 &manager,
                 executionContext.as_ref(),
             )?;
+            AIToolHandler::traceWaitChain("hook_budget_begin", "core", "-");
             let budget = super::ToolPkgPreHookTimeout::ToolPkgPreHookTimeout::fromPreferences()?;
+            AIToolHandler::traceWaitChain("hook_budget_end", "core", "-");
             for container in manager.getEnabledToolPkgContainerRuntimes() {
                 let ownerContext = ToolPkgToolLifecycleBridge::executionContextForOwner(
                     &manager, executionContext.as_ref(), &container.packageName,
@@ -151,12 +155,14 @@ impl AIToolHook for ToolLifecycleBridge {
                 for hook in container.toolLifecycleHooks {
                     let mut payload = build_base_payload(tool);
                     payload["runtimeContext"] = ownerContext.clone();
+                    AIToolHandler::traceWaitChain("pkg_intercept_begin", &container.packageName, &hook.id);
                     let raw = super::ToolPkgPreHookTimeout::ToolPkgPreHookTimeout::runHook(
                         Some(&budget), &manager, &container.packageName, &hook.function,
                         TOOLPKG_EVENT_TOOL_LIFECYCLE, "tool_call_intercept", &hook.id,
                         hook.functionSource.as_deref(), payload,
-                    ).await?;
-                    let decision = decode_intercept_result(raw)?;
+                    ).await;
+                    AIToolHandler::traceWaitChain(if raw.is_ok() { "pkg_intercept_end" } else { "pkg_intercept_error" }, &container.packageName, &hook.id);
+                    let decision = decode_intercept_result(raw?)?;
                     if let AIToolHookDecision::Block(_) = decision {
                         return Ok(decision);
                     }

@@ -13,7 +13,7 @@ use operit_vfs::VisualFileSystem::VisualFileSystem;
 use operit_tools::tools::AIToolHandler::AIToolHandler;
 use operit_tools::tools::AIToolHook::AIToolHook;
 use operit_tools::ConversationMarkupManager::ToolResult;
-use operit_tools::ToolExecutionManager::AITool;
+use operit_tools::ToolExecutionManager::{AITool, ToolExecutionManager};
 
 /// Snapshot data belongs to the workspace and is excluded from its own captures.
 const BACKUP_DIR_NAME: &str = ".operit/backups";
@@ -374,14 +374,22 @@ impl WorkspaceBackupManager {
         workspacePath: &str,
         messageTimestamp: i64,
         chatId: Option<&str>,
+        trace: impl Fn(&str),
     ) -> Option<Vec<String>> {
+        trace("workspace_stat_begin");
         let workspaceInfo = vfs.fileExists(workspacePath).ok()?;
+        trace("workspace_stat_end");
         if !workspaceInfo.exists || !workspaceInfo.isDirectory {
             return None;
         }
         let objectsDir = self.objectsDir(workspacePath, chatId);
+        trace("old_objects_delete_begin");
         let _ = vfs.deleteFile(&objectsDir, true);
+        trace("old_objects_delete_end");
+        trace("objects_dir_prepare_begin");
         ensureDirectory(vfs, &objectsDir);
+        trace("objects_dir_prepare_end");
+        trace("snapshot_save_begin");
         self.saveTurnSnapshot(
             vfs,
             chatId,
@@ -391,7 +399,11 @@ impl WorkspaceBackupManager {
                 files: BTreeMap::new(),
             },
         );
-        Some(self.loadGitignoreRulesProvider(vfs, workspacePath))
+        trace("snapshot_save_end");
+        trace("ignore_load_begin");
+        let rules = self.loadGitignoreRulesProvider(vfs, workspacePath);
+        trace("ignore_load_end");
+        Some(rules)
     }
 
     /// Captures after-state once, when the turn ends, and persists the changes.
@@ -438,23 +450,30 @@ impl WorkspaceBackupManager {
         objectsDir: &str,
         captures: &mut BTreeMap<String, Capture>,
     ) {
+        let trace = |stage: &str| AIToolHandler::traceWaitChain(stage, "backup", "-");
         let normalizedTargetPath = targetPath.trim().trim_end_matches('/');
         let Some(relativeTarget) = makeRelativePath(workspacePath, normalizedTargetPath) else {
             return;
         };
-        let Ok(existsData) = vfs.fileExists(normalizedTargetPath) else {
+        trace("capture_stat_begin");
+        let exists = vfs.fileExists(normalizedTargetPath);
+        trace("capture_stat_end");
+        let Ok(existsData) = exists else {
             return;
         };
         if !existsData.exists {
             return;
         }
         if existsData.isDirectory {
-            for childPath in self.listWorkspaceTextFilesUnderPathProvider(
+            trace("capture_directory_scan_begin");
+            let children = self.listWorkspaceTextFilesUnderPathProvider(
                 vfs,
                 workspacePath,
                 normalizedTargetPath,
                 gitignoreRules,
-            ) {
+            );
+            trace("capture_directory_scan_end");
+            for childPath in children {
                 let Some(relativeChildPath) = makeRelativePath(workspacePath, &childPath) else {
                     continue;
                 };
@@ -676,12 +695,18 @@ impl WorkspaceToolHookSession {
             &state.affectedPaths,
         );
         self.traceBackupStage("finalize_end");
+        drop(state);
+        self.traceBackupStage("close_lock_released");
     }
 
     fn traceBackupStage(&self, stage: &str) {
         let chatId = self.chatScopeId.as_deref().unwrap_or("none");
+        let caller = ToolExecutionManager::currentToolRuntimeContext();
+        let callerChatId = caller.as_ref().and_then(|ctx| ctx.callerChatId.as_deref()).unwrap_or("none");
+        let callId = AIToolHandler::waitChainCallId();
         operit_util::AppLogger::AppLogger::i("ChatBackupDiag", &format!(
-            "stage={stage} chatId={chatId} hookId={}", self.id
+            "stage={stage} chatId={chatId} hookId={} callerChatId={callerChatId} callId={callId:?} thread={:?}",
+            self.id, std::thread::current().id(),
         ));
     }
 }
@@ -701,9 +726,7 @@ impl AIToolHook for WorkspaceToolHookSession {
             return;
         }
 
-        let trace = |stage: &str| {
-            if tool.name == "make_directory" { self.traceBackupStage(stage); }
-        };
+        let trace = |stage: &str| self.traceBackupStage(stage);
         trace("start_lock_begin");
         let mut state = self.state.lock().expect("WorkspaceToolHookSession mutex poisoned");
         trace("start_lock_acquired");
@@ -718,7 +741,9 @@ impl AIToolHook for WorkspaceToolHookSession {
                 &self.workspacePath,
                 self.messageTimestamp,
                 self.chatScopeId.as_deref(),
+                trace,
             ) else {
+                trace("snapshot_init_error");
                 return;
             };
             trace("snapshot_init_end");
@@ -749,6 +774,8 @@ impl AIToolHook for WorkspaceToolHookSession {
             }
         }
         trace("capture_end");
+        drop(state);
+        trace("start_lock_released");
     }
 
     fn onToolExecutionResult(&self, tool: &AITool, result: &ToolResult) {
@@ -763,7 +790,9 @@ impl AIToolHook for WorkspaceToolHookSession {
             return;
         }
 
+        self.traceBackupStage("result_lock_begin");
         let mut state = self.state.lock().expect("WorkspaceToolHookSession mutex poisoned");
+        self.traceBackupStage("result_lock_acquired");
         if self.closed.load(Ordering::SeqCst) || !state.initialized {
             return;
         }

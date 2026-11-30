@@ -489,7 +489,14 @@ impl RuntimePackageManager {
     /// Waits outside the manager lock and clones only a completed canonical registration snapshot.
     #[allow(non_snake_case)]
     pub async fn readySnapshot(manager: Arc<Mutex<Self>>) -> Result<Self, String> {
-        Self::withReady(manager, |manager| Ok(manager.clone())).await
+        use crate::tools::AIToolHandler::AIToolHandler;
+        AIToolHandler::traceWaitChain("registry_snapshot_begin", "core", "-");
+        let snapshot = Self::withReadyObserved(manager, |manager| Ok(manager.clone()), |stage| {
+            AIToolHandler::traceWaitChain(stage, "core", "-");
+            Ok(())
+        }).await;
+        AIToolHandler::traceWaitChain(if snapshot.is_ok() { "registry_snapshot_end" } else { "registry_snapshot_error" }, "core", "-");
+        snapshot
     }
 
     /// Captures only request-owned state after readiness without holding the owner across await.

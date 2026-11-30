@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+tokio::task_local! { static WAIT_CHAIN_CALL_ID: Option<usize>; }
+
 use uuid::Uuid;
 
 use operit_host_api::HostEnvironmentDescriptor;
@@ -116,6 +118,20 @@ pub struct AIToolHandlerState {
 }
 
 impl AIToolHandler {
+    /// Associates diagnostic stages without changing invocation ownership or the plugin payload.
+    pub fn waitChainCallId() -> Option<usize> {
+        WAIT_CHAIN_CALL_ID.try_with(|id| *id).ok().flatten()
+    }
+
+    /// Diagnostic-only stage logger; deliberately excludes arguments and errors.
+    pub fn traceWaitChain(stage: &str, owner: &str, hook: &str) {
+        if let Some(callId) = Self::waitChainCallId() {
+            operit_util::AppLogger::AppLogger::i("ChatWaitDiag", &format!(
+                "callId={callId} stage={stage} owner={owner} hook={hook} thread={:?}",
+                std::thread::current().id(),
+            ));
+        }
+    }
     /// Creates one scope-owned directory through the filesystem Host without package manager locks.
     fn createPackageConfigDirectory(
         &self,
@@ -327,17 +343,22 @@ impl AIToolHandler {
     /// Returns an explicit policy decision or the original invoked failure before tool execution begins.
     #[allow(non_snake_case)]
     async fn checkToolInterception(&self, tool: &AITool) -> Result<AIToolHookDecision, String> {
+        Self::traceWaitChain("handler_hooks_lock_begin", "core", "-");
         let hooks = self
             .inner
             .lock()
             .expect("AIToolHandler mutex poisoned")
             .hooks
             .clone();
+        Self::traceWaitChain("handler_hooks_lock_end", "core", "-");
         for hook in hooks {
             let context = ToolExecutionManager::currentToolInvocationContext()
                 .ok_or_else(|| "Tool interception requires the native invocation context".to_string())?;
             if context.isHookActive(hook.id()) { continue; }
-            match context.withHook(hook.id()).scope(async { hook.onToolCallInterceptAsync(tool).await }).await? {
+            Self::traceWaitChain("native_intercept_begin", "core", hook.id());
+            let decision = context.withHook(hook.id()).scope(async { hook.onToolCallInterceptAsync(tool).await }).await;
+            Self::traceWaitChain(if decision.is_ok() { "native_intercept_end" } else { "native_intercept_error" }, "core", hook.id());
+            match decision? {
                 AIToolHookDecision::Allow => {}
                 decision @ AIToolHookDecision::Block(_) => return Ok(decision),
             }
@@ -1057,7 +1078,11 @@ impl AIToolHandler {
         let tool = || legacyTool.get_or_init(|| request.toLegacyTool());
         let isAiInvocation = matches!(policy, ToolExecutionPolicy::Ai { .. });
         // Diagnostic build only: trace the candidate without logging parameters or paths.
-        let traceId = (isAiInvocation && request.name == "make_directory").then(|| {
+        let traceId = (isAiInvocation && matches!(request.name.as_str(),
+            "list_files" | "read_file" | "make_directory" | "write_file"
+            | "write_file_binary" | "apply_file" | "create_file" | "edit_file"
+            | "move_file" | "delete_file" | "copy_file"
+        )).then(|| {
             use std::sync::atomic::{AtomicUsize, Ordering};
             static NEXT_TRACE_ID: AtomicUsize = AtomicUsize::new(1);
             NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed)
@@ -1066,7 +1091,7 @@ impl AIToolHandler {
             if let Some(callId) = traceId {
                 let chatId = context.turnSnapshot().and_then(|turn| turn.callerChatId.as_deref()).unwrap_or("none");
                 operit_util::AppLogger::AppLogger::i("ChatToolDiag", &format!(
-                    "stage={stage} tool=make_directory chatId={chatId} callId={callId}"
+                    "stage={stage} tool={} chatId={chatId} callId={callId}", request.name
                 ));
             }
         };
@@ -1093,6 +1118,7 @@ impl AIToolHandler {
             &[("tool", request.name.clone()), ("policy", format!("{policy:?}"))],
             operit_util::AppLogger::VERBOSE_LEVEL_3,
         );
+        WAIT_CHAIN_CALL_ID.scope(traceId, async {
         let execution = async {
             if let ToolExecutionPolicy::Ai { exposure } = &policy {
                 if let Some(denied) = ToolExecutionManager::buildToolExposureDeniedResult(&entryRequest.toLegacyTool(), exposure.clone()) {
@@ -1102,7 +1128,9 @@ impl AIToolHandler {
             // Reading admitted executions must not queue behind the package hooks being observed.
             if isAiInvocation && request.name != "package_wait" {
                 trace("interception_begin");
-                let interception = self.checkToolInterception(tool()).await?;
+                let interception = self.checkToolInterception(tool()).await;
+                trace(if interception.is_ok() { "interception_end" } else { "interception_error" });
+                let interception = interception?;
                 if let AIToolHookDecision::Block(_) = interception {
                     return Ok(vec![Self::toolInterceptionResult(tool(), interception)]);
                 }
@@ -1170,6 +1198,7 @@ impl AIToolHandler {
         }
         trace("result_hooks_end");
         execution
+        }).await
     }
 
     /// Creates an explicit failed result for a rejected invocation.

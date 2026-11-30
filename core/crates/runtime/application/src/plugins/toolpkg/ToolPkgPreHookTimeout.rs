@@ -1,6 +1,7 @@
 use crate::data::preferences::ApiPreferences::ApiPreferences;
 use operit_host_api::{HostManager::defaultHostRuntimeTaskSchedulerHost, TimeUtils::currentTimeMillis};
 use operit_tools::tools::packTool::RuntimePackageManager::RuntimePackageManager;
+use operit_tools::tools::AIToolHandler::AIToolHandler;
 
 /// Tracks the single total deadline shared by one ToolPkg pre-hook dispatch chain.
 pub struct ToolPkgPreHookTimeout {
@@ -60,6 +61,7 @@ impl ToolPkgPreHookTimeout {
                 // Race the whole dispatch, including asynchronous setup before the JS
                 // request reaches its worker. Never enqueue the watchdog on that worker.
                 let timer = defaultHostRuntimeTaskSchedulerHost().waitForHostRuntimeDelay(timeout);
+                AIToolHandler::traceWaitChain("hook_timer_created", packageName, hookId);
                 let result = awaitBeforeHook(timer, async {
                     manager
                         .runToolPkgMainHookWithTimeoutMillis(
@@ -76,7 +78,12 @@ impl ToolPkgPreHookTimeout {
                             timeout,
                         )
                         .await
-                }, || manager.reportToolPkgHookTimeout(packageName, hookId, stage)).await?;
+                }, || {
+                    AIToolHandler::traceWaitChain("hook_timer_observed", packageName, hookId);
+                    manager.reportToolPkgHookTimeout(packageName, hookId, stage)
+                }).await;
+                AIToolHandler::traceWaitChain(if result.is_ok() { "hook_race_ok" } else { "hook_race_error" }, packageName, hookId);
+                let result = result?;
                 if budget.hasExpired() {
                     return Err(manager.reportToolPkgHookTimeout(packageName, hookId, stage));
                 }
