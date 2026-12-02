@@ -1,5 +1,7 @@
 // ignore_for_file: file_names
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../features/announcement/RemoteAnnouncementHost.dart';
@@ -53,6 +55,9 @@ class StartupRouteHost extends StatefulWidget {
 }
 
 class _StartupRouteHostState extends State<StartupRouteHost> {
+  /// A cold Core must never hold the first usable screen hostage.
+  static const Duration _startupRouteBudget = Duration(seconds: 3);
+
   late Future<StartupRouteDecision?> _decisionFuture;
   bool _startupRouteCompleted = false;
 
@@ -72,8 +77,19 @@ class _StartupRouteHostState extends State<StartupRouteHost> {
   }
 
   Future<StartupRouteDecision?> _resolveStartupRoute() async {
+    final deadline = Stopwatch()..start();
     for (final strategy in widget.registry.strategies()) {
-      final decision = await strategy.resolve();
+      final remaining = _startupRouteBudget - deadline.elapsed;
+      if (remaining <= Duration.zero) {
+        // Fall through to the main screen; onboarding re-checks itself later.
+        return null;
+      }
+      final StartupRouteDecision? decision;
+      try {
+        decision = await strategy.resolve().timeout(remaining);
+      } on TimeoutException {
+        return null;
+      }
       if (decision != null) {
         return decision;
       }

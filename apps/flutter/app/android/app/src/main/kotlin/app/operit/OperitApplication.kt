@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Process
 import android.util.Log
 import org.json.JSONObject
+import java.io.File
 
 /** Launches the isolated crash Activity before Android terminates a failed process. */
 class OperitApplication : Application() {
@@ -53,6 +54,7 @@ class OperitApplication : Application() {
                 Process.killProcess(Process.myPid())
             }
         }
+        warmNativeBridge()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 emitActivityLifecycleEvent(RuntimeEvents.Topic.ACTIVITY_LIFECYCLE_CREATE, activity)
@@ -93,6 +95,35 @@ class OperitApplication : Application() {
             RuntimeEvents.Topic.APP_LIFECYCLE_TRIM_MEMORY,
             JSONObject().put("level", level),
         )
+    }
+
+    /**
+     * Loads the native bridge on a plain JVM thread while Flutter boots.
+     *
+     * The library used to be loaded by the first platform-channel call, which put a
+     * cold `dlopen` of a very large object on the critical path of the first frame.
+     * A dedicated thread does not consume Host worker capacity and cannot block the
+     * UI thread; class-initialization locking makes the later caller reuse this load.
+     */
+    private fun warmNativeBridge() {
+        val context = applicationContext
+        Thread({
+            val startedAtMillis = System.currentTimeMillis()
+            try {
+                val bootstrap = OperitRuntimeNative.runtimeBootstrapRead(
+                    File(context.filesDir, "runtime").absolutePath,
+                )
+                Log.i(
+                    "OperitApplication",
+                    "native bridge warm done elapsedMs=" +
+                        (System.currentTimeMillis() - startedAtMillis) +
+                        " bootstrapBytes=" + bootstrap.length,
+                )
+            } catch (error: Throwable) {
+                // The ordinary startup path still surfaces the real failure.
+                Log.w("OperitApplication", "native bridge warm failed", error)
+            }
+        }, "operit-bridge-warm").apply { isDaemon = true }.start()
     }
 
     private fun emitActivityLifecycleEvent(topic: String, activity: Activity) {

@@ -1,8 +1,12 @@
 // ignore_for_file: file_names
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
+
+import 'package:path/path.dart' as p;
 
 import 'package:operit_folder_access/operit_folder_access.dart';
 import 'package:flutter/material.dart';
@@ -64,7 +68,20 @@ class OnboardingStartupRouteStrategy extends StartupRouteStrategy {
     final localStorage = RuntimeBootstrapManager.instance.config;
     var agreementAccepted = false;
     if (localStorage.confirmed) {
-      agreementAccepted = await _isCurrentAgreementAccepted();
+      // Read the persisted flags straight from disk. Going through the Core proxy
+      // here would make the first frame wait for the native runtime to exist.
+      final persisted = _readPersistedOnboardingFlags(localStorage);
+      if (persisted != null) {
+        agreementAccepted =
+            persisted[_agreementAcceptedVersionKey] == _currentAgreementVersion;
+        if (agreementAccepted && persisted[_guideSeenKey] == true) {
+          return null;
+        }
+      }
+      // Anything else still needs the authoritative Core-backed answer.
+      if (persisted == null) {
+        agreementAccepted = await _isCurrentAgreementAccepted();
+      }
       final configured = await _hasConfiguredChatModel();
       final guideSeen = await _readGuideSeen();
       if (agreementAccepted && (configured || guideSeen)) {
@@ -86,6 +103,31 @@ class OnboardingStartupRouteStrategy extends StartupRouteStrategy {
   ) async {
     await _markGuideSeen();
     complete();
+  }
+
+  /// Reads the onboarding preference document without touching the native Core.
+  ///
+  /// Returns null when the file is absent or unreadable so the caller can fall
+  /// back to the authoritative Core-backed read.
+  static Map<String, Object?>? _readPersistedOnboardingFlags(
+    LocalRuntimeStorageConfig config,
+  ) {
+    try {
+      final identityRoot = p.join(
+        config.runtimeRoot,
+        'identities',
+        config.activeIdentityId,
+      );
+      final file = File(
+        p.join(identityRoot, 'config', 'preferences', _preferencesFileName),
+      );
+      if (!file.existsSync()) return null;
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! Map<String, Object?>) return null;
+      return decoded;
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<bool> _readGuideSeen() async {
