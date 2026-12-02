@@ -14,6 +14,10 @@ import java.io.IOException
 class AndroidTerminalUserService(context: Context) : Binder() {
     companion object {
         const val DESCRIPTOR = "app.operit.AndroidTerminalUserService"
+        // Every live PTY pins two Host service workers for its whole lifetime, so an
+        // unbounded session map silently starves every other tool. Keep headroom for
+        // file, plugin and one-off command work that shares the same worker pool.
+        const val MAX_LIVE_SESSIONS = 6
     }
 
     private val ownerUid = context.applicationInfo.uid
@@ -93,8 +97,19 @@ class AndroidTerminalUserService(context: Context) : Binder() {
         return true
     }
 
+    /** Closes the oldest live PTY so its two pinned Host workers return to the pool. */
+    private fun evictOldestSessionIfNeeded() {
+        while (sessions.size >= MAX_LIVE_SESSIONS) {
+            val entry = sessions.entries.firstOrNull() ?: return
+            Log.i("AndroidTerminalUserService", "terminal session evicted pid=${entry.key} live=${sessions.size}")
+            runCatching { closeSession(entry.key, entry.value) }
+            if (sessions.containsKey(entry.key)) return
+        }
+    }
+
     /** Keeps shell-owned devpts private and relays two ordinary pipe FDs across Binder. */
     private fun startSession(request: JSONObject): Pair<JSONObject, List<ParcelFileDescriptor>> {
+        evictOldestSessionIfNeeded()
         val result = nativeOperation(request)
         val pid = result.getInt("pid")
         val master = ParcelFileDescriptor.adoptFd(result.getInt("fd"))
