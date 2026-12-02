@@ -8,7 +8,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 const RUNTIME_WORKER_COUNT: usize = 16;
 const BLOCKING_WORKER_COUNT: usize = 16;
 const NETWORK_WORKER_COUNT: usize = 4;
-const SERVICE_WORKER_COUNT: usize = 16;
+const SERVICE_WORKER_COUNT: usize = 32;
+/// How long a service group may wait for free workers before reporting exhaustion.
+const SERVICE_ACQUIRE_TIMEOUT_MS: u64 = 250;
+/// Poll interval while waiting for service capacity.
+const SERVICE_SETTLE_POLL_MS: u64 = 5;
 const JAVASCRIPT_WORKER_COUNT: usize = 4;
 const TASK_QUEUE_CAPACITY: usize = 4096;
 
@@ -859,13 +863,27 @@ impl NativeHostRuntimeTaskSchedulerHost {
             .map_err(|_| HostError::new("Host service group exceeds capacity"))?;
         static SERVICES: OnceLock<Result<RuntimeTaskQueue, String>> = OnceLock::new();
         static CAPACITY: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-        let permit = Arc::new(
-            CAPACITY
-                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(SERVICE_WORKER_COUNT)))
-                .clone()
-                .try_acquire_many_owned(count)
-                .map_err(|_| HostError::new(format!("Host service capacity exhausted: {name}")))?,
-        );
+        let capacity = CAPACITY
+            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(SERVICE_WORKER_COUNT)))
+            .clone();
+        // Admit a short burst instead of failing the whole tool call on the first contention spike.
+        let permit = {
+            let deadline = std::time::Instant::now()
+                + std::time::Duration::from_millis(SERVICE_ACQUIRE_TIMEOUT_MS);
+            loop {
+                match capacity.clone().try_acquire_many_owned(count) {
+                    Ok(permit) => break Arc::new(permit),
+                    Err(_) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(SERVICE_SETTLE_POLL_MS));
+                    }
+                    Err(_) => {
+                        return Err(HostError::new(format!(
+                            "Host service capacity exhausted: {name} (need {count} of {SERVICE_WORKER_COUNT})"
+                        )))
+                    }
+                }
+            }
+        };
         let queue = SERVICES
             .get_or_init(|| {
                 #[cfg(feature = "esp32-compat")]

@@ -54,10 +54,14 @@ internal interface AndroidRootCommandBackend {
 }
 
 /** Caches transport selection, never a permission decision; never retries a user command. */
+/** How long a successful Root probe is trusted before the next command re-verifies it. */
+private const val PROBE_REUSE_WINDOW_NANOS = 30_000_000_000L
+
 internal class AndroidRootCommandRouter(private val backend: AndroidRootCommandBackend) {
     private var selectedTarget: AndroidPrivilegedCommandTarget? = null
     private var selectedSettings: AndroidRootExecutionSettings? = null
     private var selectedSuArguments: List<String>? = null
+    private var selectedAtNanos: Long = 0L
 
     @Synchronized
     fun checkAccess(
@@ -110,6 +114,14 @@ internal class AndroidRootCommandRouter(private val backend: AndroidRootCommandB
     private fun probe(settings: AndroidRootExecutionSettings, deadline: AndroidCommandDeadline): AndroidRootAccessStatus {
         val configuredArguments = settings.suArguments()
         val diagnostics = mutableListOf<String>()
+        // Reuse a recently verified transport. Probe results expire so a revoked or newly granted
+        // Root authorization is noticed, while a burst of commands stops reserving three extra
+        // Host service workers per command.
+        if (settings == selectedSettings && selectedTarget != null &&
+            System.nanoTime() - selectedAtNanos < PROBE_REUSE_WINDOW_NANOS
+        ) {
+            return AndroidRootAccessStatus(true, requireNotNull(selectedTarget), diagnostics)
+        }
         val sameSettings = settings == selectedSettings
         val cachedTarget = if (sameSettings) selectedTarget else null
         val cachedArguments = if (sameSettings) selectedSuArguments else null
@@ -154,6 +166,7 @@ internal class AndroidRootCommandRouter(private val backend: AndroidRootCommandB
                 }
                 if (granted) {
                     selectedTarget = target
+                    selectedAtNanos = System.nanoTime()
                     selectedSuArguments = if (target == AndroidPrivilegedCommandTarget.RootExec) arguments else null
                     return AndroidRootAccessStatus(true, target, diagnostics)
                 }
