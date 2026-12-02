@@ -483,7 +483,14 @@ androidComponents {
                 environment("CARGO_TARGET_${target.envTarget}_AR", ar.absolutePath)
                 environment("LIBCLANG_PATH", operitLibclangDir.absolutePath)
                 environment("BINDGEN_EXTRA_CLANG_ARGS_$ccEnvTarget", bindgenClangArgs)
-                environment("RUSTFLAGS", "-Awarnings")
+                val rustLinkFlags = if (rustProfile == "release") {
+                    // Resolve symbols on demand: the bridge is ~90 MiB and eager binding forces the
+                    // loader to relocate every symbol before the Runtime becomes callable.
+                    "-Awarnings -C link-arg=-Wl,-z,lazy"
+                } else {
+                    "-Awarnings"
+                }
+                environment("RUSTFLAGS", rustLinkFlags)
                 // Applies the source-built V8 library and bindings prepared by
                 // prepareOperitAndroidV8; upstream publishes no Android artifacts.
                 doFirst {
