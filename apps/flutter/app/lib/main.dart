@@ -62,7 +62,10 @@ void main(List<String> arguments) async {
         return;
       }
       fvp.registerWith();
-      await platformCoreProxy.dataRescue({'operation': 'runtimeLease'});
+      // AndroidRuntimeHost.ensureRuntimeHandle takes the same shared storage lease
+      // on a Host worker before it creates the Core, so a Data Rescue session is
+      // still detected. Awaiting it here only put a native round trip in front of
+      // the first frame.
       consumeGitHubOAuthWebCallbackAtStartup();
       final bindingElapsedMs = bindingStopwatch.elapsedMilliseconds;
       final loggerStopwatch = Stopwatch()..start();
