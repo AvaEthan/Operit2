@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/logging/ClientLogger.dart';
+import '../../../core/logging/ClientLogger.dart';
 
 /// Replaces the release-mode grey ErrorWidget box with a readable, copyable
 /// error card so field failures stay diagnosable without a debug build.
