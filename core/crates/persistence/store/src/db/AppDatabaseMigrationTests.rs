@@ -22,6 +22,44 @@ fn version32_usage_reports_migrate_as_unknown_and_preserve_legacy_counts() {
     assert_eq!(database.store.queryRows("SELECT id, inputTokens, outputTokens, cachedInputTokens FROM usage_request_records ORDER BY id", Vec::new()).unwrap(), before);
     assert_eq!(database.store.queryScalar::<i64>("SELECT COUNT(*) FROM usage_request_records WHERE reportedUsage IS NOT NULL", Vec::new()).unwrap(), 0);
 }
+
+/// A database stamped 33 by a divergent build (usage columns present, no reportedUsage) must
+/// converge through the structure-detecting 33→34 migration without losing records.
+#[test]
+fn version33_divergent_stamp_gains_reported_usage_via_33_34() {
+    let _guard = DATABASE_MUTEX.lock().unwrap();
+    let (_, database) = version27Database("database-v33-divergent-stamp");
+    MIGRATION_27_28(&database).unwrap();
+    MIGRATION_28_29(&database).unwrap();
+    MIGRATION_29_30(&database).unwrap();
+    MIGRATION_30_31(&database).unwrap();
+    MIGRATION_31_32(&database).unwrap();
+    // Simulate the divergent lineage: stamp 33 without ever adding reportedUsage.
+    database.store.execute("PRAGMA user_version = 33", Vec::new()).unwrap();
+    let before = database.store.queryRows("SELECT id, inputTokens, outputTokens, cachedInputTokens FROM usage_request_records ORDER BY id", Vec::new()).unwrap();
+    MIGRATION_33_34(&database).unwrap();
+    assert_eq!(database.store.getUserVersion().unwrap(), 34);
+    assert_eq!(database.store.queryRows("SELECT id, inputTokens, outputTokens, cachedInputTokens FROM usage_request_records ORDER BY id", Vec::new()).unwrap(), before);
+    assert_eq!(database.store.queryScalar::<i64>("SELECT COUNT(*) FROM usage_request_records WHERE reportedUsage IS NOT NULL", Vec::new()).unwrap(), 0);
+}
+
+/// The canonical upstream lineage (32→33 already added reportedUsage) stays intact and idempotent.
+#[test]
+fn version33_canonical_lineage_passes_33_34_idempotently() {
+    let _guard = DATABASE_MUTEX.lock().unwrap();
+    let (_, database) = version27Database("database-v33-canonical-lineage");
+    MIGRATION_27_28(&database).unwrap();
+    MIGRATION_28_29(&database).unwrap();
+    MIGRATION_29_30(&database).unwrap();
+    MIGRATION_30_31(&database).unwrap();
+    MIGRATION_31_32(&database).unwrap();
+    MIGRATION_32_33(&database).unwrap();
+    let before = database.store.queryRows("SELECT id, reportedUsage FROM usage_request_records ORDER BY id", Vec::new()).unwrap();
+    MIGRATION_33_34(&database).unwrap();
+    MIGRATION_33_34(&database).unwrap();
+    assert_eq!(database.store.getUserVersion().unwrap(), 34);
+    assert_eq!(database.store.queryRows("SELECT id, reportedUsage FROM usage_request_records ORDER BY id", Vec::new()).unwrap(), before);
+}
 const EXTENSION_TABLES: [&str; 6] = [
     "chats",
     "messages",
