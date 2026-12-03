@@ -1002,11 +1002,24 @@ impl MessageCoordinationDelegate {
             if let Err(existing) = self.messageProcessingDelegate
                 .registerSummaryTaskOrGet(chatId.clone(), task)
             {
+                AppLogger::v_with_level(
+                    "MessageCoordinationDelegate",
+                    &format!("chat.summary.reuse_existing chatId={chatId}"),
+                    operit_util::AppLogger::VERBOSE_LEVEL_2,
+                );
                 return Ok(existing.completion);
             }
         } else {
             self.messageProcessingDelegate.registerSummaryTask(chatId.clone(), task)?;
         }
+        AppLogger::v_with_level(
+            "MessageCoordinationDelegate",
+            &format!(
+                "chat.summary.registered chatId={chatId} trigger={} autoContinue={}",
+                request.trigger.is_some(), request.autoContinue,
+            ),
+            operit_util::AppLogger::VERBOSE_LEVEL_2,
+        );
         let mut worker = self.clone_for_core();
         let mut cleanup = self.messageProcessingDelegate.clone_for_core();
         cleanup.setPendingAsyncSummaryUiForChat(chatId.clone(), true);
@@ -1104,6 +1117,10 @@ impl MessageCoordinationDelegate {
             }),
         );
         if let Err(error) = scheduled {
+            AppLogger::w(
+                "MessageCoordinationDelegate",
+                &format!("chat.summary.schedule_failed chatId={chatId} error={error}"),
+            );
             cleanup.finishSummaryTask(&chatId, &taskId);
             let error = error.to_string();
             Self::reportSummaryFailure(&mut cleanup, &error);
@@ -1268,7 +1285,23 @@ impl MessageCoordinationDelegate {
             .messageProcessingDelegate
             .summaryTaskForChat(&request.chatId)
         {
+            AppLogger::v_with_level(
+                "MessageCoordinationDelegate",
+                &format!(
+                    "chat.summary.continuation_wait_begin chatId={} turnId={}",
+                    request.chatId, request.turnId,
+                ),
+                operit_util::AppLogger::VERBOSE_LEVEL_2,
+            );
             task.completion.await?;
+            AppLogger::v_with_level(
+                "MessageCoordinationDelegate",
+                &format!(
+                    "chat.summary.continuation_wait_end chatId={} turnId={}",
+                    request.chatId, request.turnId,
+                ),
+                operit_util::AppLogger::VERBOSE_LEVEL_2,
+            );
         }
         if !self
             .messageProcessingDelegate
