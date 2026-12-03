@@ -165,6 +165,7 @@ class _IndexedReader extends _CoreLinkMessagePackReader {
       return _LazyLinkMap<String, Object?>(
         takeView(),
         (reader) => reader.readValue(),
+        (raw) => raw,
       );
     }
     return super.readValue();
