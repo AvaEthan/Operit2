@@ -1020,11 +1020,24 @@ impl MessageCoordinationDelegate {
             if let Err(existing) = self.messageProcessingDelegate
                 .registerSummaryTaskOrGet(chatId.clone(), task)
             {
+                AppLogger::v_with_level(
+                    "MessageCoordinationDelegate",
+                    &format!("chat.summary.reuse_existing chatId={chatId}"),
+                    operit_util::AppLogger::VERBOSE_LEVEL_2,
+                );
                 return Ok(existing.completion);
             }
         } else {
             self.messageProcessingDelegate.registerSummaryTask(chatId.clone(), task)?;
         }
+        AppLogger::v_with_level(
+            "MessageCoordinationDelegate",
+            &format!(
+                "chat.summary.registered chatId={chatId} trigger={} autoContinue={}",
+                request.trigger.is_some(), request.autoContinue,
+            ),
+            operit_util::AppLogger::VERBOSE_LEVEL_2,
+        );
         let mut worker = self.clone_for_core();
         let mut cleanup = self.messageProcessingDelegate.clone_for_core();
         cleanup.setPendingAsyncSummaryUiForChat(chatId.clone(), true);
@@ -1070,13 +1083,14 @@ impl MessageCoordinationDelegate {
                             delegate.toastEventFlow.set_value(Some(format!("上下文压缩：{error}")));
                         }
                     });
-                    let outcome = Abortable::new(
+                    let outcome = std::panic::AssertUnwindSafe(Abortable::new(
                         worker.generateAndStoreSummary(&mut service, messages, request, Some(progress), onNonFatalError),
                         registration,
-                    )
+                    ))
+                    .catch_unwind()
                     .await;
                     let result = match outcome {
-                        Ok(result) => {
+                        Ok(Ok(result)) => {
                             if let Err(error) = &result {
                                 Self::reportSummaryFailure(
                                     &mut worker.messageProcessingDelegate,
@@ -1085,7 +1099,7 @@ impl MessageCoordinationDelegate {
                             }
                             result
                         }
-                        Err(_) => {
+                        Ok(Err(_)) => {
                             match service
                                 .multi_service_manager
                                 .getServiceForFunction(FunctionType::SUMMARY)
@@ -1101,6 +1115,25 @@ impl MessageCoordinationDelegate {
                                 }
                             }
                             Err("Conversation summary cancelled".to_string())
+                        }
+                        Err(panic) => {
+                            // A panicking summary must still release its registry slot and
+                            // completion, or every later summary for this chat waits forever.
+                            let detail = panic
+                                .downcast_ref::<String>()
+                                .cloned()
+                                .or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
+                                .unwrap_or_else(|| "unknown panic".to_string());
+                            let error = format!("Conversation summary panicked: {detail}");
+                            AppLogger::e(
+                                "MessageCoordinationDelegate",
+                                &format!("chat.summary.panicked chatId={workerChatId} error={error}"),
+                            );
+                            Self::reportSummaryFailure(
+                                &mut worker.messageProcessingDelegate,
+                                &error,
+                            );
+                            Err(error)
                         }
                     };
                     AppLogger::v_with_level(
@@ -1122,6 +1155,10 @@ impl MessageCoordinationDelegate {
             }),
         );
         if let Err(error) = scheduled {
+            AppLogger::w(
+                "MessageCoordinationDelegate",
+                &format!("chat.summary.schedule_failed chatId={chatId} error={error}"),
+            );
             cleanup.finishSummaryTask(&chatId, &taskId);
             let error = error.to_string();
             Self::reportSummaryFailure(&mut cleanup, &error);
@@ -1286,7 +1323,23 @@ impl MessageCoordinationDelegate {
             .messageProcessingDelegate
             .summaryTaskForChat(&request.chatId)
         {
+            AppLogger::v_with_level(
+                "MessageCoordinationDelegate",
+                &format!(
+                    "chat.summary.continuation_wait_begin chatId={} turnId={}",
+                    request.chatId, request.turnId,
+                ),
+                operit_util::AppLogger::VERBOSE_LEVEL_2,
+            );
             task.completion.await?;
+            AppLogger::v_with_level(
+                "MessageCoordinationDelegate",
+                &format!(
+                    "chat.summary.continuation_wait_end chatId={} turnId={}",
+                    request.chatId, request.turnId,
+                ),
+                operit_util::AppLogger::VERBOSE_LEVEL_2,
+            );
         }
         if !self
             .messageProcessingDelegate
