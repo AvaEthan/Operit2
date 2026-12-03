@@ -55,6 +55,8 @@ pub(crate) struct RuntimeTaskQueue {
 struct Admission {
     class: ExecutionClass,
     factory: HostRuntimeAsyncTask,
+    /// Diagnostic label for worker occupancy snapshots (D1); empty for unnamed submissions.
+    name: String,
 }
 
 struct PooledEntry {
@@ -65,7 +67,7 @@ struct PooledEntry {
 }
 
 enum ReadyTask {
-    Affine(HostRuntimeAsyncTask),
+    Affine(HostRuntimeAsyncTask, String),
     Pooled(u64, HostRuntimePooledTask, Arc<PooledWake>),
 }
 
@@ -79,6 +81,8 @@ struct Worker {
     retiring: bool,
     inbox: Option<ReadyTask>,
     stackSize: usize,
+    /// Diagnostic only: names of affine tasks currently owned by this worker (D1 snapshot).
+    taskNames: Vec<String>,
 }
 
 #[derive(Default)]
@@ -227,6 +231,23 @@ impl RuntimeTaskQueue {
         self.sendMany(vec![factory])
     }
 
+    /// Admits one named affine factory; the name feeds worker occupancy diagnostics.
+    pub(crate) fn sendNamed(&self, name: &str, factory: HostRuntimeAsyncTask) -> Result<(), ()> {
+        let shared = &self.owner.shared;
+        let mut state = shared.state.lock().expect("Host executor state");
+        if state.occupied() >= TASK_CAPACITY {
+            return Err(());
+        }
+        state.pending.push_back(Admission {
+            class: self.class,
+            factory,
+            name: name.to_string(),
+        });
+        drop(state);
+        shared.changed.notify_one();
+        Ok(())
+    }
+
     /// Admits a complete pipeline atomically, including its service capacity reservation.
     pub(crate) fn sendMany(&self, factories: Vec<HostRuntimeAsyncTask>) -> Result<(), ()> {
         let shared = &self.owner.shared;
@@ -255,6 +276,7 @@ impl RuntimeTaskQueue {
             .extend(factories.into_iter().map(|factory| Admission {
                 class: self.class,
                 factory,
+                name: String::new(),
             }));
         drop(state);
         shared.changed.notify_one();
@@ -284,6 +306,7 @@ impl RuntimeTaskQueue {
             Admission {
                 class: self.class,
                 factory,
+                name: name.to_string(),
             },
         );
         drop(state);
@@ -344,6 +367,7 @@ impl RuntimeTaskQueue {
             state.pending.push_back(Admission {
                 class: self.class,
                 factory,
+                name: format!("{name} phase=open"),
             });
         }
         drop(state);
@@ -377,8 +401,14 @@ impl Executor {
     /// Creates workers only for runnable demand and reaps them before reusing their slots.
     async fn supervise(self: Arc<Self>) {
         let mut stopping = self.stopping.clone();
+        let mut lastSnapshotAt = std::time::Instant::now();
         loop {
             let retiring = self.dispatch();
+            // D1 diagnostics: when pending work cannot get a worker for 10s, dump occupancy.
+            if lastSnapshotAt.elapsed() >= std::time::Duration::from_secs(10) {
+                self.logOccupancyIfStarved();
+                lastSnapshotAt = std::time::Instant::now();
+            }
             // Sustained runnable demand must leave the shared I/O and timer driver a turn.
             tokio::task::yield_now().await;
             tokio::select! {
@@ -389,6 +419,44 @@ impl Executor {
                 _ = tokio::time::sleep(std::time::Duration::from_millis(1)), if retiring => {},
             }
         }
+    }
+
+    /// Reports who holds every worker while runnable work waits without a slot (D1/G1 evidence).
+    fn logOccupancyIfStarved(&self) {
+        let state = self.state.lock().expect("Host executor state");
+        if state.pending.is_empty() {
+            return;
+        }
+        let waiting: Vec<String> = state
+            .pending
+            .iter()
+            .take(8)
+            .map(|task| format!("{:?}:{}", task.class, if task.name.is_empty() { "?" } else { &task.name }))
+            .collect();
+        let holders: Vec<String> = state
+            .workers
+            .iter()
+            .enumerate()
+            .filter(|(_, worker)| worker.active > 0 || worker.polling)
+            .map(|(index, worker)| {
+                format!(
+                    "w{index} class={:?} active={} polling={} tasks=[{}]",
+                    worker.class,
+                    worker.active,
+                    worker.polling,
+                    worker.taskNames.join(",")
+                )
+            })
+            .collect();
+        operit_host_api::logHostError(
+            "HostRuntimeStarvation",
+            &format!(
+                "pending={} waiting=[{}] holders=[{}]",
+                state.pending.len(),
+                waiting.join(","),
+                holders.join(" | ")
+            ),
+        );
     }
 
     /// Selects eligible work fairly and transfers it without polling application code under a lock.
@@ -483,7 +551,7 @@ impl Executor {
                     .expect("pending task");
                 state.workers[worker].active += 1;
                 state.preferPooled = true;
-                ReadyTask::Affine(task.factory)
+                ReadyTask::Affine(task.factory, task.name)
             };
             let slot = &mut state.workers[worker];
             slot.class = Some(class);
@@ -540,6 +608,7 @@ impl Executor {
             retiring: false,
             inbox: None,
             stackSize,
+            taskNames: Vec::new(),
         };
         if index == state.workers.len() {
             state.workers.push(worker);
@@ -594,12 +663,23 @@ impl Executor {
                 .take();
             if let Some(task) = task {
                 match task {
-                    ReadyTask::Affine(factory) => {
+                    ReadyTask::Affine(factory, name) => {
+                        if !name.is_empty() {
+                            self.state
+                                .lock()
+                                .expect("Host executor state")
+                                .workers[index]
+                                .taskNames
+                                .push(name.clone());
+                        }
+                        let executor = self.clone();
                         local.spawn_local(TrackedTask {
                             future: Some(Box::pin(async move { factory().await })),
                             executor: self.clone(),
                             worker: index,
+                            name,
                         });
+                        let _ = executor;
                     }
                     ReadyTask::Pooled(id, future, wake) => self.pollPooled(index, id, future, wake),
                 }
@@ -699,6 +779,7 @@ struct TrackedTask {
     future: Option<Pin<Box<dyn Future<Output = ()>>>>,
     executor: Arc<Executor>,
     worker: usize,
+    name: String,
 }
 
 impl Future for TrackedTask {
@@ -737,12 +818,16 @@ impl Drop for TrackedTask {
             .polling = true;
         let dropped =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(self.future.take())));
-        self.executor
-            .state
-            .lock()
-            .expect("Host executor state")
-            .workers[self.worker]
-            .active -= 1;
+        {
+            let mut state = self.executor.state.lock().expect("Host executor state");
+            let slot = &mut state.workers[self.worker];
+            slot.active -= 1;
+            if !self.name.is_empty() {
+                if let Some(position) = slot.taskNames.iter().position(|entry| entry == &self.name) {
+                    slot.taskNames.remove(position);
+                }
+            }
+        }
         self.executor.finishPoll(self.worker);
         if dropped.is_err() {
             operit_host_api::logHostError("HostRuntimePool", "Host task destructor panicked");

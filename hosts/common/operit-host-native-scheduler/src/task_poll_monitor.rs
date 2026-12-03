@@ -11,11 +11,15 @@ use std::{
 
 const ANR_THRESHOLD_MS: u64 = 2_000;
 const SAMPLE_INTERVAL_MS: u64 = 100;
+/// Sustained blocks escalate every 30s so a permanently wedged worker keeps leaving evidence.
+const ESCALATE_INTERVAL_MS: u64 = 30_000;
 
 struct ActivePoll {
     started: u64,
     thread: ThreadId,
     reported: bool,
+    /// Last escalation report time; sustained blocks re-report every ESCALATE_INTERVAL_MS.
+    lastReportAt: u64,
 }
 
 struct TaskProgress {
@@ -30,28 +34,36 @@ impl TaskProgress {
             started: monotonicMillis(),
             thread: std::thread::current().id(),
             reported: false,
+            lastReportAt: 0,
         });
         PollGuard(self.clone())
     }
 
-    /// Claims one diagnostic per slow poll and optionally clears its execution state.
+    /// Claims one diagnostic per slow poll, re-escalates sustained blocks, and optionally clears state.
     fn sample(&self, now: u64, finished: bool) -> Option<String> {
         let mut active = self.active.lock().expect("task poll monitor mutex");
         let diagnostic = active.as_mut().and_then(|poll| {
             let elapsed = now.saturating_sub(poll.started);
-            if poll.reported || elapsed < ANR_THRESHOLD_MS {
+            if elapsed < ANR_THRESHOLD_MS {
                 return None;
             }
+            // First report, then one escalation per ESCALATE_INTERVAL_MS while still blocked.
+            if poll.reported && now.saturating_sub(poll.lastReportAt) < ESCALATE_INTERVAL_MS {
+                return None;
+            }
+            let escalated = poll.reported;
             poll.reported = true;
-            Some((elapsed, poll.thread))
+            poll.lastReportAt = now;
+            Some((elapsed, poll.thread, escalated))
         });
         if finished {
             *active = None;
         }
         drop(active);
-        diagnostic.map(|(elapsed, thread)| format!(
-            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}",
+        diagnostic.map(|(elapsed, thread, escalated)| format!(
+            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}{}",
             self.name, if finished { "returned" } else { "polling" },
+            if escalated { " escalated=true" } else { "" },
         ))
     }
 }
@@ -175,6 +187,7 @@ mod tests {
                 started,
                 thread: std::thread::current().id(),
                 reported: false,
+                lastReportAt: 0,
             })),
         }
     }
@@ -211,5 +224,25 @@ mod tests {
             .unwrap()
             .ends_with("phase=returned"));
         assert!(task.sample(5_000, false).is_none());
+    }
+
+    /// A permanently wedged poll keeps escalating every 30s instead of reporting once.
+    #[test]
+    fn sustained_block_reescalates_every_thirty_seconds() {
+        let task = executing(10);
+        let first = task.sample(2_010, false).unwrap();
+        assert!(!first.contains("escalated=true"));
+        // Within the escalation interval: silent.
+        assert!(task.sample(20_000, false).is_none());
+        // Past the interval: escalated report with growing elapsed.
+        let second = task.sample(32_010, false).unwrap();
+        assert!(second.contains("escalated=true"));
+        assert!(second.contains("pollElapsedMs=32000"));
+        assert!(task.sample(40_000, false).is_none());
+        let third = task.sample(62_010, false).unwrap();
+        assert!(third.contains("escalated=true"));
+        // Returning after escalation still clears state without a duplicate report.
+        assert!(task.sample(70_000, true).is_none());
+        assert!(task.active.lock().unwrap().is_none());
     }
 }
