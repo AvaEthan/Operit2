@@ -6,6 +6,36 @@ use serde_json::Value;
 #[cfg(target_os = "android")]
 pub(crate) fn call(request: Value) -> HostResult<Value> {
     use jni::objects::{JObject, JString, JValue};
+    // D1 diagnostics: SAF binder calls can block indefinitely (tool-hang L1);
+    // leave enter/exit breadcrumbs so the wedged operation is identifiable from logs.
+    let operation = request.get("operation").and_then(Value::as_str).unwrap_or("?").to_string();
+    let path = request.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    let startedAt = std::time::Instant::now();
+    // Enter breadcrumb: a wedged SAF call never reaches the exit record, so the enter
+    // line is the only evidence of which operation hung (tool-hang G1).
+    operit_host_api::logHostError(
+        "DocumentFsTrace",
+        &format!("saf.enter operation={operation} path={path}"),
+    );
+    let outcome = callInner(request);
+    let elapsedMs = startedAt.elapsed().as_millis();
+    // Only slow/failed calls log: a wedged SAF call leaves its enter breadcrumb via the
+    // ANR monitor (file-tool-invocation), and the exit record identifies the operation.
+    if elapsedMs >= 2_000 || outcome.is_err() {
+        operit_host_api::logHostError(
+            "DocumentFsSlow",
+            &format!(
+                "saf.exit operation={operation} path={path} elapsedMs={elapsedMs} ok={}",
+                outcome.is_ok()
+            ),
+        );
+    }
+    outcome
+}
+
+#[cfg(target_os = "android")]
+fn callInner(request: Value) -> HostResult<Value> {
+    use jni::objects::{JObject, JString, JValue};
     let bridge = crate::secret_store::androidHostSecretStoreBridge()?;
     let mut env = crate::attachCurrentThread(&bridge.vm).map_err(|e| HostError::new(e.to_string()))?;
     let encoded = env.new_string(request.to_string()).map_err(|e| HostError::new(e.to_string()))?;

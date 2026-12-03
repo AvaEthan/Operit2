@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use globset::GlobBuilder;
 use grep_regex::RegexMatcherBuilder;
@@ -9,7 +11,9 @@ use operit_host_contract::{
     GrepCodeRequest, GrepCodeResult, GrepFileMatch, GrepLineMatch, HostError, HostResult,
 };
 
-/// Searches native files once, sharing a result budget across the entire directory walk.
+/// Searches native files with a parallel walk, sharing a result budget across all workers.
+/// Heavy build/dependency directories are pruned during the walk itself (not after),
+/// which turns repository-wide searches from ~80s single-threaded walks into seconds.
 #[allow(non_snake_case)]
 pub fn grepCode(request: GrepCodeRequest) -> HostResult<GrepCodeResult> {
     if request.pattern.trim().is_empty() {
@@ -27,46 +31,121 @@ pub fn grepCode(request: GrepCodeRequest) -> HostResult<GrepCodeResult> {
         .build()
         .map_err(|error| HostError::new(format!("Invalid file pattern: {error}")))?
         .compile_matcher();
-    let mut result = GrepCodeResult {
-        matches: Vec::new(),
-        totalMatches: 0,
-        filesSearched: 0,
-    };
     if request.maxResults == 0 {
-        return Ok(result);
+        return Ok(GrepCodeResult { matches: Vec::new(), totalMatches: 0, filesSearched: 0 });
     }
-    let mut builder = SearcherBuilder::new();
-    builder
-        .line_number(true)
-        .binary_detection(BinaryDetection::quit(b'\x00'))
-        .before_context(request.contextLines)
-        .after_context(request.contextLines);
-    for entry in WalkBuilder::new(&request.path).build() {
-        let entry = entry.map_err(|error| HostError::new(format!("walk error: {error}")))?;
-        let filePath = entry.path();
-        if !filePath.is_file() || !fileMatcher.is_match(filePath) {
-            continue;
+    let startedAt = std::time::Instant::now();
+    let maxResults = request.maxResults;
+    let contextLines = request.contextLines;
+    let totalMatches = AtomicUsize::new(0);
+    let filesSearched = AtomicUsize::new(0);
+    let collected: Mutex<Vec<GrepFileMatch>> = Mutex::new(Vec::new());
+    let walkError: Mutex<Option<String>> = Mutex::new(None);
+
+    let mut walkBuilder = WalkBuilder::new(&request.path);
+    walkBuilder.follow_links(false);
+    // Prune well-known heavy directories during descent; .gitignore rules still apply.
+    walkBuilder.filter_entry(|entry| {
+        if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            let name = entry.file_name().to_string_lossy();
+            return !matches!(
+                name.as_ref(),
+                "target" | "node_modules" | ".git" | "build" | "dist" | ".gradle"
+                    | ".dart_tool" | "__pycache__" | ".venv" | ".cache"
+            );
         }
-        let remaining = request.maxResults - result.totalMatches;
-        let mut sink = GrepSink::new(remaining, request.contextLines);
-        result.filesSearched += 1;
-        builder
-            .max_matches(Some(remaining as u64))
-            .build()
-            .search_path(&matcher, filePath, &mut sink)?;
-        let lineMatches = sink.intoMatches();
-        if !lineMatches.is_empty() {
-            result.totalMatches += lineMatches.len();
-            result.matches.push(GrepFileMatch {
-                filePath: filePath.to_string_lossy().into_owned(),
-                lineMatches,
-            });
-        }
-        if result.totalMatches == request.maxResults {
-            break;
-        }
+        true
+    });
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get().min(4))
+        .unwrap_or(2);
+    walkBuilder.threads(threads);
+    walkBuilder.build_parallel().run(|| {
+        let matcher = &matcher;
+        let fileMatcher = &fileMatcher;
+        let totalMatches = &totalMatches;
+        let filesSearched = &filesSearched;
+        let collected = &collected;
+        let walkError = &walkError;
+        Box::new(move |entry| {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    let mut slot = walkError.lock().expect("grep walk error slot");
+                    if slot.is_none() {
+                        *slot = Some(format!("walk error: {error}"));
+                    }
+                    return ignore::WalkState::Quit;
+                }
+            };
+            if totalMatches.load(Ordering::Relaxed) >= maxResults {
+                return ignore::WalkState::Quit;
+            }
+            let filePath = entry.path();
+            if !filePath.is_file() || !fileMatcher.is_match(filePath) {
+                return ignore::WalkState::Continue;
+            }
+            let remaining = maxResults.saturating_sub(totalMatches.load(Ordering::Relaxed));
+            if remaining == 0 {
+                return ignore::WalkState::Quit;
+            }
+            let mut sink = GrepSink::new(remaining, contextLines);
+            filesSearched.fetch_add(1, Ordering::Relaxed);
+            let searchOutcome = SearcherBuilder::new()
+                .line_number(true)
+                .binary_detection(BinaryDetection::quit(b'\x00'))
+                .before_context(contextLines)
+                .after_context(contextLines)
+                .max_matches(Some(remaining as u64))
+                .build()
+                .search_path(matcher, filePath, &mut sink);
+            if let Err(error) = searchOutcome {
+                let mut slot = walkError.lock().expect("grep walk error slot");
+                if slot.is_none() {
+                    *slot = Some(format!("search error: {error}"));
+                }
+                return ignore::WalkState::Quit;
+            }
+            let lineMatches = sink.intoMatches();
+            if !lineMatches.is_empty() {
+                totalMatches.fetch_add(lineMatches.len(), Ordering::Relaxed);
+                collected.lock().expect("grep result collection").push(GrepFileMatch {
+                    filePath: filePath.to_string_lossy().into_owned(),
+                    lineMatches,
+                });
+            }
+            if totalMatches.load(Ordering::Relaxed) >= maxResults {
+                return ignore::WalkState::Quit;
+            }
+            ignore::WalkState::Continue
+        })
+    });
+    if let Some(error) = walkError.lock().expect("grep walk error slot").take() {
+        return Err(HostError::new(error));
     }
-    Ok(result)
+    let mut matches = collected.into_inner().expect("grep result collection");
+    matches.sort_by(|left, right| left.filePath.cmp(&right.filePath));
+    let total = totalMatches.load(Ordering::Relaxed);
+    let searched = filesSearched.load(Ordering::Relaxed);
+    // Slow searches leave a breadcrumb for latency forensics (tool-latency G-L1).
+    if startedAt.elapsed().as_millis() >= 2_000 {
+        operit_host_contract::logHostError(
+            "GrepCodeSlow",
+            &format!(
+                "grep.slow path={} pattern={} filesSearched={} totalMatches={} elapsedMs={}",
+                request.path,
+                request.pattern,
+                searched,
+                total,
+                startedAt.elapsed().as_millis()
+            ),
+        );
+    }
+    Ok(GrepCodeResult {
+        matches,
+        totalMatches: total,
+        filesSearched: searched,
+    })
 }
 
 /// Retains only matching lines and the context emitted by ripgrep's streaming searcher.

@@ -39,7 +39,7 @@ fn runtimeTaskQueue(class: ExecutionClass) -> HostResult<RuntimeTaskQueue> {
 /// Adds diagnostics and asynchronously admits one task to the common Host queue.
 fn schedule(class: ExecutionClass, name: &str, task: HostRuntimeAsyncTask) -> HostResult<()> {
     runtimeTaskQueue(class)?
-        .send(crate::task_poll_monitor::monitorTask(name, task)?)
+        .sendNamed(name, crate::task_poll_monitor::monitorTask(name, task)?)
         .map_err(|_| HostError::new(format!("Host task admission capacity exhausted: {name}")))
 }
 
