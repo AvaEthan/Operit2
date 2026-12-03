@@ -320,10 +320,18 @@ List<T> readCoreLinkList<T>(
 ) => _LazyLinkList<T>(_readCoreLinkView(reader), decode);
 
 /// Creates a map whose keys and values retain their source ranges until accessed.
+///
+/// Wire keys are always strings; [key] converts them to the schema key type so
+/// typed consumers never observe raw `String` keys through `keys`/`entries`.
 Map<K, V> readCoreLinkMap<K, V>(
   CoreLinkValueReader reader,
-  V Function(CoreLinkValueReader reader) value,
-) => _LazyLinkMap<K, V>(_readCoreLinkView(reader), value);
+  V Function(CoreLinkValueReader reader) value, {
+  K Function(String key)? key,
+}) => _LazyLinkMap<K, V>(
+  _readCoreLinkView(reader),
+  value,
+  key ?? (String raw) => raw as K,
+);
 
 class _LazyLinkList<T> extends ListBase<T> {
   /// Retains one list index and its schema decoder without constructing elements.
@@ -368,32 +376,48 @@ class _LazyLinkList<T> extends ListBase<T> {
 
 class _LazyLinkMap<K, V> extends MapBase<K, V> {
   /// Retains map fields and decoders while leaving values in shared memory.
-  _LazyLinkMap(this.view, this.decodeValue) {
+  _LazyLinkMap(this.view, this.decodeValue, this.decodeKey) {
     if (!view.isMap) throw const FormatException('Expected a Link map');
   }
   final CoreLinkStructView view;
   final V Function(CoreLinkValueReader reader) decodeValue;
+  final K Function(String raw) decodeKey;
   Map<K, V>? _editable;
+  Map<String, K>? _typedKeys;
   @override
   int get length => _editable?.length ?? view.length;
+
+  /// Converts one wire key once and caches it for lookups and enumeration.
+  K _typedKey(String raw) =>
+      (_typedKeys ??= <String, K>{}).putIfAbsent(raw, () => decodeKey(raw));
+
+  /// Finds the wire field backing a typed key without decoding other values.
+  String? _wireKey(Object? key) {
+    if (key is String && view._field(key) != null) return key;
+    if (key is! K) return null;
+    for (final raw in view.keys) {
+      if (_typedKey(raw) == key) return raw;
+    }
+    return null;
+  }
 
   /// Checks the shared field index without enumerating or decoding values.
   @override
   bool containsKey(Object? key) =>
-      _editable?.containsKey(key) ??
-      (key is String && view._field(key) != null);
+      _editable?.containsKey(key) ?? _wireKey(key) != null;
 
   /// Decodes and caches only the requested shared field.
   @override
   V? operator [](Object? key) {
     if (_editable != null) return _editable![key];
-    if (key is! String) return null;
-    return view.read<V?>(key, decodeValue, missing: () => null);
+    final raw = _wireKey(key);
+    if (raw == null) return null;
+    return view.read<V?>(raw, decodeValue, missing: () => null);
   }
 
-  /// Enumerates keys without materializing values.
+  /// Enumerates schema-typed keys without materializing values.
   @override
-  Iterable<K> get keys => _editable?.keys ?? view.keys.cast<K>();
+  Iterable<K> get keys => _editable?.keys ?? view.keys.map(_typedKey);
 
   /// Materializes an owned map only when a caller edits the received snapshot.
   Map<K, V> _write() =>
