@@ -793,6 +793,25 @@ impl RuntimeTerminalService {
     }
 }
 
+/// Accepts node-qualified locators from UI callers by keeping only this node's paths.
+fn localize_terminal_working_dir(context: &HostManager, workingDir: &str) -> Result<String, String> {
+    let Some((owner, localPath)) =
+        operit_util::FileUtils::FileUtils::splitQualifiedVfsPath(workingDir)
+    else {
+        return Ok(workingDir.to_string());
+    };
+    let storage = context.runtimeStorageHost.clone()
+        .ok_or("RuntimeStorageHost is required for node-qualified terminal directories")?;
+    let identity = operit_store::CoreNodeIdentityStore::CoreNodeIdentityStore::new(storage)
+        .identity()?;
+    if owner != identity.nodeId {
+        return Err(format!(
+            "Terminal working directory belongs to another node ({owner}); start the terminal on that device"
+        ));
+    }
+    Ok(localPath.to_string())
+}
+
 /// Prepares conversation outputs on the executing device before resolving its native directory.
 fn resolve_terminal_working_dir(
     context: &HostManager,
@@ -800,7 +819,8 @@ fn resolve_terminal_working_dir(
     workingDir: &str,
 ) -> Result<String, String> {
     let filesystem = terminal_vfs(context)?;
-    let path = filesystem.resolveResourcePath(None, workingDir.trim())?;
+    let workingDir = localize_terminal_working_dir(context, workingDir.trim())?;
+    let path = filesystem.resolveResourcePath(None, &workingDir)?;
     if path.rsplit_once('/').is_some_and(|(parent, name)| {
         parent == "/operitapp/outputs" && !name.is_empty()
     }) {
@@ -809,6 +829,27 @@ fn resolve_terminal_working_dir(
         operit_store::ChatOutputStore::ChatOutputStore::new(storage).prepareDirectory(&path)?;
     }
     filesystem.terminalDirectory(terminalHost, &path)
+}
+
+#[cfg(test)]
+mod node_qualified_directory_tests {
+    use operit_util::FileUtils::FileUtils;
+
+    /// UI chat state carries node-qualified directories; the local prefix must split cleanly.
+    #[test]
+    fn node_qualified_directory_splits_to_local_vfs_path() {
+        let qualified = "core-1794406518450-22f38153c56a491aa413e1b337ba4c9a://virtual/android/documents/7ed2de87a27e49d7ad4b1e236f743e95";
+        let (owner, path) = FileUtils::splitQualifiedVfsPath(qualified).expect("qualified path must split");
+        assert_eq!(owner, "core-1794406518450-22f38153c56a491aa413e1b337ba4c9a");
+        assert_eq!(path, "/virtual/android/documents/7ed2de87a27e49d7ad4b1e236f743e95");
+    }
+
+    /// Plain absolute paths stay untouched so existing callers keep their behavior.
+    #[test]
+    fn plain_absolute_directory_is_not_node_qualified() {
+        assert!(FileUtils::splitQualifiedVfsPath("/virtual/android/documents/abc").is_none());
+        assert!(FileUtils::splitQualifiedVfsPath("/operitapp/outputs/chat-1").is_none());
+    }
 }
 
 #[cfg(test)]
