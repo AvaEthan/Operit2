@@ -1002,14 +1002,19 @@ fn diagnostic_reads_are_serialized_with_rotation() {
     assert_eq!(text, "after rotation\n");
 }
 
-/// Deletes the previous archive generation during the next rotation.
+/// Shifts archive generations during rotation and drops only the oldest one.
 #[test]
-fn repeated_rotation_keeps_only_the_latest_archive_generation() {
+fn repeated_rotation_shifts_generations_and_drops_only_the_oldest() {
     const LOG: &str = "/runtime/logs/operit.log";
     let host = Arc::new(TestFileSystemHost::default());
     let files: Arc<dyn FileSystemHost> = host.clone();
     ensure_log_file(&files, LOG).unwrap();
-    for content in ["first generation\n", "second generation\n"] {
+    for content in [
+        "first generation\n",
+        "second generation\n",
+        "third generation\n",
+        "fourth generation\n",
+    ] {
         host.storage
             .lock()
             .unwrap()
@@ -1019,9 +1024,12 @@ fn repeated_rotation_keeps_only_the_latest_archive_generation() {
             .unwrap();
     }
     let storage = host.storage.lock().unwrap();
-    assert_eq!(storage.files[&format!("{LOG}.1")], "second generation\n");
+    assert_eq!(storage.files[&format!("{LOG}.1")], "fourth generation\n");
+    assert_eq!(storage.files[&format!("{LOG}.2")], "third generation\n");
+    assert_eq!(storage.files[&format!("{LOG}.3")], "second generation\n");
+    assert!(!storage.files.contains_key(&format!("{LOG}.4")));
     assert_eq!(storage.files[LOG], "new current record\n");
-    assert_eq!(storage.files.len(), 2);
+    assert_eq!(storage.files.len(), 1 + LOG_ARCHIVE_GENERATIONS);
 }
 
 /// Surfaces errors while preparing an oversized legacy log for diagnostic export.
