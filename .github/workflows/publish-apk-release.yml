@@ -1,0 +1,36 @@
+name: Publish APK release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: CI run id holding the APK artifact
+        required: true
+      artifact_name:
+        description: exact artifact name
+        required: true
+      tag:
+        description: release tag to create
+        required: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download APK artifact from the build run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: ${{ inputs.artifact_name }}
+          path: dist
+      - name: Create prerelease and upload APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -la dist
+          APK=$(find dist -name '*.apk' | head -1)
+          test -n "$APK"
+          sha256sum "$APK"
+          gh release create "${{ inputs.tag }}" "$APK" --repo "$GITHUB_REPOSITORY" --prerelease --title "Operit2 2.0.0+66 terminal-fixes (${{ inputs.tag }})" --notes "Terminal fixes build: tool timeout gate, first-frame off native Core path, node-qualified working dir, mode000 mount self-heal. CI run ${{ inputs.run_id }}."
