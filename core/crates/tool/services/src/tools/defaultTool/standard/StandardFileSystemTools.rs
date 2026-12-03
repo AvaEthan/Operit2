@@ -1029,6 +1029,18 @@ impl StandardFileSystemTools {
         let createParents = parameterBool(tool, "create_parents");
         let vfs = self.vfs();
 
+        // Idempotent short-circuit: an existing directory never enters the host create path.
+        // SAF createDocument on an existing entry can block indefinitely (tool-hang L1);
+        // existence() is a read-only query and keeps repeat mkdir calls off that path.
+        if let Ok(existence) = vfs.fileExists(&path) {
+            if existence.exists && existence.isDirectory {
+                return successData(
+                    tool,
+                    fileOperationResult("mkdir", &path, true, format!("Directory already exists: {path}")),
+                );
+            }
+        }
+
         match vfs.makeDirectory(&path, createParents) {
             Ok(()) => successData(
                 tool,

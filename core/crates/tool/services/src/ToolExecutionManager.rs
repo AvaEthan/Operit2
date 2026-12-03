@@ -427,8 +427,41 @@ impl ToolExecutionManager {
             operit_util::AppLogger::VERBOSE_LEVEL_3,
         );
         toolHandler.registerDefaultTools();
+        // Batch-level wall-clock budget: even legally slow tools (each under its own
+        // invocation timeout) must not wedge a turn forever. On expiry the remaining
+        // invocations get structured TIMEOUT results so the model can continue.
+        let batchBudgetMs: u64 = std::env::var("OPERIT_TOOL_BATCH_TIMEOUT_MS")
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+            .filter(|value| *value >= 30_000)
+            .unwrap_or(600_000);
+        let batchStartedAt = std::time::Instant::now();
         for invocation in invocations.iter().cloned() {
             let displayToolName = Self::resolveDisplayToolName(&invocation.tool);
+            if batchStartedAt.elapsed().as_millis() as u64 >= batchBudgetMs {
+                AppLogger::w(
+                    TAG,
+                    &format!(
+                        "tool.execution.batch_timeout tool={} budgetMs={} elapsedMs={} action=skipped",
+                        displayToolName,
+                        batchBudgetMs,
+                        batchStartedAt.elapsed().as_millis()
+                    ),
+                );
+                let timeoutResult = operit_tools::ConversationMarkupManager::ToolResult {
+                    toolName: invocation.tool.name.clone(),
+                    success: false,
+                    result: stringResultData(""),
+                    error: Some(format!(
+                        "TIMEOUT: tool batch exceeded {}ms; invocation {} was skipped so the turn can continue",
+                        batchBudgetMs, displayToolName
+                    )),
+                };
+                displays.push(toolHandler.toolDisplayDeclaration(&displayToolName));
+                results.push(timeoutResult.clone());
+                modelResults.push(timeoutResult);
+                continue;
+            }
             AppLogger::trace_detail(
                 TAG,
                 &format!(
