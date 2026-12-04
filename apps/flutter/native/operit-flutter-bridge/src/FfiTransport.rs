@@ -132,7 +132,7 @@ impl FfiSession {
                             "ffi.loop.enter segment={segment} active={enterActive} sinceLastSegmentMs={}",
                             segmentStartedAt - previousSegmentEndedAt,
                         ),
-                        operit_util::AppLogger::AppLogger::VERBOSE_LEVEL_3,
+                        operit_util::AppLogger::VERBOSE_LEVEL_3,
                     );
                     tokio::select! {
                         biased;
@@ -159,7 +159,7 @@ impl FfiSession {
                                     sentAt - drainedAt,
                                     active.len(),
                                 ),
-                                operit_util::AppLogger::AppLogger::VERBOSE_LEVEL_3,
+                                operit_util::AppLogger::VERBOSE_LEVEL_3,
                             );
                             if sendResult.is_err() { return; }
                             previousSegmentEndedAt = sentAt;
@@ -205,7 +205,7 @@ impl FfiSession {
                                     queuedAt - receivedAt,
                                     active.len(),
                                 ),
-                                operit_util::AppLogger::AppLogger::VERBOSE_LEVEL_3,
+                                operit_util::AppLogger::VERBOSE_LEVEL_3,
                             );
                             previousSegmentEndedAt = queuedAt;
                         }
