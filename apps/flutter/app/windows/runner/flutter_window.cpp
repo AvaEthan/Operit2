@@ -15,6 +15,7 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "operit_runtime_channel.h"
 #include "system_audio_input_channel.h"
+#include "window_chrome.h"
 
 namespace {
 
@@ -50,7 +51,7 @@ void RegisterRecordingPluginLifetime(flutter::FlutterEngine* engine) {
   });
 }
 
-/// Keeps the system caption controls while joining its color to the sidebar.
+/// Hosts native window operations for the Flutter caption over the shared background.
 void RegisterWindowChromeChannel(flutter::FlutterEngine* engine, HWND view) {
   using flutter::EncodableMap;
   using flutter::EncodableValue;
@@ -59,6 +60,37 @@ void RegisterWindowChromeChannel(flutter::FlutterEngine* engine, HWND view) {
       &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler(
       [view](const auto& call, auto result) {
+        const HWND window = GetAncestor(view, GA_ROOT);
+        if (!IsWindow(window)) {
+          result->Error("window_unavailable", "Window is unavailable");
+          return;
+        }
+        if (call.method_name() == "startDragging") {
+          POINT cursor;
+          if (!GetCursorPos(&cursor)) {
+            result->Error("window_drag_failed", "Cannot read the window drag position");
+            return;
+          }
+          ReleaseCapture();
+          result->Success();
+          SendMessage(window, WM_NCLBUTTONDOWN, HTCAPTION,
+                      MAKELPARAM(cursor.x, cursor.y));
+          return;
+        }
+        if (call.method_name() == "minimize" ||
+            call.method_name() == "toggleMaximize" ||
+            call.method_name() == "close") {
+          const WPARAM command = call.method_name() == "close" ? SC_CLOSE :
+              call.method_name() == "minimize" ? SC_MINIMIZE :
+              IsZoomed(window) ? SC_RESTORE : SC_MAXIMIZE;
+          // Post the operation so closing an engine cannot destroy its pending result.
+          if (!PostMessage(window, WM_SYSCOMMAND, command, 0)) {
+            result->Error("window_action_failed", "Cannot dispatch the window operation");
+            return;
+          }
+          result->Success();
+          return;
+        }
         if (call.method_name() != "configure") {
           result->NotImplemented();
           return;
@@ -70,37 +102,26 @@ void RegisterWindowChromeChannel(flutter::FlutterEngine* engine, HWND view) {
           return;
         }
         const auto dark_entry = arguments->find(EncodableValue("dark"));
-        const auto background = arguments->find(EncodableValue("backgroundColor"));
-        const auto foreground = arguments->find(EncodableValue("foregroundColor"));
-        if (dark_entry == arguments->end() || background == arguments->end() ||
-            foreground == arguments->end() ||
+        if (dark_entry == arguments->end() ||
             !std::holds_alternative<bool>(dark_entry->second)) {
           result->Error("invalid_arguments", "Window appearance is incomplete");
           return;
         }
-        const auto to_color = [](const EncodableValue& value) -> COLORREF {
-          const auto* wide = std::get_if<int64_t>(&value);
-          const auto* narrow = std::get_if<int32_t>(&value);
-          const auto argb = static_cast<uint32_t>(wide ? *wide : narrow ? *narrow : 0);
-          return RGB((argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff);
-        };
-        const HWND window = GetAncestor(view, GA_ROOT);
-        if (!IsWindow(window)) {
-          result->Error("window_unavailable", "Window is unavailable");
-          return;
-        }
         const BOOL dark = std::get<bool>(dark_entry->second);
-        const COLORREF caption_color = to_color(background->second);
-        const COLORREF text_color = to_color(foreground->second);
         DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
                               &dark, sizeof(dark));
-        // Windows 11 caption/text colors. Older Windows still uses the native
-        // light/dark caption selected above; its resizing and Snap stay native.
-        DwmSetWindowAttribute(window, static_cast<DWMWINDOWATTRIBUTE>(35),
-                              &caption_color, sizeof(caption_color));
-        DwmSetWindowAttribute(window, static_cast<DWMWINDOWATTRIBUTE>(36),
-                              &text_color, sizeof(text_color));
-        result->Success(EncodableValue(0.0));
+        // Preserve the resize hit area without drawing a bright outline around
+        // the wallpaper. DWM still draws the window shadow.
+        const COLORREF border_color = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border_color,
+                              sizeof(border_color));
+        // Keep the system resize frame, shortcuts and taskbar integration. Flutter
+        // owns the caption pixels so background media can extend behind its controls.
+        if (!ConfigureClientWindowFrame(window, view)) {
+          result->Error("window_frame_failed", "Cannot configure the client window frame");
+          return;
+        }
+        result->Success(EncodableValue(32.0));
       });
   RegisterOperitEngineChannelShutdown(engine, [channel]() {
     channel->SetMethodCallHandler(nullptr);
@@ -146,7 +167,8 @@ bool FlutterWindow::OnCreate() {
   if (!data_rescue_) {
     RegisterOperitCrashChannel(flutter_controller_->engine());
     RegisterSystemAudioInputChannel(flutter_controller_->engine());
-    RegisterWindowChromeChannel(flutter_controller_->engine(), GetHandle());
+    RegisterWindowChromeChannel(flutter_controller_->engine(),
+                               flutter_controller_->view()->GetNativeWindow());
     DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {
     auto* flutter_view_controller =
         reinterpret_cast<flutter::FlutterViewController*>(controller);

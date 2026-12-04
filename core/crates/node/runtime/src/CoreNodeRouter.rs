@@ -3630,6 +3630,23 @@ mod tests {
                 unreachable!()
             }
         }
+        struct FileReadinessClient(std::sync::atomic::AtomicBool);
+        #[async_trait(?Send)]
+        impl CoreLinkSharedClient for FileReadinessClient {
+            async fn call(&self, request: CoreCallRequest) -> CoreCallResponse {
+                let value = match request.methodName.as_str() {
+                    "syncClock" | "syncChatFileBoundary" => serde_json::json!({"ranges":{}, "errors":[]}),
+                    "syncPrepareChatFiles" if self.0.load(Ordering::SeqCst) => serde_json::json!(0),
+                    "syncPrepareChatFiles" => return CoreCallResponse::err(request.requestId,
+                        CoreLinkError::internal("target file write failed")),
+                    other => panic!("unexpected readiness method: {other}"),
+                };
+                CoreCallResponse::ok(request.requestId, operit_link::toCoreValue(value).unwrap())
+            }
+            async fn watchSnapshot(&self, _: CoreWatchRequest) -> Result<CoreEvent, CoreLinkError> { unreachable!() }
+            async fn watch(&self, _: CoreWatchRequest) -> Result<CoreEventStream, CoreLinkError> { unreachable!() }
+            async fn openPush(&self, _: CorePushRequest) -> Result<Box<dyn CoreLinkPushSession>, CoreLinkError> { unreachable!() }
+        }
         let mut router = testCoreNodeRouter("select-local", "select-peer", "select-chat");
         router.spaceStore.writeLocalDeviceProfile(
             "Local".into(), "test".into(), "core".into(), "1".into(), Some("test-core".into()),
@@ -3646,6 +3663,8 @@ mod tests {
         );
         Arc::make_mut(&mut owner.localCore).spaceRuntime = lifecycle.clone();
         let peer = installTestPeer(&router, "select-peer".into(), TestCoreNodeRouterEndpoint::new(owner)).unwrap();
+        let readiness = Arc::new(FileReadinessClient(std::sync::atomic::AtomicBool::new(false)));
+        router.installTestApplicationClient(readiness.clone());
         let service = RuntimeRemoteLinkService::newWithRouter((*router.localCore).clone(), router);
         let before = store.binding("select-chat").unwrap();
         let error = service.changeChatExecutionDevice("select-chat".into(), "select-local".into())
@@ -3653,13 +3672,100 @@ mod tests {
         assert!(error.contains("chat is executing"), "{error}");
         assert_eq!(store.binding("select-chat").unwrap(), before);
         lifecycle.busy.store(false, Ordering::SeqCst);
+        let error = service.changeChatExecutionDevice("select-chat".into(), "select-local".into())
+            .await.unwrap_err();
+        assert!(error.contains("target file write failed"), "{error}");
+        assert_eq!(store.binding("select-chat").unwrap(), before, "file failure must preserve execution ownership");
+        readiness.0.store(true, Ordering::SeqCst);
         let status = service.changeChatExecutionDevice("select-chat".into(), "select-local".into())
             .await.unwrap();
         assert_eq!(store.binding("select-chat").unwrap().nodeId, "select-local");
         assert_eq!(status.ownerNodeId, "select-local");
         assert!(status.ownerIsLocal);
-        assert_eq!(*lifecycle.calls.lock().unwrap(), vec!["beforeChangeRoute", "beforeChangeRoute"]);
+        assert_eq!(*lifecycle.calls.lock().unwrap(), vec!["beforeChangeRoute", "beforeChangeRoute", "beforeChangeRoute"]);
         peer.close();
+    }
+
+    /// Offline takeover must move ownership to either surviving Core without consulting
+    /// the missing owner or requiring files that exist only on that owner.
+    #[tokio::test]
+    async fn manual_chat_execution_device_selection_takes_over_offline_owner() {
+        let _guard = routeTestGlobalLock().lock().await;
+        installTestRuntimeScheduler();
+        for targetId in ["takeover-local", "takeover-peer"] {
+            let localId = "takeover-local";
+            let peerId = "takeover-peer";
+            let ownerId = "takeover-offline";
+            let chatId = "takeover-chat";
+            let space = CoreSpace {
+                spaceId: "takeover-space".into(),
+                spaceName: "Offline takeover".into(),
+                spaceRevision: 3,
+                members: vec![localId.into(), peerId.into(), ownerId.into()],
+            };
+            let (mut router, _) = testCoreNodeRouterInJoinedSpace(
+                localId, peerId, chatId, ownerId, space.clone(),
+            );
+            router.spaceStore.writeLocalDeviceProfile(
+                "Local".into(), "test".into(), "core".into(), "1".into(), Some("test-core".into()),
+            ).unwrap();
+            let mut profiles = router.spaceStore.deviceProfiles().unwrap();
+            for node in [peerId, ownerId] {
+                let profile = profiles.get_mut(node).unwrap();
+                profile.coreVersion = Some("test-core".into());
+                profile.updatedAt += 1;
+            }
+            router.spaceStore.importDeviceProfiles(profiles.into_values().collect()).unwrap();
+            let store = CoreNodeBindingStore::new(router.localCore.runtimeStorageHost()).unwrap();
+            let initial = store.create(chatId, ownerId).unwrap();
+            router.bindingStore = Arc::new(store.clone());
+            let (mut target, _) = testCoreNodeRouterInJoinedSpace(
+                peerId, localId, chatId, ownerId, space,
+            );
+            let targetStore = CoreNodeBindingStore::new(target.localCore.runtimeStorageHost()).unwrap();
+            targetStore.applySyncedOperation(&initial.operation).unwrap();
+            target.bindingStore = Arc::new(targetStore.clone());
+            let runtime = Arc::make_mut(&mut target.localCore);
+            runtime.targetForSchema = Arc::new(|schema: &str| {
+                if schema == "application" { Some("core/server.application") } else { None }
+            });
+            runtime.applicationClient = Arc::new(TestSpaceRuntimeSharedClient {
+                spaceRuntime: runtime.spaceRuntime.clone(),
+                bindingStore: Some(targetStore.clone()),
+            });
+            let peer = installTestPeer(&router, peerId.into(), TestCoreNodeRouterEndpoint::new(target)).unwrap();
+            assert!(!router.nodeIsReachable(ownerId).unwrap());
+            assert!(router.nodeIsReachable(peerId).unwrap());
+            let service = RuntimeRemoteLinkService::newWithRouter((*router.localCore).clone(), router.clone());
+
+            // Task handoff still requires the old executor; it cannot silently become a takeover.
+            let context = operit_tools::runtime_support::CoreRouteResumeContext {
+                runtimeChatHistory: Vec::new(), workspacePath: None,
+                promptFunctionType: operit_model::PromptFunctionType::PromptFunctionType::CHAT,
+                enableThinking: false, participantId: String::new(), extensionOwner: String::new(),
+                proxySenderName: None, notifyReplyOverride: None,
+                chatProviderIdOverride: None, chatModelIdOverride: None, turnOptions: Default::default(),
+            };
+            assert!(service.requestChangeRoute(chatId.into(), targetId.into(), context).await.is_err());
+            assert_eq!(store.binding(chatId).unwrap(), initial.binding);
+            assert!(service.changeChatExecutionDevice(chatId.into(), ownerId.into()).await.is_err());
+            assert_eq!(store.binding(chatId).unwrap(), initial.binding);
+
+            // Neither fixture exposes file preparation. Success proves the missing file
+            // boundary and the offline owner's lifecycle cannot block explicit takeover.
+            let status = service.changeChatExecutionDevice(chatId.into(), targetId.into()).await.unwrap();
+            let binding = store.binding(chatId).unwrap();
+            assert_eq!(binding.nodeId, targetId);
+            assert_eq!(binding.generation, initial.binding.generation + 1);
+            assert_eq!(status.ownerNodeId, targetId);
+            assert_eq!(status.ownerIsLocal, targetId == localId);
+            assert!(status.ownerReachable);
+            if targetId == peerId {
+                assert_eq!(targetStore.binding(chatId).unwrap(), binding);
+            }
+            assert!(store.compareAndSet(chatId, ownerId, peerId).is_err());
+            peer.close();
+        }
     }
 
     #[tokio::test]

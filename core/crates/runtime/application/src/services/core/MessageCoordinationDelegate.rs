@@ -575,15 +575,12 @@ impl MessageCoordinationDelegate {
                 "Routed configuration does not match its execution snapshot identity".to_string(),
             );
         }
-        let workspaceFolders = self
-            .chatHistoryDelegate
-            .chatHistoryManager
-            .getWorkspaceForChat(&chatId)
-            .map_err(|error| error.to_string())?
-            .map(|workspace| workspace.folderPaths())
-            .into_iter()
-            .flatten()
-            .collect();
+        // Resolve ownership again on the target: the source's unqualified
+        // external path must not become a different local folder after handoff.
+        let targetChat = self.chatHistoryDelegate.chatHistoryManager.loadChatHistory(chatId.clone())
+            .map_err(|error|error.to_string())?.ok_or_else(|| format!("Chat does not exist: {chatId}"))?;
+        let workspacePath = self.chatHistoryDelegate.primaryWorkspacePathForChat(&targetChat);
+        let workspaceFolders = self.chatHistoryDelegate.workspaceFolderPathsForChat(&targetChat);
         let result = self
             .messageProcessingDelegate
             .sendUserMessage(SendUserMessageProcessingRequest {
@@ -595,7 +592,7 @@ impl MessageCoordinationDelegate {
                 messageText: String::new(),
                 chatHistory: context.runtimeChatHistory,
                 promptHistoryOverride: None,
-                workspacePath: context.workspacePath,
+                workspacePath,
                 workspaceFolders,
                 promptFunctionType: context.promptFunctionType,
                 attachments: Vec::new(),
@@ -947,9 +944,21 @@ impl MessageCoordinationDelegate {
             chatId: Some(chatId.clone()), executionParticipantId: Some(participantId),
             ..SendMessageOptions::new()
         }).await.map_err(|error| error.to_string())?;
-        let window = self.refreshStableContextWindow(
-            service, Some(chatId.clone()), None, Some(PromptFunctionType::CHAT), None, None,
-        ).await.ok_or_else(|| format!("Failed to refresh context after reply: {chatId}"))?;
+        // For a single participant, use the same persisted window as before-send.
+        // Rebuilding the stable window can include tools absent from the completed request.
+        // In a group, a single persisted window cannot represent all participants.
+        let window = if configuration.participants.len() == 1 {
+            self.chatHistoryDelegate
+                .chatHistoryManager
+                .loadChatHistory(chatId.clone())
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("Chat does not exist: {chatId}"))?
+                .currentWindowSize
+        } else {
+            self.refreshStableContextWindow(
+                service, Some(chatId.clone()), None, Some(PromptFunctionType::CHAT), None, None,
+            ).await.ok_or_else(|| format!("Failed to refresh context after reply: {chatId}"))?
+        };
         let messages = self.chatHistoryDelegate.getRuntimeChatHistory(chatId.clone());
         for participant in &configuration.participants {
             let settings = self.messageProcessingDelegate.modelConfigManager.getResolvedModelConfig(

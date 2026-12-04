@@ -1255,6 +1255,7 @@ class _AiSetupGuidePageState extends State<_AiSetupGuidePage>
   }
 
   Future<void> _requestPermission(String requirementId) async {
+    if (_requestingPermission) return;
     setState(() {
       _requestingPermission = true;
       _setupError = null;
@@ -3418,8 +3419,8 @@ class _OnboardingAvailableModelPickerState
                                     core_proxy
                                         .AvailableProviderModelSource
                                         .catalog
-                            ? '${formatModelDisplayName(model.modelId)} (${l10n.settingsModelAvailableSourceHistory})'
-                            : formatModelDisplayName(model.modelId),
+                            ? '${modelDisplayName(model.modelId, listedName: model.listed?.name)} (${l10n.settingsModelAvailableSourceHistory})'
+                            : modelDisplayName(model.modelId, listedName: model.listed?.name),
                       ),
                     ),
                   )
@@ -3666,15 +3667,16 @@ class _OnboardingPermissionBridge {
   }
 }
 
+/// Shows authorization status without disabling access to permission settings.
 String _requirementButtonLabel(
   _OnboardingRequirement requirement,
   AppLocalizations l10n,
 ) {
-  if (requirement.action == 'OpenSystemSettings') {
-    return l10n.settingsToolsOpenSettings;
-  }
   if (requirement.status == 'Satisfied') {
     return l10n.onboardingPermissionGranted;
+  }
+  if (requirement.action == 'OpenSystemSettings') {
+    return l10n.settingsToolsOpenSettings;
   }
   if (requirement.action == 'HostManaged') {
     return l10n.onboardingGrantPermission;

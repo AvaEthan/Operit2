@@ -12,12 +12,87 @@ import 'package:operit2/core/link/CoreLinkProtocol.dart';
 import 'package:operit2/core/logging/ClientLogger.dart';
 import 'package:operit2/core/proxy/generated/CoreProxyClients.g.dart';
 import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart';
+import 'package:operit2/ui/common/components/RetainedPage.dart';
 import 'package:operit2/ui/features/chat/components/workspace/device/DeviceSurfaceGeometry.dart';
 import 'package:operit2/ui/features/chat/components/workspace/device/WorkspaceDeviceSurfaceContent.dart';
 
 /// Verifies the coordinate and connection invariants that prevent cross-window input mistakes.
 void main() {
   setUpAll(ClientLogger.initialize);
+  testWidgets(
+    'nested retained viewers suspend capture and control without build errors',
+    (tester) async {
+      final active = ValueNotifier(true);
+      addTearDown(active.dispose);
+      final bridge = _VideoBridge();
+      final controller = DeviceSurfaceController(
+        nodeId: null,
+        windowId: 'window-7',
+        clients: GeneratedCoreProxyClients(bridge),
+        createPresenter: _Presenter.new,
+      );
+      var creations = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, child) =>
+                      Text(controller.controlling ? 'Controlling' : 'Viewing'),
+                ),
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: active,
+                    builder: (context, visible, child) =>
+                        RetainedPage(active: visible, child: child!),
+                    child: RetainedPage(
+                      active: true,
+                      child: WorkspaceDeviceSurfaceContent(
+                        owner: null,
+                        windowId: 'window-7',
+                        title: 'Retained window',
+                        createController: (nodeId, windowId) {
+                          creations++;
+                          return controller;
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(bridge.watches, hasLength(1));
+      for (var cycle = 0; cycle < 3; cycle++) {
+        controller.startControl();
+        await tester.pumpAndSettle();
+        expect(controller.controlling, isTrue);
+
+        active.value = false;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(bridge.cancelledVideo, cycle + 1);
+        expect(bridge.sink.closed, isTrue);
+        expect(controller.controlling, isFalse);
+        expect(bridge.watches, hasLength(cycle + 1));
+
+        active.value = true;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(bridge.watches, hasLength(cycle + 2));
+        expect(controller.controlling, isFalse);
+        expect(creations, 1);
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
   test('owner video codec preserves binary data without text expansion', () {
     final bytes = Uint8List.fromList([0, 0, 0, 1, 10, 13, 255, 26]);
     final response = RuntimeHostInteractionSystemVideoReadResponse(data: bytes);
@@ -29,6 +104,66 @@ void main() {
     expect(decoded.data, bytes);
     expect((decodeCoreLink(encoded) as Map)['data'], isA<Uint8List>());
   });
+
+  testWidgets(
+    'capture and live feedback honor device FPS limits without reopening',
+    (tester) async {
+      final bridge = _VideoBridge();
+      final controller = DeviceSurfaceController(
+        nodeId: 'device-b',
+        windowId: null,
+        clients: GeneratedCoreProxyClients(bridge),
+        createPresenter: _Presenter.new,
+      );
+      expect(controller.maxFps, 60);
+      controller.maxFps = 120;
+      controller.setActive(true);
+      await tester.pump();
+      expect((bridge.watches.single.args as Map)['fps'], 120);
+      expect((bridge.watches.single.args as Map)['maxWidth'], 2560);
+      expect((bridge.watches.single.args as Map)['bitrateKbps'], 12000);
+      expect((bridge.feedbackSinks.single.items.last as Map)['fps'], 120);
+      expect((bridge.feedbackSinks.single.items.last as Map)['bitrateKbps'], 12000);
+      controller.maxFps = 15;
+      controller.applyVideoSettings(previousWidth: controller.maxWidth);
+      await tester.pump();
+      expect((bridge.feedbackSinks.single.items.last as Map)['fps'], 15);
+      controller.maxFps = 120;
+      controller.applyVideoSettings(previousWidth: controller.maxWidth);
+      await tester.pump();
+      expect((bridge.feedbackSinks.single.items.last as Map)['fps'], 120);
+      expect(bridge.watches, hasLength(1));
+      controller.setActive(false);
+      await tester.pump();
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'a slower device clamps opening and subsequent feedback budgets',
+    (tester) async {
+      final bridge = _VideoBridge()..maxFps = 24;
+      final controller = DeviceSurfaceController(
+        nodeId: 'device-b',
+        windowId: null,
+        clients: GeneratedCoreProxyClients(bridge),
+        createPresenter: _Presenter.new,
+      )..maxFps = 120;
+      controller.setActive(true);
+      await tester.pump();
+      expect(controller.frameRateLimit, 24);
+      expect(controller.maxFps, 24);
+      expect((bridge.watches.single.args as Map)['fps'], 24);
+      controller.maxFps = 120;
+      controller.applyVideoSettings(previousWidth: controller.maxWidth);
+      await tester.pump();
+      expect((bridge.feedbackSinks.single.items.last as Map)['fps'], 24);
+      expect(bridge.watches, hasLength(1));
+      controller.setActive(false);
+      await tester.pump();
+      controller.dispose();
+    },
+  );
 
   testWidgets(
     'source cursor updates without taking control or rebuilding video',
@@ -913,7 +1048,7 @@ void main() {
       expect(bridge.calls.map((r) => r.methodName), [
         'deviceSurfaceCapabilities',
       ]);
-      expect(controller.maxFps, 30);
+      expect(controller.maxFps, 60);
       await tester.pump(const Duration(seconds: 10));
       expect(
         bridge.watches.where((r) => r.propertyName == 'watchDeviceVideo'),
@@ -1200,6 +1335,7 @@ CoreEvent videoEvent(
 
 class _DeviceBridge extends OperitRuntimeBridge {
   bool physicalKeyboard = false;
+  int maxFps = 120;
   final calls = <CoreCallRequest>[];
   final watches = <CoreWatchRequest>[];
   final streams = <StreamController<CoreEvent>>[];
@@ -1218,7 +1354,7 @@ class _DeviceBridge extends OperitRuntimeBridge {
     if (request.methodName == 'deviceSurfaceCapabilities') {
       return Future.value(
         encodeCoreLink({'Ok': {
-            'maxFps': 3,
+            'maxFps': maxFps,
             'physicalKeyboard': physicalKeyboard,
             'systemKeys': ['BACK'],
             'textMode': 'replace',

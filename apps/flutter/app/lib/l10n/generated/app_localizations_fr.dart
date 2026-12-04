@@ -486,6 +486,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get close => 'Fermer';
 
   @override
+  String get windowMinimize => 'Réduire';
+
+  @override
+  String get windowMaximizeRestore => 'Agrandir ou restaurer';
+
+  @override
   String get workspaceCloseOtherTabs => 'Fermer les autres';
 
   @override
@@ -3247,7 +3253,7 @@ class AppLocalizationsFr extends AppLocalizations {
     int deviceCount,
     int connectionCount,
   ) {
-    return '$deviceCount appareils · $connectionCount connexions directes';
+    return '$deviceCount appareils · $connectionCount liens entre appareils';
   }
 
   @override
@@ -3255,11 +3261,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get settingsRuntimeDisconnectConnectionTitle =>
-      'Couper la connexion directe';
+      'Déconnecter le lien local';
 
   @override
   String settingsRuntimeDisconnectConnectionMessage(String deviceName) {
-    return 'Couper la connexion directe avec $deviceName ? Les enregistrements d\'association seront conservés.';
+    return 'Déconnecter le lien local avec $deviceName ? Les enregistrements d’appairage seront conservés. L’appareil peut rester accessible via d’autres membres.';
   }
 
   @override
@@ -3838,7 +3844,78 @@ class AppLocalizationsFr extends AppLocalizations {
   String get settingsAppearanceMessageSurfaceNormal => 'Normale';
 
   @override
-  String get settingsAppearanceMessageSurfaceTransparent => 'Transparente';
+  String get settingsAppearanceSidebarBackground =>
+      'Arrière-plan de la barre latérale';
+
+  @override
+  String get settingsAppearanceSidebarBackgroundDescription =>
+      'Choisissez une couleur et une image pour la barre latérale. L’arrière-plan des conversations se règle séparément.';
+
+  @override
+  String get settingsAppearanceSidebarBackgroundColor =>
+      'Couleur de la barre latérale';
+
+  @override
+  String get settingsAppearanceSidebarBackgroundResetColor =>
+      'Utiliser la couleur du thème';
+
+  @override
+  String get settingsAppearanceSidebarBackgroundImage =>
+      'Image de la barre latérale';
+
+  @override
+  String get settingsAppearanceSidebarBackgroundImageEnabled =>
+      'Afficher l’image de la barre latérale';
+
+  @override
+  String get settingsAppearanceMessageSurfaceCustom => 'Personnalisée';
+
+  @override
+  String get settingsAppearanceSurfaceCustomTitle => 'Matières personnalisées';
+
+  @override
+  String get settingsAppearanceSurfaceCustomDescription =>
+      'Choisissez une matière par zone. Enregistrez pour appliquer ; le mode normal conserve vos choix.';
+
+  @override
+  String get settingsAppearanceSurfaceLiquidGlass => 'Verre liquide';
+
+  @override
+  String get settingsAppearanceSurfaceFrosted => 'Dépoli';
+
+  @override
+  String get settingsAppearanceSurfaceSidebar => 'Barre latérale';
+
+  @override
+  String get settingsAppearanceSurfaceSidebarButton =>
+      'Boutons et conversations de la barre latérale';
+
+  @override
+  String get settingsAppearanceSurfaceTopBar => 'Barre supérieure';
+
+  @override
+  String get settingsAppearanceSurfaceInput => 'Zone de saisie';
+
+  @override
+  String get settingsAppearanceSurfaceCursorUser =>
+      'Style Cursor · messages utilisateur';
+
+  @override
+  String get settingsAppearanceSurfaceBubbleUser =>
+      'Style bulle · messages utilisateur';
+
+  @override
+  String get settingsAppearanceSurfaceBubbleAi => 'Style bulle · messages IA';
+
+  @override
+  String get settingsAppearanceSurfacePanel =>
+      'Panneaux des paramètres et de l’espace de travail';
+
+  @override
+  String get settingsAppearanceSurfaceCard => 'Cartes';
+
+  @override
+  String get settingsAppearanceSurfaceControl => 'Contrôles et barres d’outils';
 
   @override
   String get settingsAppearanceUserBubbleFont => 'Police de bulle utilisateur';
@@ -5215,14 +5292,29 @@ class AppLocalizationsFr extends AppLocalizations {
   String get deviceSpaceMemberPaired => 'Membre du Space · appairé';
 
   @override
+  String get deviceSpaceNotPaired => 'Non appairé';
+
+  @override
+  String get deviceSpaceMember => 'Membre du Space';
+
+  @override
+  String get deviceSpaceNonMember => 'Hors de ce Space';
+
+  @override
+  String get deviceSpaceReachable => 'Accessible';
+
+  @override
+  String get deviceSpaceUnreachable => 'Actuellement inaccessible';
+
+  @override
   String get deviceSpacePairedOnly => 'Appairé';
 
   @override
-  String get deviceSpaceDirectLink => 'Direct';
+  String get deviceSpaceDirectLink => 'Lien à un saut';
 
   @override
   String deviceSpaceRelayHops(int hops) {
-    return 'Relayé · $hops sauts';
+    return '$hops sauts';
   }
 
   @override
@@ -5235,28 +5327,29 @@ class AppLocalizationsFr extends AppLocalizations {
   String get deviceSpaceManageDevice => 'Gérer l\'appareil';
 
   @override
-  String get deviceSpaceConnectDirect => 'Connexion directe';
+  String get deviceSpaceConnectDirect => 'Appairer avec cet appareil';
 
   @override
   String get deviceSpaceConnectDirectHint =>
-      'Cet appareil est déjà membre du Space. L\'appairage ajoute un lien direct sans rejoindre à nouveau ; un code à six chiffres s\'affichera sur l\'autre appareil pour que vous puissiez le saisir.';
+      'Cet appareil est déjà membre du Space. L’appairage établit une relation de confiance avec cet appareil sans rejoindre le Space à nouveau. Les membres non appairés peuvent communiquer via des connexions automatiques ou d’autres membres. Saisissez le code à six chiffres affiché sur l’autre appareil pour terminer l’appairage.';
 
   @override
-  String get deviceSpaceUpdateEndpoint => 'Mettre à jour l\'adresse directe';
+  String get deviceSpaceUpdateEndpoint => 'Modifier l’adresse d’appairage';
 
   @override
-  String get deviceSpaceUpdateEndpointLabel => 'Adresse directe';
+  String get deviceSpaceUpdateEndpointLabel => 'Adresse d’appairage';
 
   @override
   String get deviceSpaceUpdateEndpointHint =>
       'ex. ws://host:port/link ou host:port — utilisez le port d\'écoute actuel du pair';
 
   @override
-  String get deviceSpaceUpdateEndpointSaved => 'Adresse directe mise à jour';
+  String get deviceSpaceUpdateEndpointSaved =>
+      'Adresse d’appairage mise à jour';
 
   @override
   String deviceSpaceDirectLinkEstablished(String device) {
-    return 'Lien direct établi : $device';
+    return 'Appairé avec cet appareil : $device';
   }
 
   @override
@@ -5625,6 +5718,227 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get deviceSpaceSyncBackground =>
       'Vous pouvez continuer à utiliser l\'application pendant la synchronisation.';
+
+  @override
+  String get chatFileDownloadTitle =>
+      'Télécharger les fichiers de la conversation';
+
+  @override
+  String get chatFileDownloadSubtitle =>
+      'Choisissez les fichiers à conserver sur cet appareil';
+
+  @override
+  String get chatFileDownloadConfirm => 'Télécharger et synchroniser';
+
+  @override
+  String get chatFileDownloadLater => 'Plus tard';
+
+  @override
+  String get chatFileDownloadEstimate => 'Téléchargement estimé';
+
+  @override
+  String chatFileDownloadCount(int count) {
+    return '$count fichiers · Pièces jointes et résultats synchronisés';
+  }
+
+  @override
+  String get chatFileDownloadAutoTitle =>
+      'Les modifications futures seront synchronisées automatiquement';
+
+  @override
+  String get chatFileDownloadAutoBody =>
+      'Les conversations du même espace de travail partagent une copie locale.';
+
+  @override
+  String get chatFileDownloadMountTitle =>
+      'Les projets montés restent sur leur appareil d’origine';
+
+  @override
+  String get chatFileDownloadMountBody =>
+      'Les dossiers de projet externes, dépendances et résultats de compilation ne sont pas copiés avec la conversation.';
+
+  @override
+  String get chatFileDownloadEstimateHint =>
+      'Estimation basée sur les métadonnées reçues ; la taille réelle peut varier. Vous pouvez consulter la conversation et la rouvrir pour télécharger plus tard.';
+
+  @override
+  String get workspaceUnboundProjectHint =>
+      'Créez directement des documents, images et petits scripts. Pour un projet, créez ou sélectionnez un espace de travail, puis montez un dossier de projet local.';
+
+  @override
+  String get workspaceMountStorageHint =>
+      'Le stockage synchronisé est destiné aux documents, images et petits scripts. Conservez les projets, dépendances et résultats de compilation dans des dossiers externes montés, sur leur appareil d’origine.';
+
+  @override
+  String peerProtocolVersion(int version) {
+    return 'Protocole v$version';
+  }
+
+  @override
+  String get deviceSpaceVersionIncompatible =>
+      'Version incompatible · Connexion indisponible';
+
+  @override
+  String get peerUnreachable =>
+      'Impossible de joindre l’appareil. Vérifiez qu’il est en ligne, son adresse, le réseau et le relais.';
+
+  @override
+  String get peerDisconnected =>
+      'La connexion avec l’appareil a été interrompue. Reconnectez-vous et réessayez.';
+
+  @override
+  String get peerAuthorizationRequired =>
+      'L’autorisation de connexion est manquante. Terminez l’appairage et vérifiez que les appareils appartiennent au même espace.';
+
+  @override
+  String get peerAccessRevoked =>
+      'L’accès a été révoqué ou désactivé par la politique de l’espace. Demandez à un administrateur de le rétablir.';
+
+  @override
+  String get peerPermissionDenied =>
+      'Votre identité n’a pas les droits nécessaires. Demandez à un administrateur de vérifier l’identité de l’appareil et ses autorisations.';
+
+  @override
+  String get peerPairingChanged =>
+      'L’appairage a changé pendant la connexion. Actualisez la liste des appareils et recommencez l’appairage.';
+
+  @override
+  String get peerAlreadyPaired =>
+      'Cet appareil est déjà appairé. Connectez-le depuis la liste des appareils.';
+
+  @override
+  String get peerPairingExpired =>
+      'Cet appairage a expiré ou a été annulé. Recommencez avec un nouveau code de confirmation.';
+
+  @override
+  String get peerPairingCodeInvalid =>
+      'Saisissez le code actuel à six chiffres affiché sur l’autre appareil.';
+
+  @override
+  String get peerPairingRateLimited =>
+      'Trop de tentatives d’appairage. Patientez, puis recommencez avec un nouveau code.';
+
+  @override
+  String get peerPairingVerificationFailed =>
+      'La vérification d’appairage a échoué. Vérifiez le code actuel sur l’autre appareil ou recommencez l’appairage.';
+
+  @override
+  String get peerInvalidConnectionCode =>
+      'Le code de connexion est invalide ou incomplet. Obtenez un nouveau code complet sur l’autre appareil.';
+
+  @override
+  String get peerConnectionCodeVersion =>
+      'Ce code utilise un format incompatible. Mettez les appareils à jour et générez un nouveau code.';
+
+  @override
+  String get peerConnectionCodeSelf =>
+      'Ce code appartient à cet appareil. Utilisez le code d’un autre appareil.';
+
+  @override
+  String get peerReceiverUnavailable =>
+      'Aucune adresse de réception n’est disponible. Activez les connexions entrantes sur l’autre appareil ou vérifiez le relais.';
+
+  @override
+  String get peerRelayUnavailable =>
+      'Le relais est indisponible. Vérifiez son adresse, son état et les identifiants d’accès.';
+
+  @override
+  String get peerSecurityFailed =>
+      'La vérification de la connexion sécurisée a échoué. Vérifiez l’adresse et l’appairage, puis recommencez si nécessaire.';
+
+  @override
+  String get peerServiceUnavailable =>
+      'Le service de connexion n’est pas prêt ou a été fermé. Rouvrez l’application et réessayez.';
+
+  @override
+  String get peerStreamLimit =>
+      'Trop de tâches utilisent cette connexion. Attendez que certaines se terminent, puis réessayez.';
+
+  @override
+  String get peerMessageLimit =>
+      'Les données dépassent la taille de message acceptée par l’autre appareil. Vérifiez la compatibilité des versions et réessayez.';
+
+  @override
+  String get peerInvalidSyncData =>
+      'Les données reçues ne respectent pas le protocole actuel. Mettez les appareils à jour ; si le problème persiste, fournissez les journaux.';
+
+  @override
+  String get peerSyncRepairFailed =>
+      'La validation ou la réparation a échoué. Conservez les fichiers originaux et vérifiez le stockage et les journaux.';
+
+  @override
+  String get peerSnapshotChanged =>
+      'L’inventaire a changé pendant la synchronisation. Réessayez pour obtenir la dernière version.';
+
+  @override
+  String get peerSyncMigrationRequired =>
+      'Le format de synchronisation de l’autre appareil doit être mis à niveau. Mettez son application à jour, rouvrez-la et réessayez.';
+
+  @override
+  String get peerSpaceChanged =>
+      'L’espace ou le point d’entrée de l’appareil a changé. Actualisez la liste et reconnectez-vous au bon espace.';
+
+  @override
+  String get peerRouteUnavailable =>
+      'Aucun itinéraire vers l’appareil n’est disponible. Vérifiez que la cible et le relais sont en ligne, puis réessayez.';
+
+  @override
+  String get peerInvalidTarget =>
+      'L’identifiant de l’appareil cible est absent ou invalide. Actualisez la liste et sélectionnez à nouveau l’appareil.';
+
+  @override
+  String get peerTargetIsLocal =>
+      'La cible sélectionnée est cet appareil. Sélectionnez un autre appareil pour établir une connexion.';
+
+  @override
+  String get peerOperationFailed =>
+      'La connexion ou la synchronisation s’est interrompue de manière inattendue. Réessayez ; si le problème persiste, fournissez les journaux pour analyse.';
+
+  @override
+  String get peerProtocolUnavailable => 'Non fournie';
+
+  @override
+  String peerErrorUnknown(String code) {
+    return 'L’opération de connexion a échoué ($code). Réessayez ; si le problème persiste, fournissez les journaux.';
+  }
+
+  @override
+  String peerProtocolEndpointVersions(
+    String firstDevice,
+    String firstVersion,
+    String secondDevice,
+    String secondVersion,
+  ) {
+    return '$firstDevice : $firstVersion · $secondDevice : $secondVersion';
+  }
+
+  @override
+  String get peerPairingProtocolIncompatible =>
+      'Les protocoles d’appairage sont incompatibles. Mettez les deux applications à jour et recommencez.';
+
+  @override
+  String get peerProtocolMismatch =>
+      'Les appareils utilisent des versions différentes du protocole de synchronisation. Mettez-les à jour vers des versions compatibles avant de synchroniser ou de changer de Core.';
+
+  @override
+  String get peerProtocolIdentityMissing =>
+      'L’autre appareil n’a pas fourni d’identifiant de protocole de synchronisation. Vérifiez sa version et reconnectez-le.';
+
+  @override
+  String peerProtocolVersions(String localVersion, String remoteVersion) {
+    return 'Protocole local : $localVersion · Protocole distant : $remoteVersion';
+  }
+
+  @override
+  String get deviceSpaceLinkHealthy => 'La connexion fonctionne normalement.';
+
+  @override
+  String get deviceSpaceLinkOffline =>
+      'Ce lien est indisponible. L’appareil peut rester accessible via d’autres liens.';
+
+  @override
+  String get deviceSpaceLinkAnnounced =>
+      'Connexion signalée par l’appareil propriétaire ; cet appareil ne peut pas l’observer directement.';
 
   @override
   String get runtimeActivityTitle => 'Tâches en arrière-plan';
@@ -8564,7 +8878,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get spaceGraphTopologyHint =>
-      'Bleu : associé · Turquoise : automatique · Pointillés : sondage ou annoncé';
+      'Bleu : appairé · Turquoise : automatique · État des pointillés dans les détails';
 
   @override
   String get spaceGraphPairedConnection => 'Connexion associée';
@@ -8575,7 +8889,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String spaceGraphActiveConnections(int count) {
-    return '$count connexions locales';
+    return '$count liens locaux';
   }
 
   @override
@@ -8593,7 +8907,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get spaceGraphCompactTopologyHint =>
-      'Bleu : associé · Turquoise : automatique · Pointillés : sondage ou annoncé';
+      'Bleu : appairé · Turquoise : auto · Pointillés : voir détails';
 
   @override
   String get spaceGraphNoConnections => 'Aucune connexion enregistrée';
@@ -8604,20 +8918,20 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get spaceGraphOnline => 'En ligne';
+  String get spaceGraphOnline => 'Connecté';
 
   @override
-  String get spaceGraphConnecting => 'Connexion en cours';
+  String get spaceGraphConnecting => 'Établissement du lien local';
 
   @override
-  String get spaceGraphOffline => 'Hors ligne';
+  String get spaceGraphOffline => 'Non connecté';
 
   @override
   String get spaceGraphVersionMismatch =>
       'Version incompatible · Connexion indisponible';
 
   @override
-  String get spaceGraphAnnounced => 'Annoncé';
+  String get spaceGraphAnnounced => 'Signalé par un pair';
 
   @override
   String get spaceGraphUnknown => 'Inconnu';
@@ -8780,4 +9094,80 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get skillImportZipButton => 'Sélectionner un fichier ZIP';
+
+  @override
+  String get extensionDependencyIssues =>
+      'Problèmes de dépendances des plugins';
+
+  @override
+  String extensionDependencyIssueTitle(String pluginName, String status) {
+    return '$pluginName · $status';
+  }
+
+  @override
+  String get extensionDependencyMissing => 'Non installé';
+
+  @override
+  String get extensionDependencyDisabled => 'Non activé';
+
+  @override
+  String get extensionDependencyIncompatible => 'Version incompatible';
+
+  @override
+  String get extensionDependencyUnresolved => 'Dépendance non résolue';
+
+  @override
+  String get extensionDependencySuspended => 'Dépendance en pause';
+
+  @override
+  String get extensionDependencySuspendedBy =>
+      'Mis en pause par un autre plugin';
+
+  @override
+  String get extensionDependencyMissingDescription =>
+      'Ce plugin requis n’est pas installé.';
+
+  @override
+  String get extensionDependencyDisabledDescription =>
+      'Le plugin requis est installé, mais n’est pas activé.';
+
+  @override
+  String get extensionDependencyIncompatibleDescription =>
+      'La version du plugin requis ne respecte pas la plage déclarée dans le manifeste.';
+
+  @override
+  String get extensionDependencyUnresolvedDescription =>
+      'Le plugin requis a une dépendance circulaire ou non satisfaite. Le chargement du plugin actuel est arrêté.';
+
+  @override
+  String get extensionDependencySuspendedDescription =>
+      'Le plugin requis est mis en pause par l’espace de travail actif. Désactiver cet espace restaure son état d’activation précédent.';
+
+  @override
+  String extensionDependencySuspendedByDescription(String pluginName) {
+    return 'Mis en pause par l’espace de travail de « $pluginName ». Les données du plugin et son état d’activation précédent sont conservés.';
+  }
+
+  @override
+  String extensionDependencyMinVersion(String version) {
+    return 'Version requise ≥ $version';
+  }
+
+  @override
+  String extensionDependencyMaxVersion(String version) {
+    return 'Version requise ≤ $version';
+  }
+
+  @override
+  String extensionDependencyInstalledVersion(String version) {
+    return 'Version installée : v$version';
+  }
+
+  @override
+  String extensionDependencyDescriptionWithVersions(
+    String description,
+    String versions,
+  ) {
+    return '$description $versions';
+  }
 }

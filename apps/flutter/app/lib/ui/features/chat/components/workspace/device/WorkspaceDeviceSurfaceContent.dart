@@ -48,6 +48,7 @@ class _WorkspaceDeviceSurfaceContentState
   late final DeviceSurfaceController _controller;
   late final ValueNotifier<String> _title;
   ValueListenable<TickerModeData>? _visibility;
+  bool _visibilityUpdateScheduled = false;
   bool _standalone = false;
   bool _foreground = true;
   String? _shownControlError;
@@ -81,11 +82,21 @@ class _WorkspaceDeviceSurfaceContentState
     super.didChangeDependencies();
     final notifier = TickerMode.getValuesNotifier(context);
     if (!identical(notifier, _visibility)) {
-      _visibility?.removeListener(_visibilityChanged);
+      _visibility?.removeListener(_scheduleVisibilityUpdate);
       _visibility = notifier;
-      notifier.addListener(_visibilityChanged);
+      notifier.addListener(_scheduleVisibilityUpdate);
     }
-    scheduleMicrotask(_visibilityChanged);
+    _scheduleVisibilityUpdate();
+  }
+
+  /// Applies ticker notifications after the current build and layout have finished.
+  void _scheduleVisibilityUpdate() {
+    if (_visibilityUpdateScheduled) return;
+    _visibilityUpdateScheduled = true;
+    scheduleMicrotask(() {
+      _visibilityUpdateScheduled = false;
+      _visibilityChanged();
+    });
   }
 
   /// Keeps a detached page active while its originating workspace is covered.
@@ -146,7 +157,7 @@ class _WorkspaceDeviceSurfaceContentState
   /// Closes the viewing connection without closing native windows or stopping applications.
   @override
   void dispose() {
-    _visibility?.removeListener(_visibilityChanged);
+    _visibility?.removeListener(_scheduleVisibilityUpdate);
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _title.dispose();
@@ -728,18 +739,24 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
               children: [
                 Text('帧率上限 ${controller.maxFps} FPS'),
                 Slider(
-                  value: controller.maxFps.toDouble(),
+                  value: controller.maxFps
+                      .clamp(1, controller.frameRateLimit)
+                      .toDouble(),
                   min: 1,
-                  max: 120,
-                  divisions: 119,
-                  onChanged: (v) => update(() => controller.maxFps = v.round()),
+                  max: controller.frameRateLimit.toDouble(),
+                  divisions: controller.frameRateLimit > 1
+                      ? controller.frameRateLimit - 1
+                      : null,
+                  onChanged: controller.frameRateLimit > 1
+                      ? (v) => update(() => controller.maxFps = v.round())
+                      : null,
                 ),
                 Text('最大宽度 ${controller.maxWidth}'),
                 Slider(
                   value: controller.maxWidth.toDouble(),
                   min: 640,
-                  max: 2560,
-                  divisions: 12,
+                  max: 3840,
+                  divisions: 20,
                   onChanged: (v) =>
                       update(() => controller.maxWidth = v.round()),
                 ),

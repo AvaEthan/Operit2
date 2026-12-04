@@ -9,9 +9,33 @@ import sys
 from collections.abc import Mapping, Sequence
 
 from models_dev_bundle import prepare_build_catalog
+from build_cache import maintain_build_cache
 
 
 REPO_ROOT = Path(os.path.abspath(__file__)).parents[2]
+
+
+def cargo_argument(command: Sequence[str], name: str) -> str | None:
+    """Reads a Cargo option in either its separate or equals form."""
+    args = [str(arg) for arg in command]
+    for index, value in enumerate(args):
+        if value.startswith(name + "="):
+            return value[len(name) + 1:]
+        if value == name and index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def managed_toolchain_environment(env: dict[str, str], repo_root: Path) -> dict[str, str]:
+    """Exposes installed managed tools without guessing Cargo's selected features."""
+    if sys.platform == "win32":
+        nasm = repo_root / ".ci-tools" / "nasm"
+        libclang = repo_root / ".ci-tools" / "libclang" / "Lib" / "site-packages" / "clang" / "native"
+        if (nasm / "nasm.exe").is_file():
+            env["PATH"] = os.pathsep.join([str(nasm), env.get("PATH", "")])
+        if "LIBCLANG_PATH" not in env and (libclang / "libclang.dll").is_file():
+            env["LIBCLANG_PATH"] = str(libclang)
+    return env
 
 
 def cargo_build_environment(
@@ -21,16 +45,12 @@ def cargo_build_environment(
     repo_root: Path = REPO_ROOT,
     cwd: Path | None = None,
 ) -> dict[str, str]:
-    env = dict(os.environ if environment is None else environment)
+    """Adds installed build tools and stable source path mappings to the Cargo environment."""
+    env = managed_toolchain_environment(dict(os.environ if environment is None else environment), repo_root)
     args = [str(arg) for arg in command]
 
     def argument(name: str) -> str | None:
-        for index, value in enumerate(args):
-            if value.startswith(name + "="):
-                return value[len(name) + 1:]
-            if value == name and index + 1 < len(args):
-                return args[index + 1]
-        return None
+        return cargo_argument(args, name)
 
     def absolute(path: Path) -> Path:
         return Path(os.path.abspath(path if path.is_absolute() else (cwd or Path.cwd()) / path))
@@ -54,7 +74,7 @@ def cargo_build_environment(
         (Path(env.get("RUSTUP_HOME") or home / ".rustup"), "/rustup"),
     ]
     target_dir = argument("--target-dir") or env.get("CARGO_TARGET_DIR") or env.get("CARGO_BUILD_TARGET_DIR")
-    if target_dir:
+    if target_dir and not absolute(Path(target_dir)).is_relative_to(repo_root):
         mappings.append((absolute(Path(target_dir)), "/operit-target"))
     # rustc uses the last matching mapping: keep repository paths more useful
     # than the general home/cache mappings, also for a symlinked checkout.
@@ -68,6 +88,9 @@ def cargo_build_environment(
                     flags.append(flag)
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     env.pop("RUSTFLAGS", None)
+    # Line tables preserve source locations and backtraces without full type symbols.
+    env.setdefault("CARGO_PROFILE_DEV_DEBUG", "1")
+    env.setdefault("CARGO_PROFILE_TEST_DEBUG", "1")
     return env
 
 
@@ -75,6 +98,7 @@ def main() -> int:
     command = sys.argv[1:]
     if not command:
         raise SystemExit("usage: cargo_build.py <cargo executable> <arguments...>")
+    maintain_build_cache(REPO_ROOT)
     prepare_build_catalog(command)
     return subprocess.run(command, env=cargo_build_environment(command)).returncode
 

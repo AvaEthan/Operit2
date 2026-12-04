@@ -9,12 +9,17 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/build_scripts"))
+from build_cache import build_lock, maintain_build_cache
+from cargo_build import cargo_build_environment
 
 MANIFEST_FILENAMES = ("manifest.hjson", "manifest.json")
 SYNCABLE_SUFFIXES = {".js", ".toolpkg"}
@@ -139,7 +144,8 @@ def _run_checked_command(
         return
     print(f"RUN-CMD: (cd {cwd}) {command_text}")
     completed = subprocess.run(
-        command, cwd=str(cwd), env=env, stderr=subprocess.PIPE, text=True, errors="replace"
+        command, cwd=str(cwd), env=env, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace"
     )
     if completed.returncode != 0:
         stderr_tail = (completed.stderr or "").strip()[-4000:]
@@ -148,37 +154,44 @@ def _run_checked_command(
         raise RuntimeError(f"Command failed with exit code {completed.returncode}: {command_text}")
 
 
-# Directory holding the Corepack-backed pnpm shim, created lazily.
-_pnpm_shim_dir: Path | None = None
+def _corepack_command() -> Path:
+    """Returns the sole Corepack entry used by plugin builds on this host."""
+    executable = "corepack.cmd" if os.name == "nt" else "corepack"
+    return _plugins_root() / "tools" / "node_modules" / ".bin" / executable
 
 
-# Routes any `pnpm` spawned inside package scripts through Corepack. Package
-# scripts call plain `pnpm`, which otherwise resolves to whatever installation
-# happens to be on PATH; under Corepack pnpm refuses to switch to the version
-# pinned by `packageManager` and fails with ERR_PNPM_BAD_PM_VERSION. The shim
-# keeps every pnpm invocation on the pinned version regardless of the host.
-def _ensure_corepack_pnpm_shim(environment: dict[str, str]) -> None:
-    global _pnpm_shim_dir
-    if _pnpm_shim_dir is None:
-        corepack_command = shutil.which("corepack", path=environment.get("PATH"))
-        if corepack_command is None:
-            return
-        shim_dir = _plugins_root() / ".out" / "pnpm-shim"
-        shim_dir.mkdir(parents=True, exist_ok=True)
-        if os.name == "nt":
-            shim = shim_dir / "pnpm.cmd"
-            shim.write_text(f'@"{corepack_command}" pnpm %*\n', encoding="utf-8")
-        else:
-            shim = shim_dir / "pnpm"
-            shim.write_text(f'#!/bin/sh\nexec "{corepack_command}" pnpm "$@"\n', encoding="utf-8")
-            shim.chmod(0o755)
-        _pnpm_shim_dir = shim_dir
-        # Keep first-time pnpm downloads from blocking non-interactive builds.
-        environment["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0"
-    paths = environment.get("PATH", os.defpath).split(os.pathsep)
-    if str(_pnpm_shim_dir) not in paths:
-        paths.insert(0, str(_pnpm_shim_dir))
-    environment["PATH"] = os.pathsep.join(paths)
+def _prepare_corepack(*, dry_run: bool) -> None:
+    """Pins Corepack and its cache before parallel package builds or nested pnpm scripts start."""
+    tools_root = _plugins_root() / "tools"
+    manifest = json.loads((tools_root / "package.json").read_text(encoding="utf-8"))
+    version = manifest["dependencies"]["corepack"]
+    installed_manifest = tools_root / "node_modules" / "corepack" / "package.json"
+    installed_version = (
+        json.loads(installed_manifest.read_text(encoding="utf-8"))["version"]
+        if installed_manifest.is_file() else None
+    )
+    if installed_version != version:
+        _run_checked_command(
+            [_platform_command("npm"), "ci", "--prefix", str(tools_root),
+             "--registry=https://registry.npmjs.org", "--no-audit", "--no-fund"],
+            _repo_root(),
+            dry_run=dry_run,
+        )
+    # Corepack's own pnpm shim also handles plain pnpm calls inside package scripts.
+    bin_dir = str(tools_root / "node_modules" / ".bin")
+    paths = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join([bin_dir, *(path for path in paths if path != bin_dir)])
+    # Older Corepack caches persist the obsolete pnpm.cjs entry in .corepack metadata.
+    os.environ["COREPACK_HOME"] = str(_repo_root() / ".ci-tools" / "corepack" / version)
+    os.environ["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0"
+    # Use the same registry for the signed manager archive and its native executable.
+    os.environ["COREPACK_NPM_REGISTRY"] = "https://registry.npmjs.org"
+    # Install the pinned pnpm binary once before parallel workers can race its first download.
+    _run_checked_command(
+        [str(_corepack_command()), "pnpm", "--version"],
+        _plugin_packages_root() / "buildin" / "workflow",
+        dry_run=dry_run,
+    )
 
 
 # Both Xcode and Flutter native-asset hooks can start without Homebrew on PATH.
@@ -203,7 +216,6 @@ def _plugin_build_environment() -> dict[str, str]:
             if directory not in paths:
                 paths.append(directory)
         environment["PATH"] = os.pathsep.join(paths)
-    _ensure_corepack_pnpm_shim(environment)
     return environment
 
 
@@ -221,7 +233,13 @@ def _host_cargo_environment() -> dict[str, str]:
         )
         environment["SDKROOT"] = completed.stdout.strip()
     _apply_rustup_proxy_environment(environment)
-    return environment
+    # Generators run on the host even when invoked from a cross-compiling hook.
+    for key in ("CARGO_BUILD_TARGET", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+        environment.pop(key, None)
+    # Core and the Flutter bridge have separate lockfiles. Their cdylib crates
+    # emit unhashed rlibs, so sharing a target directory overwrites dependencies.
+    environment.setdefault("CARGO_TARGET_DIR", str(_repo_root() / "core/target"))
+    return cargo_build_environment([], environment, cwd=_repo_root() / "core")
 
 
 # Fills rustup proxy variables when MSBuild or IDE builds omit the user env.
@@ -629,6 +647,51 @@ def _toolpkg_output_signature(folder: Path) -> str | None:
     return _compute_paths_signature(folder, outputs)
 
 
+def _script_prebuild_signature(repo_root: Path, folder: Path) -> str:
+    """Hash script sources, resources, lockfiles and shared SDK inputs without walking dependencies."""
+    inputs = []
+    for directory, children, files in os.walk(folder, followlinks=False):
+        children[:] = [name for name in children if name not in {"node_modules", "dist", ".git"}
+                       and not (Path(directory) / name).is_symlink()]
+        inputs.extend(Path(directory) / name for name in files
+                      if not name.startswith(".sync_") and not name.endswith(".toolpkg"))
+    types = repo_root / "plugins/types"
+    inputs.extend(types.rglob("*.ts"))
+    inputs.extend(repo_root / name for name in (
+        "plugins/tools/sync_plugin_packages.py", "plugins/tools/package.json",
+        "plugins/tools/package-lock.json"))
+    signature = _compute_paths_signature(repo_root, inputs)
+    return f"{sys.platform}:{os.environ.get('OPERIT_WASM_TOOL_PATH', '')}:{signature}"
+
+
+def _script_output_signature(folder: Path) -> str | None:
+    """Require the archive and every generated dist file to survive before reusing a build."""
+    archive = folder / "dist" / f"{folder.name}.toolpkg"
+    if not archive.is_file():
+        return None
+    return _compute_paths_signature(folder, [path for path in (folder / "dist").rglob("*")
+                                            if path.is_file()])
+
+
+def _copy_if_changed(source: Path, destination: Path) -> None:
+    """Keep Cargo and Flutter input timestamps intact when package bytes are unchanged."""
+    if not destination.is_file() or not _files_equal(source, destination):
+        shutil.copy2(source, destination)
+
+
+def _files_equal(first: Path, second: Path) -> bool:
+    """Compare complete file contents without trusting timestamps or a stat-based cache."""
+    if first.stat().st_size != second.stat().st_size:
+        return False
+    with first.open("rb") as left, second.open("rb") as right:
+        while True:
+            chunk = left.read(1024 * 1024)
+            if chunk != right.read(1024 * 1024):
+                return False
+            if not chunk:
+                return True
+
+
 # Builds ToolPkg sources before their synchronization operations run.
 def _prebuild_plans(
     repo_root: Path, source_dir: Path, plans: list[SyncPlanItem], *,
@@ -667,12 +730,19 @@ def _prebuild_plans(
     # Keeps dependency installation and packaging ordered within each independent package.
     def prebuild_child(child_dir: Path) -> dict[str, str]:
         if _is_script_packed_toolpkg(child_dir):
+            key = f"script:{child_dir.name}"
+            signature = _script_prebuild_signature(repo_root, child_dir)
+            output_signature = _script_output_signature(child_dir)
             build_environment = _plugin_build_environment()
-            corepack_command = shutil.which("corepack", path=build_environment.get("PATH"))
-            if corepack_command is None:
-                raise FileNotFoundError("Corepack is required to build script-packed ToolPkgs")
+            corepack_command = str(_corepack_command())
             package_data = json.loads((child_dir / "package.json").read_text(encoding="utf-8"))
-            if "dependencies" in package_data or "devDependencies" in package_data:
+            has_dependencies = "dependencies" in package_data or "devDependencies" in package_data
+            installed = not has_dependencies or (child_dir / "node_modules").is_dir()
+            if (state.get(key) == signature and output_signature is not None
+                    and state.get(f"{key}:outputs") == output_signature and installed):
+                print(f"SKIP-PREBUILD: {child_dir}")
+                return {}
+            if has_dependencies:
                 _run_checked_command(
                     [corepack_command, "pnpm", "install", "--frozen-lockfile"],
                     child_dir,
@@ -685,7 +755,13 @@ def _prebuild_plans(
                 dry_run=dry_run,
                 env=build_environment,
             )
-            return {}
+            if dry_run:
+                return {}
+            output_signature = _script_output_signature(child_dir)
+            if output_signature is None:
+                raise RuntimeError(f"Package build produced no ToolPkg archive: {child_dir / 'dist'}")
+            return {key: _script_prebuild_signature(repo_root, child_dir),
+                    f"{key}:outputs": output_signature}
 
         tsconfig = child_dir / "tsconfig.json"
         if not tsconfig.is_file():
@@ -779,16 +855,20 @@ def _pack_toolpkg_folder(repo_root: Path, source_folder: Path, destination_file:
             if path not in entries:
                 raise ValueError(f"{manifest_file}: missing {field} {path!r}; package files: {', '.join(entries)}")
     destination_file.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination_file, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, file_path in entries.items():
-            # Source timestamps and permissions must not change the bundled package identity.
-            entry = zipfile.ZipInfo(name)
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            entry.create_system = 3
-            entry.external_attr = 0o100644 << 16
-            entry.file_size = file_path.stat().st_size
-            with file_path.open("rb") as source, archive.open(entry, "w") as output:
-                shutil.copyfileobj(source, output)
+    with tempfile.TemporaryDirectory(dir=destination_file.parent, prefix=".toolpkg-") as temporary:
+        candidate = Path(temporary) / destination_file.name
+        with zipfile.ZipFile(candidate, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, file_path in entries.items():
+                # Source timestamps and permissions must not change the bundled package identity.
+                entry = zipfile.ZipInfo(name)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                entry.file_size = file_path.stat().st_size
+                with file_path.open("rb") as source, archive.open(entry, "w") as output:
+                    shutil.copyfileobj(source, output)
+        if not destination_file.is_file() or not _files_equal(candidate, destination_file):
+            candidate.replace(destination_file)
 
 
 def _delete_unplanned_outputs(output_dir: Path, planned_names: set[str], *, dry_run: bool) -> int:
@@ -814,6 +894,8 @@ def _sync(
     repo_root = _repo_root()
     plans = _collect_sync_plan(source_dir)
     _prebuild_plans(repo_root, source_dir, plans, dry_run=dry_run, jobs=jobs)
+    state_file = source_dir / ".sync_state.json"
+    state = _load_state(state_file)
 
     if not dry_run:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -821,38 +903,50 @@ def _sync(
     planned_names = {plan.destination_name for plan in plans}
     deleted = _delete_unplanned_outputs(output_dir, planned_names, dry_run=dry_run)
     # Writes each independent artifact to its own destination after successful prebuilds.
-    def sync_plan(plan: SyncPlanItem) -> tuple[int, int]:
+    def sync_plan(plan: SyncPlanItem) -> tuple[int, int, dict[str, str]]:
         destination = output_dir / plan.destination_name
         if plan.mode == "copy":
             print(f"{'DRY-COPY' if dry_run else 'COPY'}: {plan.source} -> {destination}")
             if not dry_run:
-                shutil.copy2(plan.source, destination)
-            return 1, 0
+                _copy_if_changed(plan.source, destination)
+            return 1, 0, {}
         elif plan.mode == "compile-ts":
             compiled = _plugins_root() / ".out" / source_dir.name / f"{plan.source.stem}.js"
             print(f"{'DRY-COPY' if dry_run else 'COPY'}: {compiled} -> {destination}")
             if not dry_run:
                 if not compiled.is_file():
                     raise FileNotFoundError(f"Compiled JavaScript not found: {compiled}")
-                shutil.copy2(compiled, destination)
-            return 1, 0
+                _copy_if_changed(compiled, destination)
+            return 1, 0, {}
         elif plan.mode == "copy-script-toolpkg":
             archive = plan.source / "dist" / plan.destination_name
             print(f"{'DRY-COPY' if dry_run else 'COPY'}: {archive} -> {destination}")
             if not dry_run:
                 if not archive.is_file():
                     raise FileNotFoundError(f"Script-packed ToolPkg not found: {archive}")
-                shutil.copy2(archive, destination)
-            return 0, 1
+                _copy_if_changed(archive, destination)
+            return 0, 1, {}
         else:
+            key = f"pack:{plan.source.name}"
+            signature = _compute_paths_signature(repo_root, _iter_files_for_pack(repo_root, plan.source))
+            output_signature = hashlib.sha256(destination.read_bytes()).hexdigest() if destination.is_file() else None
+            if (state.get(key) == signature and output_signature is not None
+                    and state.get(f"{key}:outputs") == output_signature):
+                print(f"SKIP-PACK: {plan.source}")
+                return 0, 1, {}
             print(f"{'DRY-PACK' if dry_run else 'PACK'}: {plan.source} -> {destination}")
             if not dry_run:
                 _pack_toolpkg_folder(repo_root, plan.source, destination)
-            return 0, 1
+                return 0, 1, {key: signature, f"{key}:outputs": hashlib.sha256(destination.read_bytes()).hexdigest()}
+            return 0, 1, {}
     with ThreadPoolExecutor(max_workers=jobs) as executor:
         results = list(executor.map(sync_plan, plans))
     copied = sum(result[0] for result in results)
     packed = sum(result[1] for result in results)
+    updates = {key: value for _, _, update in results for key, value in update.items()}
+    if updates and not dry_run:
+        state.update(updates)
+        _save_state(state_file, state)
     return copied, packed, deleted
 
 
@@ -868,7 +962,7 @@ def _stage_flutter_assets(source_dir: Path, output_dir: Path, *, dry_run: bool) 
     for source in sources:
         destination = output_dir / source.name
         if not dry_run:
-            shutil.copy2(source, destination)
+            _copy_if_changed(source, destination)
 
 
 # Parses a positive concurrency limit before starting any build commands.
@@ -881,6 +975,17 @@ def _positive_jobs(value: str) -> int:
 
 # Builds and validates all requested packages before publishing application resources.
 def main() -> int:
+    """Serialize package writers shared by native builds and Flutter's asset hook."""
+    repo_root = _repo_root()
+    # Writers must not interleave archives, cache state, or the parser's inputs.
+    with build_lock(repo_root / ".ci-tools/build-cache/plugin-sync.lock", blocking=True):
+        return _sync_main()
+
+
+def _sync_main() -> int:
+    """Prepare, validate and publish one complete package synchronization."""
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     plugins_root = _plugins_root()
     repo_root = _repo_root()
     parser = argparse.ArgumentParser(description="Sync Operit2 plugin package sources.")
@@ -910,7 +1015,10 @@ def main() -> int:
     parser.add_argument("--vm-service", help="Authenticated VM Service URL printed by fvm flutter run")
     parser.add_argument("--hot-reload-timeout", type=float, default=5.0)
     args = parser.parse_args()
+    if not args.dry_run:
+        maintain_build_cache(repo_root)
 
+    _prepare_corepack(dry_run=bool(args.dry_run))
     _generate_plugin_sdk_types(repo_root, dry_run=bool(args.dry_run))
 
     total_copied = 0

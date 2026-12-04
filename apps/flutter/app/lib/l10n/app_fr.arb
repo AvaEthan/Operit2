@@ -193,6 +193,8 @@
     }
   },
   "close": "Fermer",
+  "windowMinimize": "Réduire",
+  "windowMaximizeRestore": "Agrandir ou restaurer",
   "workspaceCloseOtherTabs": "Fermer les autres",
   "workspaceDockDropTarget": "Déposer dans l'espace de travail",
   "workspaceOpenWith": "Ouvrir avec",
@@ -1579,7 +1581,7 @@
       }
     }
   },
-  "settingsRuntimeSpaceTopologySummary": "{deviceCount} appareils · {connectionCount} connexions directes",
+  "settingsRuntimeSpaceTopologySummary": "{deviceCount} appareils · {connectionCount} liens entre appareils",
   "@settingsRuntimeSpaceTopologySummary": {
     "placeholders": {
       "deviceCount": {
@@ -1591,8 +1593,8 @@
     }
   },
   "settingsRuntimeDisconnectConnection": "Déconnecter",
-  "settingsRuntimeDisconnectConnectionTitle": "Couper la connexion directe",
-  "settingsRuntimeDisconnectConnectionMessage": "Couper la connexion directe avec {deviceName} ? Les enregistrements d'association seront conservés.",
+  "settingsRuntimeDisconnectConnectionTitle": "Déconnecter le lien local",
+  "settingsRuntimeDisconnectConnectionMessage": "Déconnecter le lien local avec {deviceName} ? Les enregistrements d’appairage seront conservés. L’appareil peut rester accessible via d’autres membres.",
   "@settingsRuntimeDisconnectConnectionMessage": {
     "placeholders": {
       "deviceName": {
@@ -1838,7 +1840,27 @@
   "settingsAppearanceAiTextColor": "Texte IA",
   "settingsAppearanceMessageSurface": "Texture globale",
   "settingsAppearanceMessageSurfaceNormal": "Normale",
-  "settingsAppearanceMessageSurfaceTransparent": "Transparente",
+  "settingsAppearanceSidebarBackground": "Arrière-plan de la barre latérale",
+  "settingsAppearanceSidebarBackgroundDescription": "Choisissez une couleur et une image pour la barre latérale. L’arrière-plan des conversations se règle séparément.",
+  "settingsAppearanceSidebarBackgroundColor": "Couleur de la barre latérale",
+  "settingsAppearanceSidebarBackgroundResetColor": "Utiliser la couleur du thème",
+  "settingsAppearanceSidebarBackgroundImage": "Image de la barre latérale",
+  "settingsAppearanceSidebarBackgroundImageEnabled": "Afficher l’image de la barre latérale",
+  "settingsAppearanceMessageSurfaceCustom": "Personnalisée",
+  "settingsAppearanceSurfaceCustomTitle": "Matières personnalisées",
+  "settingsAppearanceSurfaceCustomDescription": "Choisissez une matière par zone. Enregistrez pour appliquer ; le mode normal conserve vos choix.",
+  "settingsAppearanceSurfaceLiquidGlass": "Verre liquide",
+  "settingsAppearanceSurfaceFrosted": "Dépoli",
+  "settingsAppearanceSurfaceSidebar": "Barre latérale",
+  "settingsAppearanceSurfaceSidebarButton": "Boutons et conversations de la barre latérale",
+  "settingsAppearanceSurfaceTopBar": "Barre supérieure",
+  "settingsAppearanceSurfaceInput": "Zone de saisie",
+  "settingsAppearanceSurfaceCursorUser": "Style Cursor · messages utilisateur",
+  "settingsAppearanceSurfaceBubbleUser": "Style bulle · messages utilisateur",
+  "settingsAppearanceSurfaceBubbleAi": "Style bulle · messages IA",
+  "settingsAppearanceSurfacePanel": "Panneaux des paramètres et de l’espace de travail",
+  "settingsAppearanceSurfaceCard": "Cartes",
+  "settingsAppearanceSurfaceControl": "Contrôles et barres d’outils",
   "settingsAppearanceUserBubbleFont": "Police de bulle utilisateur",
   "settingsAppearanceAiBubbleFont": "Police de bulle IA",
   "settingsAppearanceAdjustUserBubbleFont": "Ajuster la police de bulle utilisateur",
@@ -2653,9 +2675,14 @@
   "deviceSpaceDevices": "Appareils",
   "deviceSpaceMemberNotPaired": "Membre du Space · non appairé",
   "deviceSpaceMemberPaired": "Membre du Space · appairé",
+  "deviceSpaceNotPaired": "Non appairé",
+  "deviceSpaceMember": "Membre du Space",
+  "deviceSpaceNonMember": "Hors de ce Space",
+  "deviceSpaceReachable": "Accessible",
+  "deviceSpaceUnreachable": "Actuellement inaccessible",
   "deviceSpacePairedOnly": "Appairé",
-  "deviceSpaceDirectLink": "Direct",
-  "deviceSpaceRelayHops": "Relayé · {hops} sauts",
+  "deviceSpaceDirectLink": "Lien à un saut",
+  "deviceSpaceRelayHops": "{hops} sauts",
   "@deviceSpaceRelayHops": {
     "placeholders": {
       "hops": {
@@ -2666,13 +2693,13 @@
   "deviceSpaceRelayPath": "Chemin",
   "deviceSpaceLocalDevice": "Cet appareil",
   "deviceSpaceManageDevice": "Gérer l'appareil",
-  "deviceSpaceConnectDirect": "Connexion directe",
-  "deviceSpaceConnectDirectHint": "Cet appareil est déjà membre du Space. L'appairage ajoute un lien direct sans rejoindre à nouveau ; un code à six chiffres s'affichera sur l'autre appareil pour que vous puissiez le saisir.",
-  "deviceSpaceUpdateEndpoint": "Mettre à jour l'adresse directe",
-  "deviceSpaceUpdateEndpointLabel": "Adresse directe",
+  "deviceSpaceConnectDirect": "Appairer avec cet appareil",
+  "deviceSpaceConnectDirectHint": "Cet appareil est déjà membre du Space. L’appairage établit une relation de confiance avec cet appareil sans rejoindre le Space à nouveau. Les membres non appairés peuvent communiquer via des connexions automatiques ou d’autres membres. Saisissez le code à six chiffres affiché sur l’autre appareil pour terminer l’appairage.",
+  "deviceSpaceUpdateEndpoint": "Modifier l’adresse d’appairage",
+  "deviceSpaceUpdateEndpointLabel": "Adresse d’appairage",
   "deviceSpaceUpdateEndpointHint": "ex. ws://host:port/link ou host:port — utilisez le port d'écoute actuel du pair",
-  "deviceSpaceUpdateEndpointSaved": "Adresse directe mise à jour",
-  "deviceSpaceDirectLinkEstablished": "Lien direct établi : {device}",
+  "deviceSpaceUpdateEndpointSaved": "Adresse d’appairage mise à jour",
+  "deviceSpaceDirectLinkEstablished": "Appairé avec cet appareil : {device}",
   "@deviceSpaceDirectLinkEstablished": {
     "placeholders": {
       "device": {
@@ -2920,6 +2947,107 @@
     }
   },
   "deviceSpaceSyncBackground": "Vous pouvez continuer à utiliser l'application pendant la synchronisation.",
+  "chatFileDownloadTitle": "Télécharger les fichiers de la conversation",
+  "chatFileDownloadSubtitle": "Choisissez les fichiers à conserver sur cet appareil",
+  "chatFileDownloadConfirm": "Télécharger et synchroniser",
+  "chatFileDownloadLater": "Plus tard",
+  "chatFileDownloadEstimate": "Téléchargement estimé",
+  "chatFileDownloadCount": "{count} fichiers · Pièces jointes et résultats synchronisés",
+  "chatFileDownloadAutoTitle": "Les modifications futures seront synchronisées automatiquement",
+  "chatFileDownloadAutoBody": "Les conversations du même espace de travail partagent une copie locale.",
+  "chatFileDownloadMountTitle": "Les projets montés restent sur leur appareil d’origine",
+  "chatFileDownloadMountBody": "Les dossiers de projet externes, dépendances et résultats de compilation ne sont pas copiés avec la conversation.",
+  "chatFileDownloadEstimateHint": "Estimation basée sur les métadonnées reçues ; la taille réelle peut varier. Vous pouvez consulter la conversation et la rouvrir pour télécharger plus tard.",
+  "workspaceUnboundProjectHint": "Créez directement des documents, images et petits scripts. Pour un projet, créez ou sélectionnez un espace de travail, puis montez un dossier de projet local.",
+  "workspaceMountStorageHint": "Le stockage synchronisé est destiné aux documents, images et petits scripts. Conservez les projets, dépendances et résultats de compilation dans des dossiers externes montés, sur leur appareil d’origine.",
+  "peerProtocolVersion": "Protocole v{version}",
+  "@chatFileDownloadCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@peerProtocolVersion": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceSpaceVersionIncompatible": "Version incompatible · Connexion indisponible",
+  "peerUnreachable": "Impossible de joindre l’appareil. Vérifiez qu’il est en ligne, son adresse, le réseau et le relais.",
+  "peerDisconnected": "La connexion avec l’appareil a été interrompue. Reconnectez-vous et réessayez.",
+  "peerAuthorizationRequired": "L’autorisation de connexion est manquante. Terminez l’appairage et vérifiez que les appareils appartiennent au même espace.",
+  "peerAccessRevoked": "L’accès a été révoqué ou désactivé par la politique de l’espace. Demandez à un administrateur de le rétablir.",
+  "peerPermissionDenied": "Votre identité n’a pas les droits nécessaires. Demandez à un administrateur de vérifier l’identité de l’appareil et ses autorisations.",
+  "peerPairingChanged": "L’appairage a changé pendant la connexion. Actualisez la liste des appareils et recommencez l’appairage.",
+  "peerAlreadyPaired": "Cet appareil est déjà appairé. Connectez-le depuis la liste des appareils.",
+  "peerPairingExpired": "Cet appairage a expiré ou a été annulé. Recommencez avec un nouveau code de confirmation.",
+  "peerPairingCodeInvalid": "Saisissez le code actuel à six chiffres affiché sur l’autre appareil.",
+  "peerPairingRateLimited": "Trop de tentatives d’appairage. Patientez, puis recommencez avec un nouveau code.",
+  "peerPairingVerificationFailed": "La vérification d’appairage a échoué. Vérifiez le code actuel sur l’autre appareil ou recommencez l’appairage.",
+  "peerInvalidConnectionCode": "Le code de connexion est invalide ou incomplet. Obtenez un nouveau code complet sur l’autre appareil.",
+  "peerConnectionCodeVersion": "Ce code utilise un format incompatible. Mettez les appareils à jour et générez un nouveau code.",
+  "peerConnectionCodeSelf": "Ce code appartient à cet appareil. Utilisez le code d’un autre appareil.",
+  "peerReceiverUnavailable": "Aucune adresse de réception n’est disponible. Activez les connexions entrantes sur l’autre appareil ou vérifiez le relais.",
+  "peerRelayUnavailable": "Le relais est indisponible. Vérifiez son adresse, son état et les identifiants d’accès.",
+  "peerSecurityFailed": "La vérification de la connexion sécurisée a échoué. Vérifiez l’adresse et l’appairage, puis recommencez si nécessaire.",
+  "peerServiceUnavailable": "Le service de connexion n’est pas prêt ou a été fermé. Rouvrez l’application et réessayez.",
+  "peerStreamLimit": "Trop de tâches utilisent cette connexion. Attendez que certaines se terminent, puis réessayez.",
+  "peerMessageLimit": "Les données dépassent la taille de message acceptée par l’autre appareil. Vérifiez la compatibilité des versions et réessayez.",
+  "peerInvalidSyncData": "Les données reçues ne respectent pas le protocole actuel. Mettez les appareils à jour ; si le problème persiste, fournissez les journaux.",
+  "peerSyncRepairFailed": "La validation ou la réparation a échoué. Conservez les fichiers originaux et vérifiez le stockage et les journaux.",
+  "peerSnapshotChanged": "L’inventaire a changé pendant la synchronisation. Réessayez pour obtenir la dernière version.",
+  "peerSyncMigrationRequired": "Le format de synchronisation de l’autre appareil doit être mis à niveau. Mettez son application à jour, rouvrez-la et réessayez.",
+  "peerSpaceChanged": "L’espace ou le point d’entrée de l’appareil a changé. Actualisez la liste et reconnectez-vous au bon espace.",
+  "peerRouteUnavailable": "Aucun itinéraire vers l’appareil n’est disponible. Vérifiez que la cible et le relais sont en ligne, puis réessayez.",
+  "peerInvalidTarget": "L’identifiant de l’appareil cible est absent ou invalide. Actualisez la liste et sélectionnez à nouveau l’appareil.",
+  "peerTargetIsLocal": "La cible sélectionnée est cet appareil. Sélectionnez un autre appareil pour établir une connexion.",
+  "peerOperationFailed": "La connexion ou la synchronisation s’est interrompue de manière inattendue. Réessayez ; si le problème persiste, fournissez les journaux pour analyse.",
+  "peerProtocolUnavailable": "Non fournie",
+  "peerErrorUnknown": "L’opération de connexion a échoué ({code}). Réessayez ; si le problème persiste, fournissez les journaux.",
+  "peerProtocolEndpointVersions": "{firstDevice} : {firstVersion} · {secondDevice} : {secondVersion}",
+  "@peerErrorUnknown": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "@peerProtocolEndpointVersions": {
+    "placeholders": {
+      "firstDevice": {
+        "type": "String"
+      },
+      "firstVersion": {
+        "type": "String"
+      },
+      "secondDevice": {
+        "type": "String"
+      },
+      "secondVersion": {
+        "type": "String"
+      }
+    }
+  },
+  "peerPairingProtocolIncompatible": "Les protocoles d’appairage sont incompatibles. Mettez les deux applications à jour et recommencez.",
+  "peerProtocolMismatch": "Les appareils utilisent des versions différentes du protocole de synchronisation. Mettez-les à jour vers des versions compatibles avant de synchroniser ou de changer de Core.",
+  "peerProtocolIdentityMissing": "L’autre appareil n’a pas fourni d’identifiant de protocole de synchronisation. Vérifiez sa version et reconnectez-le.",
+  "peerProtocolVersions": "Protocole local : {localVersion} · Protocole distant : {remoteVersion}",
+  "deviceSpaceLinkHealthy": "La connexion fonctionne normalement.",
+  "deviceSpaceLinkOffline": "Ce lien est indisponible. L’appareil peut rester accessible via d’autres liens.",
+  "deviceSpaceLinkAnnounced": "Connexion signalée par l’appareil propriétaire ; cet appareil ne peut pas l’observer directement.",
+  "@peerProtocolVersions": {
+    "placeholders": {
+      "localVersion": {
+        "type": "String"
+      },
+      "remoteVersion": {
+        "type": "String"
+      }
+    }
+  },
   "runtimeActivityTitle": "Tâches en arrière-plan",
   "runtimeActivitySyncing": "Synchronisation",
   "runtimeActivitySyncCompleted": "Synchronisation terminée",
@@ -3866,21 +3994,21 @@
   "spaceGraphShowRelationships": "Retour aux relations",
   "spaceGraphDeviceDetails": "Voir les détails de l’appareil et des connexions",
   "spaceGraphRelationshipsHint": "Survolez ou sélectionnez un appareil · Sélectionnez le centre pour explorer les connexions",
-  "spaceGraphTopologyHint": "Bleu : associé · Turquoise : automatique · Pointillés : sondage ou annoncé",
+  "spaceGraphTopologyHint": "Bleu : appairé · Turquoise : automatique · État des pointillés dans les détails",
   "spaceGraphPairedConnection": "Connexion associée",
   "spaceGraphAutomaticConnection": "Connexion automatique de l’espace",
-  "spaceGraphActiveConnections": "{count} connexions locales",
+  "spaceGraphActiveConnections": "{count} liens locaux",
   "spaceGraphEmpty": "Votre espace est prêt. Connectez un autre appareil pour commencer.",
   "spaceGraphDeviceCount": "{count} appareils",
   "spaceGraphCompactRelationshipsHint": "Touchez un appareil pour les détails · Touchez le centre pour les connexions",
-  "spaceGraphCompactTopologyHint": "Bleu : associé · Turquoise : automatique · Pointillés : sondage ou annoncé",
+  "spaceGraphCompactTopologyHint": "Bleu : appairé · Turquoise : auto · Pointillés : voir détails",
   "spaceGraphNoConnections": "Aucune connexion enregistrée",
   "spaceGraphProtocolVersion": "Protocole v{version}",
-  "spaceGraphOnline": "En ligne",
-  "spaceGraphConnecting": "Connexion en cours",
-  "spaceGraphOffline": "Hors ligne",
+  "spaceGraphOnline": "Connecté",
+  "spaceGraphConnecting": "Établissement du lien local",
+  "spaceGraphOffline": "Non connecté",
   "spaceGraphVersionMismatch": "Version incompatible · Connexion indisponible",
-  "spaceGraphAnnounced": "Annoncé",
+  "spaceGraphAnnounced": "Signalé par un pair",
   "spaceGraphUnknown": "Inconnu",
   "extensionScopeChoose": "Choisir l’emplacement",
   "extensionScopeDevice": "Cet appareil uniquement",
@@ -3925,5 +4053,23 @@
   "creatorUpdatedAt": "{kind} · Mis à jour le {date}",
   "creatorRevisionCooldown": "L’envoi d’une version modifiée est encore en attente. Patientez {duration}.",
   "creatorWithdrawMessage": "« {title} » sera retiré du marché et ne pourra plus être trouvé ni installé. Votre dépôt sera conservé et vous pourrez publier une nouvelle version pour le remettre en ligne.",
-  "skillImportZipButton": "Sélectionner un fichier ZIP"
+  "skillImportZipButton": "Sélectionner un fichier ZIP",
+  "extensionDependencyIssues": "Problèmes de dépendances des plugins",
+  "extensionDependencyIssueTitle": "{pluginName} · {status}",
+  "extensionDependencyMissing": "Non installé",
+  "extensionDependencyDisabled": "Non activé",
+  "extensionDependencyIncompatible": "Version incompatible",
+  "extensionDependencyUnresolved": "Dépendance non résolue",
+  "extensionDependencySuspended": "Dépendance en pause",
+  "extensionDependencySuspendedBy": "Mis en pause par un autre plugin",
+  "extensionDependencyMissingDescription": "Ce plugin requis n’est pas installé.",
+  "extensionDependencyDisabledDescription": "Le plugin requis est installé, mais n’est pas activé.",
+  "extensionDependencyIncompatibleDescription": "La version du plugin requis ne respecte pas la plage déclarée dans le manifeste.",
+  "extensionDependencyUnresolvedDescription": "Le plugin requis a une dépendance circulaire ou non satisfaite. Le chargement du plugin actuel est arrêté.",
+  "extensionDependencySuspendedDescription": "Le plugin requis est mis en pause par l’espace de travail actif. Désactiver cet espace restaure son état d’activation précédent.",
+  "extensionDependencySuspendedByDescription": "Mis en pause par l’espace de travail de « {pluginName} ». Les données du plugin et son état d’activation précédent sont conservés.",
+  "extensionDependencyMinVersion": "Version requise ≥ {version}",
+  "extensionDependencyMaxVersion": "Version requise ≤ {version}",
+  "extensionDependencyInstalledVersion": "Version installée : v{version}",
+  "extensionDependencyDescriptionWithVersions": "{description} {versions}"
 }

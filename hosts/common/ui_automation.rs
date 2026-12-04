@@ -17,19 +17,42 @@ struct NativeWindowPreview {
 /// Reuses initialized native capture/input libraries for the lifetime of the Host.
 struct SurfaceWorker {
     child: Child,
-    input: std::process::ChildStdin,
+    input: Option<std::process::ChildStdin>,
     responses: std::sync::mpsc::Receiver<std::io::Result<String>>,
+    errors: Option<std::thread::JoinHandle<Vec<u8>>>,
+}
+
+impl SurfaceWorker {
+    /// Collects the provider's exit status and bounded diagnostic output after its response pipe closes.
+    fn stopped_error(&mut self) -> HostError {
+        let _ = self.child.kill();
+        let status = self.child.wait();
+        let errors = self.errors.take().and_then(|reader| reader.join().ok()).unwrap_or_default();
+        let diagnostic = String::from_utf8_lossy(&errors);
+        HostError::new(format!("Surface provider exited ({status:?}): {}", diagnostic.trim()))
+    }
 }
 
 impl Drop for SurfaceWorker {
     /// Stops a provider before its owning Host releases capture and pressed input state.
-    fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
+    fn drop(&mut self) {
+        // EOF lets native input workers release held keys/buttons before exiting.
+        drop(self.input.take());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if matches!(self.child.try_wait(), Ok(Some(_))) { return; }
+            if Instant::now() >= deadline { break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.child.kill(); let _ = self.child.wait();
+    }
 }
 
 /// Runs one fixed provider script with structured input on stdin.
 pub struct ScriptUiAutomationHost {
     provider_command: std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>,
     capture_command: std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>,
+    input_command: std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>,
     selection: std::sync::Mutex<Option<String>>,
     preview_command: Option<std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>>,
     preview: std::sync::Mutex<Option<NativeWindowPreview>>,
@@ -54,6 +77,7 @@ impl ScriptUiAutomationHost {
     pub fn from_command(command: std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>) -> Self {
         Self {
             capture_command: command.clone(),
+            input_command: command.clone(),
             provider_command: command,
             selection: std::sync::Mutex::new(None),
             preview_command: None,
@@ -75,6 +99,12 @@ impl ScriptUiAutomationHost {
     /// Selects the platform's native streaming capture process independently of input automation.
     pub fn with_surface_capture(mut self, command: std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>) -> Self {
         self.capture_command = command;
+        self
+    }
+
+    /// Uses a native input worker independently of legacy accessibility scripting.
+    pub fn with_surface_input(mut self, command: std::sync::Arc<dyn Fn() -> HostResult<Command> + Send + Sync>) -> Self {
+        self.input_command = command;
         self
     }
 
@@ -297,8 +327,8 @@ impl UiAutomationHost for ScriptUiAutomationHost {
         if control.is_some() { return Err(HostError::new("Another page already controls this device")); }
         static NEXT_CONTROL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT_CONTROL.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
-        self.invoke_surface(&self.surface_input, &self.provider_command, "interact_surface", serde_json::json!({
-            "target_window_id": null, "inputs": [UiSurfaceInput::Release],
+        self.invoke_surface(&self.surface_input, &self.input_command, "interact_surface", serde_json::json!({
+            "target_window_id": null, "inputs": [UiSurfaceInput::Release], "check_permissions": true,
         }))?;
         *control = Some(id.clone());
         Ok(id)
@@ -308,7 +338,7 @@ impl UiAutomationHost for ScriptUiAutomationHost {
     fn end_surface_control(&self, control_id: &str) -> HostResult<()> {
         let mut control = self.manual_control.lock().map_err(|_| HostError::new("Manual control lock is poisoned"))?;
         if control.as_deref() != Some(control_id) { return Ok(()); }
-        let result = self.invoke_surface(&self.surface_input, &self.provider_command, "interact_surface", serde_json::json!({
+        let result = self.invoke_surface(&self.surface_input, &self.input_command, "interact_surface", serde_json::json!({
             "target_window_id": null, "inputs": [UiSurfaceInput::Release],
         })).map(|_| ());
         *control = None;
@@ -325,7 +355,7 @@ impl UiAutomationHost for ScriptUiAutomationHost {
     fn interact_surface(&self, control_id: &str, window_id: Option<&str>, inputs: &[UiSurfaceInput]) -> HostResult<()> {
         let control = self.manual_control.lock().map_err(|_| HostError::new("Manual control lock is poisoned"))?;
         if control.as_deref() != Some(control_id) { return Err(HostError::new("This manual control lease has ended")); }
-        self.invoke_surface(&self.surface_input, &self.provider_command, "interact_surface", serde_json::json!({
+        self.invoke_surface(&self.surface_input, &self.input_command, "interact_surface", serde_json::json!({
             "target_window_id": window_id, "inputs": inputs,
         })).map(|_| ())
     }
@@ -333,6 +363,12 @@ impl UiAutomationHost for ScriptUiAutomationHost {
     fn list_displays(&self) -> HostResult<Vec<operit_host_api::UiAutomation::UiDisplay>> {
         serde_json::from_value(self.invoke_surface(&self.surface_capture, &self.capture_command, "list_displays", serde_json::json!({}))?["displays"].clone())
             .map_err(|e| HostError::new(format!("Invalid display list: {e}")))
+    }
+    /// macOS discovers viewable windows natively without sending Apple Events.
+    #[cfg(target_os = "macos")]
+    fn list_surface_windows(&self) -> HostResult<Vec<UiWindow>> {
+        serde_json::from_value(self.invoke_surface(&self.surface_capture, &self.capture_command, "list_surface_windows", serde_json::json!({}))?)
+            .map_err(|error| HostError::new(format!("Invalid native surface window list: {error}")))
     }
     /// Lists native windows without changing foreground focus.
     fn list_windows(&self) -> HostResult<Vec<UiWindow>> {
@@ -402,12 +438,23 @@ impl ScriptUiAutomationHost {
         let mut slot = slot.lock().map_err(|_| HostError::new("Surface worker lock is poisoned"))?;
         if slot.is_none() {
             let mut command = command()?;
-            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             #[cfg(target_os = "windows")]
             { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
             let mut child = command.spawn().map_err(|e| HostError::new(e.to_string()))?;
             let mut input = child.stdin.take().expect("piped surface input");
             let output = child.stdout.take().expect("piped surface output");
+            let mut stderr = child.stderr.take().expect("piped surface errors");
+            let errors = std::thread::spawn(move || {
+                let mut captured = Vec::new();
+                let mut buffer = [0u8; 4096];
+                while let Ok(count) = stderr.read(&mut buffer) {
+                    if count == 0 { break; }
+                    let remaining = (64 * 1024usize).saturating_sub(captured.len());
+                    captured.extend_from_slice(&buffer[..count.min(remaining)]);
+                }
+                captured
+            });
             writeln!(input, "{{\"operation\":\"surface_worker\",\"parameters\":{{}}}}")
                 .map_err(|e| HostError::new(e.to_string()))?;
             let (send, responses) = std::sync::mpsc::sync_channel(1);
@@ -424,15 +471,22 @@ impl ScriptUiAutomationHost {
                     }
                 }
             });
-            *slot = Some(SurfaceWorker { child, input, responses });
+            *slot = Some(SurfaceWorker { child, input: Some(input), responses, errors: Some(errors) });
         }
         let result = (|| {
             let worker = slot.as_mut().expect("initialized surface worker");
-            writeln!(worker.input, "{}", serde_json::json!({"operation": operation, "parameters": parameters}))
-                .map_err(|e| HostError::new(e.to_string()))?;
-            worker.input.flush().map_err(|e| HostError::new(e.to_string()))?;
-            let line = worker.responses.recv_timeout(Duration::from_secs(20))
-                .map_err(|e| HostError::new(format!("Surface provider stopped responding: {e}")))?
+            let input = worker.input.as_mut().expect("active surface input");
+            if let Err(error) = writeln!(input, "{}", serde_json::json!({"operation": operation, "parameters": parameters}))
+                .and_then(|_| input.flush()) {
+                let stopped = worker.stopped_error();
+                return Err(HostError::new(format!("Surface provider input failed: {error}; {}", stopped.message)));
+            }
+            let timeout = if operation == "interact_surface" { 75 } else { 20 };
+            let line = worker.responses.recv_timeout(Duration::from_secs(timeout))
+                .map_err(|e| match e {
+                    std::sync::mpsc::RecvTimeoutError::Disconnected => worker.stopped_error(),
+                    std::sync::mpsc::RecvTimeoutError::Timeout => HostError::new("Surface provider response timed out"),
+                })?
                 .map_err(|e| HostError::new(e.to_string()))?;
             let response: serde_json::Value = serde_json::from_str(&line).map_err(|e| HostError::new(e.to_string()))?;
             if let Some(error) = response["error"].as_str() { return Err(HostError::new(error)); }

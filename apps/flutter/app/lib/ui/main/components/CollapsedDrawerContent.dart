@@ -62,6 +62,22 @@ class CollapsedDrawerContent extends StatelessWidget {
         histories: histories,
         currentChatId: currentChatId,
       );
+      // Plain requests reuse an existing empty conversation first, so
+      // repeated new-chat taps stop stacking blank conversations.
+      final reusableChatId = await reusableEmptyChatId(
+        chatRuntimeHolderMain: clients.chatRuntimeHolderMain,
+        currentChatId: currentChatId,
+        workspaceId: workspaceId,
+      );
+      if (reusableChatId != null) {
+        if (reusableChatId != currentChatId) {
+          await clients.chatRuntimeHolderMain.switchChat(
+            chatId: reusableChatId,
+          );
+        }
+        onConversationActivated();
+        return;
+      }
       await clients.chatRuntimeHolderMain.createNewChat(
         setAsCurrentChat: true,
         sourceChatId: null,
@@ -322,41 +338,45 @@ class ConversationSearchField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shape = BorderRadius.circular(14);
-    return TextField(
-      controller: controller,
-      minLines: 1,
-      maxLines: 1,
-      style: Theme.of(
-        context,
-      ).textTheme.bodyMedium?.copyWith(color: appearance.titleColor),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: hintText,
-        hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: appearance.itemColor.withValues(alpha: 0.62),
-        ),
-        prefixIcon: Icon(
-          Icons.search,
-          size: 20,
-          color: appearance.itemColor.withValues(alpha: 0.72),
-        ),
-        filled: true,
-        fillColor: appearance.buttonContainerColor,
-        border: OutlineInputBorder(
-          borderRadius: shape,
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: shape,
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: shape,
-          borderSide: BorderSide(color: appearance.statusAvailableColor),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
+    return ThemeSidebarButtonSurface(
+      appearance: appearance,
+      color: appearance.buttonContainerColor,
+      borderRadius: shape,
+      child: TextField(
+        controller: controller,
+        minLines: 1,
+        maxLines: 1,
+        style: Theme.of(
+          context,
+        ).textTheme.bodyMedium?.copyWith(color: appearance.titleColor),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hintText,
+          hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: appearance.itemColor.withValues(alpha: 0.62),
+          ),
+          prefixIcon: Icon(
+            Icons.search,
+            size: 20,
+            color: appearance.itemColor.withValues(alpha: 0.72),
+          ),
+          filled: false,
+          border: OutlineInputBorder(
+            borderRadius: shape,
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: shape,
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: shape,
+            borderSide: BorderSide(color: appearance.statusAvailableColor),
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 10,
+          ),
         ),
       ),
     );
@@ -663,7 +683,8 @@ class PluginNavigationDrawerItem extends StatelessWidget {
         end: _endPadding,
         bottom: 3,
       ),
-      child: Material(
+      child: ThemeSidebarButtonSurface(
+        appearance: appearance,
         color: selected
             ? appearance.selectedContainerColor
             : Colors.transparent,
@@ -1164,11 +1185,12 @@ class _RoundDrawerButton extends StatelessWidget {
     return SizedBox(
       width: 40,
       height: 40,
-      child: Material(
+      child: ThemeSidebarButtonSurface(
+        appearance: appearance,
         color: selected
             ? appearance.selectedContainerColor
             : Colors.transparent,
-        shape: const CircleBorder(),
+        borderRadius: BorderRadius.circular(20),
         child: IconButton(
           onPressed: onClick,
           tooltip: tooltip,

@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as generated;
 import '../../../../l10n/generated/app_localizations.dart';
+import '../../../common/PeerErrorText.dart';
 import '../../../common/device/DeviceSphere.dart';
+import 'DeviceSpaceConnectionLabels.dart';
 
 part 'DeviceSpaceGraphLayout.dart';
 part 'DeviceSpaceGraphPainter.dart';
@@ -626,8 +628,8 @@ class _GraphDeviceNodeState extends State<_GraphDeviceNode>
     final status = widget.incompatible
         ? deviceCompatibilityLabel(context)
         : widget.device.online
-        ? l10n.settingsRuntimePairedOnline
-        : l10n.settingsRuntimePairedOffline;
+        ? l10n.deviceSpaceReachable
+        : l10n.deviceSpaceUnreachable;
     final diameter = current ? metrics.currentDiameter : metrics.remoteDiameter;
 
     return Semantics(
@@ -883,6 +885,25 @@ class _GraphDeviceDetails extends StatelessWidget {
               edge.firstDeviceId == topology.currentDeviceId ||
               edge.secondDeviceId == topology.currentDeviceId,
         );
+    final localConnections = connections.where(
+      (edge) =>
+          edge.firstDeviceId == topology.currentDeviceId ||
+          edge.secondDeviceId == topology.currentDeviceId,
+    );
+    final connectionLabel = deviceSpaceConnectionLabel(
+      l10n,
+      paired: localConnections.any((edge) => edge.paired),
+      reachable: device.online,
+      hops: device.relayHops,
+      connecting: localConnections.any(
+        (edge) =>
+            edge.status ==
+            generated.RuntimeDeviceSpaceConnectionStatus.connecting,
+      ),
+      issue: deviceSpaceVersionMismatch(topology, device)
+          ? deviceCompatibilityLabel(context)
+          : null,
+    );
     return Container(
       margin: compact
           ? const EdgeInsets.fromLTRB(8, 0, 8, 8)
@@ -920,19 +941,18 @@ class _GraphDeviceDetails extends StatelessWidget {
                     ),
                     Text(
                       [
-                        deviceSpaceVersionMismatch(topology, device)
-                            ? deviceCompatibilityLabel(context)
-                            : device.online
-                            ? l10n.settingsRuntimePairedOnline
-                            : l10n.settingsRuntimePairedOffline,
-                        if (!current && device.online)
-                          device.relayHops == null
-                              ? l10n.deviceSpaceDirectLink
-                              : l10n.deviceSpaceRelayHops(device.relayHops!),
+                        current ? l10n.deviceSpaceLocalDevice : connectionLabel,
                         device.platform,
                         if (device.coreVersion != null) device.coreVersion!,
-                        if (device.protocolVersion != null)
-                          copy.protocolVersion(device.protocolVersion!),
+                        if (device.protocolVersion != null &&
+                            !connections.any(
+                              (edge) =>
+                                  edge.status ==
+                                  generated
+                                      .RuntimeDeviceSpaceConnectionStatus
+                                      .versionMismatch,
+                            ))
+                          l10n.peerProtocolVersion(device.protocolVersion!),
                       ].join(' · '),
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -989,11 +1009,10 @@ class _GraphDeviceDetails extends StatelessWidget {
                             color: _connectionColor(edge.status, scheme),
                           ),
                         ),
-                        if (edge.paired || edge.automatic)
-                          TextSpan(
-                            text:
-                                ' · ${edge.paired ? copy.pairedConnection : copy.automaticConnection}',
-                          ),
+                        if (edge.paired)
+                          TextSpan(text: ' · ${copy.pairedConnection}'),
+                        if (edge.automatic)
+                          TextSpan(text: ' · ${copy.automaticConnection}'),
                         if (edge.roundTripMs != null)
                           TextSpan(text: ' · ${edge.roundTripMs} ms'),
                       ],
@@ -1002,7 +1021,7 @@ class _GraphDeviceDetails extends StatelessWidget {
                   ),
                   if (edge.reason.isNotEmpty)
                     Text(
-                      edge.reason,
+                      copy.connectionReason(edge, topology),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1041,7 +1060,62 @@ class _GraphCopy {
   String protocolVersion(int version) =>
       l10n.spaceGraphProtocolVersion(version);
 
-  /// Returns the localized connection state.
+  String connectionReason(
+    generated.RuntimeDeviceSpaceConnection edge,
+    generated.RuntimeDeviceSpaceTopology topology,
+  ) {
+    if (edge.status ==
+            generated.RuntimeDeviceSpaceConnectionStatus.versionMismatch ||
+        edge.reason == 'PEER_PROTOCOL_UPGRADE_REQUIRED') {
+      final localId = edge.secondDeviceId == topology.currentDeviceId
+          ? edge.secondDeviceId
+          : edge.firstDeviceId;
+      final remoteId = localId == edge.firstDeviceId
+          ? edge.secondDeviceId
+          : edge.firstDeviceId;
+      final local = topology.devices.firstWhere(
+        (device) => device.deviceId == localId,
+      );
+      final remote = topology.devices.firstWhere(
+        (device) => device.deviceId == remoteId,
+      );
+      return peerErrorText(
+        edge.reason == 'PEER_PROTOCOL_UPGRADE_REQUIRED'
+            ? edge.reason
+            : 'PEER_PROTOCOL_MISMATCH',
+        l10n,
+        details: edge.reasonDetails,
+        localProtocol: local.protocolVersion,
+        remoteProtocol: remote.protocolVersion,
+        localDeviceName: local.deviceName,
+        remoteDeviceName: remote.deviceName,
+      );
+    }
+    if (!const {
+      'LINK_HEALTHY',
+      'LINK_OFFLINE',
+      'LINK_ANNOUNCED',
+    }.contains(edge.reason)) {
+      final explanation = peerErrorText(edge.reason, l10n);
+      if (explanation != edge.reason) return explanation;
+    }
+    // Status also handles projections from older Cores that supplied English prose.
+    return switch (edge.status) {
+      generated.RuntimeDeviceSpaceConnectionStatus.versionMismatch =>
+        l10n.peerProtocolMismatch,
+      generated.RuntimeDeviceSpaceConnectionStatus.online =>
+        l10n.deviceSpaceLinkHealthy,
+      generated.RuntimeDeviceSpaceConnectionStatus.connecting =>
+        l10n.spaceGraphConnecting,
+      generated.RuntimeDeviceSpaceConnectionStatus.offline =>
+        l10n.deviceSpaceLinkOffline,
+      generated.RuntimeDeviceSpaceConnectionStatus.announced =>
+        l10n.deviceSpaceLinkAnnounced,
+      generated.RuntimeDeviceSpaceConnectionStatus.unknown =>
+        l10n.peerProtocolIdentityMissing,
+    };
+  }
+
   String connectionStatus(
     generated.RuntimeDeviceSpaceConnectionStatus status,
   ) => switch (status) {
