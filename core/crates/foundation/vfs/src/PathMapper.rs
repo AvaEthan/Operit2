@@ -5,6 +5,7 @@ use operit_host_contract::{FileEntry, RuntimeStorageHost};
 use operit_host_contract::FileSystemResource::FileSystemResource;
 use operit_host_contract::HostFileSystemRoots::HostFileSystemRoots;
 use super::MountRegistry::{mountRelativePath, MountRegistry};
+use super::FileReference::VfsPath;
 use operit_host_contract::RuntimeStorageLayout::{
     EXTENSIONS_PLUGIN_CONFIGS_DIR_PATH, EXTENSIONS_PLUGIN_DATA_DIR_PATH,
     RUNTIME_ROOT_PATH_PREFIX, WORKSPACE_DIR_PATH,
@@ -180,10 +181,24 @@ impl PathMapper {
     }
 
     /// Accepts only workspace VFS addresses without interpreting unknown roots as native paths.
+    ///
+    /// A node prefix is a location, not part of the path: `core-<nodeId>://<path>` is validated
+    /// as `<path>` and the prefix is kept, exactly like `VfsPath::normalizeAddress`. Without this
+    /// the prefix reaches `normalizeAbsoluteVfsPath`, which rejects anything not starting with `/`,
+    /// so every node-qualified workspace root fails to resolve.
     pub fn normalizeWorkspaceVfsPath(path: &str) -> Result<String, String> {
-        let path = normalizeAbsoluteVfsPath(path)?;
-        normalizeWorkspaceBindingVfsPath(&path, HostFileSystemRoots::current())?
-            .ok_or_else(|| format!("Unknown workspace VFS path: {path}"))
+        let qualified = VfsPath::splitNodePath(path);
+        let local = match qualified {
+            Some((_, local)) => local,
+            None => path,
+        };
+        let normalized = normalizeAbsoluteVfsPath(local)?;
+        let vfsPath = normalizeWorkspaceBindingVfsPath(&normalized, HostFileSystemRoots::current())?
+            .ok_or_else(|| format!("Unknown workspace VFS path: {normalized}"))?;
+        Ok(match qualified {
+            Some((node, _)) => VfsPath::nodePath(node, &vfsPath),
+            None => vfsPath,
+        })
     }
 
     /// Maps an explicitly native absolute path without interpreting reserved VFS root names.
@@ -816,6 +831,31 @@ fn windowsDriveEntries(hostRoots: HostFileSystemRoots) -> Vec<FileEntry> {
 
 #[cfg(test)]
 mod tests {
+    /// A node-qualified workspace root validates its local part and keeps the prefix.
+    #[test]
+    fn node_qualified_workspace_path_keeps_prefix() {
+        let qualified = "core-abc123://virtual/android/documents/ws1";
+        let normalized = PathMapper::normalizeWorkspaceVfsPath(qualified)
+            .expect("node-qualified workspace root must resolve");
+        assert!(normalized.starts_with("core-abc123://"), "prefix must survive: {normalized}");
+        assert!(normalized.ends_with("/virtual/android/documents/ws1"), "local part kept: {normalized}");
+    }
+
+    /// A bare workspace VFS path keeps its existing behaviour.
+    #[test]
+    fn plain_workspace_path_is_unchanged() {
+        let plain = "/virtual/android/documents/ws1";
+        assert_eq!(PathMapper::normalizeWorkspaceVfsPath(plain).unwrap(), plain);
+    }
+
+    /// Windows drive paths must never be read as a node prefix.
+    #[test]
+    fn windows_drive_is_not_a_node_prefix() {
+        let drive = "C:\\Users\\runner";
+        let result = PathMapper::normalizeWorkspaceVfsPath(drive);
+        assert!(result.is_err(), "drive path must not be treated as node-qualified: {result:?}");
+    }
+
     use super::*;
 
     #[test]
