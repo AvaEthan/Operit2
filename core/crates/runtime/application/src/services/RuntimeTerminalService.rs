@@ -793,10 +793,23 @@ impl RuntimeTerminalService {
     }
 }
 
+/// Splits a node-qualified address while preserving Windows drive paths.
+///
+/// Upstream 159a35806 removed `FileUtils::splitQualifiedVfsPath`; this terminal-local copy keeps
+/// the UI node-qualified working-directory fix (ac63196f5) working against aligned main.
+fn split_qualified_vfs_path(text: &str) -> Option<(&str, &str)> {
+    let (node, path) = text.trim().split_once(':')?;
+    if node.len() <= 1 || node.chars().any(|character| matches!(character, '/' | '\\')) {
+        return None;
+    }
+    let path = if path.starts_with("//") { &path[1..] } else { path };
+    Some((node, path))
+}
+
 /// Accepts node-qualified locators from UI callers by keeping only this node's paths.
 fn localize_terminal_working_dir(context: &HostManager, workingDir: &str) -> Result<String, String> {
     let Some((owner, localPath)) =
-        operit_util::FileUtils::FileUtils::splitQualifiedVfsPath(workingDir)
+        split_qualified_vfs_path(workingDir)
     else {
         return Ok(workingDir.to_string());
     };
@@ -833,13 +846,13 @@ fn resolve_terminal_working_dir(
 
 #[cfg(test)]
 mod node_qualified_directory_tests {
-    use operit_util::FileUtils::FileUtils;
+    use super::split_qualified_vfs_path;
 
     /// UI chat state carries node-qualified directories; the local prefix must split cleanly.
     #[test]
     fn node_qualified_directory_splits_to_local_vfs_path() {
         let qualified = "core-1794406518450-22f38153c56a491aa413e1b337ba4c9a://virtual/android/documents/7ed2de87a27e49d7ad4b1e236f743e95";
-        let (owner, path) = FileUtils::splitQualifiedVfsPath(qualified).expect("qualified path must split");
+        let (owner, path) = split_qualified_vfs_path(qualified).expect("qualified path must split");
         assert_eq!(owner, "core-1794406518450-22f38153c56a491aa413e1b337ba4c9a");
         assert_eq!(path, "/virtual/android/documents/7ed2de87a27e49d7ad4b1e236f743e95");
     }
@@ -847,8 +860,8 @@ mod node_qualified_directory_tests {
     /// Plain absolute paths stay untouched so existing callers keep their behavior.
     #[test]
     fn plain_absolute_directory_is_not_node_qualified() {
-        assert!(FileUtils::splitQualifiedVfsPath("/virtual/android/documents/abc").is_none());
-        assert!(FileUtils::splitQualifiedVfsPath("/operitapp/outputs/chat-1").is_none());
+        assert!(split_qualified_vfs_path("/virtual/android/documents/abc").is_none());
+        assert!(split_qualified_vfs_path("/operitapp/outputs/chat-1").is_none());
     }
 }
 
