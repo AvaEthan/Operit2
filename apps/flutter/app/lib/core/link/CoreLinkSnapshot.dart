@@ -165,7 +165,6 @@ class _IndexedReader extends _CoreLinkMessagePackReader {
       return _LazyLinkMap<String, Object?>(
         takeView(),
         (reader) => reader.readValue(),
-        (raw) => raw,
       );
     }
     return super.readValue();
@@ -176,15 +175,24 @@ class _IndexedReader extends _CoreLinkMessagePackReader {
 class CoreLinkStructView {
   /// Retains a producer-indexed value without constructing any field objects.
   CoreLinkStructView._indexed(this._snapshot, this._node, this._factory)
-    : _wire = null;
+    : _wire = null,
+      _decoded = null;
 
   /// Retains ordinary Link bytes until their fields are requested.
   CoreLinkStructView._wire(this._wire, this._factory)
     : _snapshot = null,
+      _decoded = null,
+      _node = 0;
+
+  /// Retains worker-decoded fields while binding only generated model wrappers locally.
+  CoreLinkStructView._decoded(this._decoded, this._factory)
+    : _snapshot = null,
+      _wire = null,
       _node = 0;
   final _IndexedSnapshot? _snapshot;
   final int _node;
   final Uint8List? _wire;
+  final Object? _decoded;
   final CoreEmbeddedStreamFactory? _factory;
   final _cache = <String, Object?>{};
   Map<String, Uint8List>? _fields;
@@ -192,6 +200,7 @@ class CoreLinkStructView {
 
   /// Distinguishes schema containers using constant-size metadata.
   bool get isMap {
+    if (_decoded != null) return _decoded is Map;
     final snapshot = _snapshot;
     if (snapshot != null) return snapshot.word(_node, 5) != 0;
     final marker = _wire![0];
@@ -200,6 +209,9 @@ class CoreLinkStructView {
 
   /// Reads container metadata without decoding any contained values.
   int get length {
+    final decoded = _decoded;
+    if (decoded is Map) return decoded.length;
+    if (decoded is List) return decoded.length;
     final snapshot = _snapshot;
     if (snapshot != null) return snapshot.word(_node, 3);
     final reader = _CoreLinkMessagePackReader(_wire!);
@@ -210,8 +222,16 @@ class CoreLinkStructView {
   }
 
   /// Creates a reader that retains the same allocation and embedded-stream owner.
-  _CoreLinkMessagePackReader _reader(Uint8List bytes) =>
-      _CoreLinkMessagePackReader(bytes, embeddedStreamFactory: _factory);
+  CoreLinkValueReader _reader(Object bytes) => bytes is CoreLinkDecodedValue
+      ? _CoreLinkObjectReader(bytes.value, _factory)
+      : _CoreLinkMessagePackReader(
+          bytes as Uint8List,
+          embeddedStreamFactory: _factory,
+        );
+
+  /// Checks a prepared map without scanning or decoding binary fields.
+  bool containsField(String name) =>
+      _decoded is Map ? _decoded.containsKey(name) : _field(name) != null;
 
   /// Resolves a field through shared indices or the ordinary byte carrier's field ranges.
   Uint8List? _field(String name) {
@@ -228,7 +248,7 @@ class CoreLinkStructView {
         final key = reader.readString();
         if (fields.containsKey(key))
           throw FormatException('Duplicate Link field: $key');
-        fields[key] = reader.readValueBytes();
+        fields[key] = reader.readValueBytes() as Uint8List;
       }
       reader.expectDone();
       _fields = fields;
@@ -243,6 +263,20 @@ class CoreLinkStructView {
     T Function()? missing,
   }) {
     if (_cache.containsKey(name)) return _cache[name] as T;
+    final decoded = _decoded;
+    if (decoded is Map) {
+      if (!decoded.containsKey(name)) {
+        if (missing == null) throw FormatException('Missing Link field: $name');
+        final value = missing();
+        _cache[name] = value;
+        return value;
+      }
+      final reader = _CoreLinkObjectReader(decoded[name], _factory);
+      final value = decode(reader);
+      reader.expectDone();
+      _cache[name] = value;
+      return value;
+    }
     final bytes = _field(name);
     if (bytes == null) {
       if (missing == null) throw FormatException('Missing Link field: $name');
@@ -258,8 +292,9 @@ class CoreLinkStructView {
   }
 
   /// Returns one array element's range using its direct offset entry.
-  Uint8List element(int index) {
+  Object element(int index) {
     RangeError.checkValidIndex(index, this, null, length);
+    if (_decoded is List) return CoreLinkDecodedValue(_decoded[index]);
     final snapshot = _snapshot;
     if (snapshot != null) return snapshot.value(snapshot.child(_node, index));
     if (_items == null) {
@@ -267,7 +302,7 @@ class CoreLinkStructView {
       final count = reader.readArrayLength();
       _items = List.generate(
         count,
-        (_) => reader.readValueBytes(),
+        (_) => reader.readValueBytes() as Uint8List,
         growable: false,
       );
       reader.expectDone();
@@ -277,6 +312,10 @@ class CoreLinkStructView {
 
   /// Decodes map keys only when callers actually enumerate them.
   Iterable<String> get keys sync* {
+    if (_decoded is Map) {
+      yield* _decoded.keys.cast<String>();
+      return;
+    }
     final snapshot = _snapshot;
     if (snapshot != null) {
       for (var index = 0; index < length; index++) {
@@ -293,6 +332,9 @@ class CoreLinkStructView {
 
 /// Consumes one struct as a lightweight view over the received allocation.
 CoreLinkStructView _readCoreLinkView(CoreLinkValueReader reader) {
+  if (reader is _CoreLinkObjectReader) {
+    return CoreLinkStructView._decoded(reader.readValue(), reader.factory);
+  }
   if (reader is _CoreLinkMessagePackReader) {
     final shared = reader._takeSharedValue();
     if (shared != null) return _readCoreLinkView(shared);
@@ -300,7 +342,7 @@ CoreLinkStructView _readCoreLinkView(CoreLinkValueReader reader) {
   return reader is _IndexedReader
       ? reader.takeView()
       : CoreLinkStructView._wire(
-          reader.readValueBytes(),
+          reader.readValueBytes() as Uint8List,
           reader is _CoreLinkMessagePackReader
               ? reader._embeddedStreamFactory
               : null,
@@ -321,18 +363,10 @@ List<T> readCoreLinkList<T>(
 ) => _LazyLinkList<T>(_readCoreLinkView(reader), decode);
 
 /// Creates a map whose keys and values retain their source ranges until accessed.
-///
-/// Wire keys are always strings; [key] converts them to the schema key type so
-/// typed consumers never observe raw `String` keys through `keys`/`entries`.
 Map<K, V> readCoreLinkMap<K, V>(
   CoreLinkValueReader reader,
-  V Function(CoreLinkValueReader reader) value, {
-  K Function(String key)? key,
-}) => _LazyLinkMap<K, V>(
-  _readCoreLinkView(reader),
-  value,
-  key ?? (String raw) => raw as K,
-);
+  V Function(CoreLinkValueReader reader) value,
+) => _LazyLinkMap<K, V>(_readCoreLinkView(reader), value);
 
 class _LazyLinkList<T> extends ListBase<T> {
   /// Retains one list index and its schema decoder without constructing elements.
@@ -377,48 +411,31 @@ class _LazyLinkList<T> extends ListBase<T> {
 
 class _LazyLinkMap<K, V> extends MapBase<K, V> {
   /// Retains map fields and decoders while leaving values in shared memory.
-  _LazyLinkMap(this.view, this.decodeValue, this.decodeKey) {
+  _LazyLinkMap(this.view, this.decodeValue) {
     if (!view.isMap) throw const FormatException('Expected a Link map');
   }
   final CoreLinkStructView view;
   final V Function(CoreLinkValueReader reader) decodeValue;
-  final K Function(String raw) decodeKey;
   Map<K, V>? _editable;
-  Map<String, K>? _typedKeys;
   @override
   int get length => _editable?.length ?? view.length;
-
-  /// Converts one wire key once and caches it for lookups and enumeration.
-  K _typedKey(String raw) =>
-      (_typedKeys ??= <String, K>{}).putIfAbsent(raw, () => decodeKey(raw));
-
-  /// Finds the wire field backing a typed key without decoding other values.
-  String? _wireKey(Object? key) {
-    if (key is String && view._field(key) != null) return key;
-    if (key is! K) return null;
-    for (final raw in view.keys) {
-      if (_typedKey(raw) == key) return raw;
-    }
-    return null;
-  }
 
   /// Checks the shared field index without enumerating or decoding values.
   @override
   bool containsKey(Object? key) =>
-      _editable?.containsKey(key) ?? _wireKey(key) != null;
+      _editable?.containsKey(key) ?? (key is String && view.containsField(key));
 
   /// Decodes and caches only the requested shared field.
   @override
   V? operator [](Object? key) {
     if (_editable != null) return _editable![key];
-    final raw = _wireKey(key);
-    if (raw == null) return null;
-    return view.read<V?>(raw, decodeValue, missing: () => null);
+    if (key is! String) return null;
+    return view.read<V?>(key, decodeValue, missing: () => null);
   }
 
-  /// Enumerates schema-typed keys without materializing values.
+  /// Enumerates keys without materializing values.
   @override
-  Iterable<K> get keys => _editable?.keys ?? view.keys.map(_typedKey);
+  Iterable<K> get keys => _editable?.keys ?? view.keys.cast<K>();
 
   /// Materializes an owned map only when a caller edits the received snapshot.
   Map<K, V> _write() =>
