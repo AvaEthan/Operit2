@@ -1052,7 +1052,21 @@ impl AIToolHandler {
             && request.resolveTarget().is_ok_and(|target| target.name != "package_wait") {
             ToolExecutionManager::reserveBatchTurn()
         } else { None };
+        // D2 forensics: distinguish "never reached the gate" from "gate timer starved".
+        let d2Trace = matches!(policy, ToolExecutionPolicy::Ai);
+        if d2Trace {
+            operit_util::AppLogger::AppLogger::i(
+                "ToolInvokeTrace",
+                &format!("invocation.admission.wait tool={} thread={:?}", request.name, std::thread::current().id()),
+            );
+        }
         if let Some(turn) = &batchTurn { turn.wait().await; }
+        if d2Trace {
+            operit_util::AppLogger::AppLogger::i(
+                "ToolInvokeTrace",
+                &format!("invocation.admitted tool={} thread={:?}", request.name, std::thread::current().id()),
+            );
+        }
         let mut handler = self.clone();
         let execution = operit_util::AppLogger::AppLogger::batch_future_file_writes(
             context.clone().scope(handler.executeInvocationInContext(request, policy, &context)),
@@ -1063,18 +1077,36 @@ impl AIToolHandler {
             match self.getContext().hostRuntimeTaskSchedulerHost {
                 Some(scheduler) => {
                     let startedAt = std::time::Instant::now();
+                    if d2Trace {
+                        operit_util::AppLogger::AppLogger::i(
+                            "ToolInvokeTrace",
+                            &format!("invocation.gate.enter tool={} timeoutMs={} thread={:?}", request.name, timeoutMs, std::thread::current().id()),
+                        );
+                    }
                     tokio::select! {
                         biased;
                         _ = scheduler.waitForHostRuntimeDelay(timeoutMs) => {
                             Some(startedAt.elapsed().as_millis())
                         }
                         result = &mut execution => {
+                            if d2Trace {
+                                operit_util::AppLogger::AppLogger::i(
+                                    "ToolInvokeTrace",
+                                    &format!("invocation.gate.exit tool={} elapsedMs={} outcome=completed", request.name, startedAt.elapsed().as_millis()),
+                                );
+                            }
                             drop(batchTurn);
                             return result;
                         }
                     }
                 }
                 None => {
+                    if d2Trace {
+                        operit_util::AppLogger::AppLogger::w(
+                            "ToolInvokeTrace",
+                            &format!("invocation.gate.absent tool={} reason=no-scheduler", request.name),
+                        );
+                    }
                     let result = execution.await;
                     drop(batchTurn);
                     return result;
@@ -1189,11 +1221,14 @@ impl AIToolHandler {
         let execution = async {
             // Reading admitted executions must not queue behind the package hooks being observed.
             if isAiInvocation && request.name != "package_wait" {
+                ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "intercept.enter".into())]);
                 let interception = self.checkToolInterception(tool()).await?;
+                ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "intercept.exit".into())]);
                 if let AIToolHookDecision::Block(_) = interception {
                     return Ok(vec![Self::toolInterceptionResult(tool(), interception)]);
                 }
             }
+            ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "activate.enter".into())]);
             if !self.getToolExecutorOrActivate(&request.name).await? {
                 let package = request.name.split_once(':').map(|(package, _)| package);
                 let names = self.getPublicToolNames().into_iter().filter(|name|
@@ -1204,19 +1239,27 @@ impl AIToolHandler {
             }
             let executor = self.getToolExecutor(&request.name)
                 .ok_or_else(|| format!("Registered executor disappeared: {}", request.name))?;
+            ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "prepare.enter".into())]);
             let prepared = match executor.prepare(request, context, isAiInvocation) {
                 Ok(prepared) => prepared,
                 Err(error) => return Ok(vec![Self::failedInvocation(tool(), format!("Invalid tool invocation: {error}"))]),
             };
+            ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "prepare.exit".into())]);
             if isAiInvocation {
                 if let Some(access) = prepared.access {
+                    ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "preflight.enter".into())]);
                     if let Err(denied) = self.executeAccessPreflightAsync(tool(), access).await {
                         return Ok(vec![denied]);
                     }
+                    ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "preflight.exit".into())]);
                 }
                 self.notifyToolExecutionStarted(tool());
+                ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "invoke.enter".into())]);
             }
             let collected = prepared.invoke.await;
+            if isAiInvocation {
+                ChainLogger::info(TOOL_CHAIN, "tool.execute.stage", &[("tool", request.name.clone()), ("stage", "invoke.exit".into()), ("resultCount", collected.len().to_string())]);
+            }
             if let Some(name) = BuiltinToolName::from_name(&request.name) {
                 for result in &collected {
                     assert!(result.toolName == request.name,

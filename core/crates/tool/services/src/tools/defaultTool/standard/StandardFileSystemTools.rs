@@ -1809,11 +1809,18 @@ impl AsyncToolExecutor for FileSystemToolExecutor {
         let request = tool.clone();
         let runtimeContext = ToolExecutionManager::currentToolRuntimeContext();
         let (sender, receiver) = tokio::sync::oneshot::channel();
+        // D2 forensics: name the operation so starvation snapshots identify the wedged file call.
+        let traceOp = format!("{:?}", self.operation);
+        let traceOpBlocking = traceOp.clone();
         let scheduled = operit_host_api::HostManager::defaultHostRuntimeTaskSchedulerHost()
             .scheduleHostRuntimeBlockingAsyncTask(
                 "file-tool-invocation",
                 Box::new(move || {
                     Box::pin(async move {
+                        operit_util::AppLogger::AppLogger::i(
+                            "ToolInvokeTrace",
+                            &format!("file.blocking.enter op={} thread={:?}", traceOpBlocking, std::thread::current().id()),
+                        );
                         let invocation = async move {
                             let tool = &request;
                             let result = match operation {
@@ -1858,11 +1865,19 @@ impl AsyncToolExecutor for FileSystemToolExecutor {
                             }
                             None => invocation.await,
                         };
+                        operit_util::AppLogger::AppLogger::i(
+                            "ToolInvokeTrace",
+                            &format!("file.blocking.exit op={} resultCount={}", traceOpBlocking, results.len()),
+                        );
                         let _ = sender.send(results);
                     })
                 }),
             );
         Box::pin(async move {
+            operit_util::AppLogger::AppLogger::i(
+                "ToolInvokeTrace",
+                &format!("file.receiver.enter op={} scheduledOk={}", traceOp, scheduled.is_ok()),
+            );
             match scheduled {
                 Err(error) => vec![toolError(
                     tool,
@@ -1870,7 +1885,13 @@ impl AsyncToolExecutor for FileSystemToolExecutor {
                     format!("File tool scheduling failed: {error}"),
                 )],
                 Ok(()) => match receiver.await {
-                    Ok(results) => results,
+                    Ok(results) => {
+                        operit_util::AppLogger::AppLogger::i(
+                            "ToolInvokeTrace",
+                            &format!("file.receiver.exit op={} resultCount={}", traceOp, results.len()),
+                        );
+                        results
+                    }
                     Err(error) => vec![toolError(
                         tool,
                         String::new(),
