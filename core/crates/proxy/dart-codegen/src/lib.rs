@@ -1547,26 +1547,6 @@ fn dart_type(ty: &str, serializable_types: &HashMap<String, SerializableType>) -
     }
 }
 
-/// Renders a schema key decoder from one raw wire string.
-///
-/// Link map keys always travel as strings; enum keys must be converted through
-/// their generated `fromJson` factory instead of leaking `String` into typed
-/// `Map<K, V>` consumers.
-fn dart_message_pack_key_decode_expr(
-    dart_type: &str,
-    serializable_types: &HashMap<String, SerializableType>,
-) -> String {
-    if dart_type == "int" {
-        return "int.parse(raw)".to_string();
-    }
-    if dart_is_unit_enum_type(dart_type, serializable_types)
-        || dart_is_tagged_enum_type(dart_type, serializable_types)
-    {
-        return format!("{dart_type}.fromJson(raw)");
-    }
-    format!("raw as {dart_type}")
-}
-
 /// Renders a direct MessagePack reader expression for one generated Dart type.
 fn dart_message_pack_decode_expr(
     reader: &str,
@@ -1599,16 +1579,8 @@ fn dart_message_pack_decode_expr(
                 );
             }
             if let Some((key, value_type)) = map_inner(dart_type) {
-                let key_decoder = if key == "String" {
-                    String::new()
-                } else {
-                    format!(
-                        ", key: (raw) => {}",
-                        dart_message_pack_key_decode_expr(key, serializable_types)
-                    )
-                };
                 return format!(
-                    "readCoreLinkMap<{}, {}>({reader}, (value) => {}{key_decoder})",
+                    "readCoreLinkMap<{}, {}>({reader}, (value) => {})",
                     key,
                     value_type,
                     dart_message_pack_decode_expr("value", value_type, serializable_types),
@@ -2207,45 +2179,6 @@ mod tests {
                 assert!(!list.contains("CoreLinkStreamEventValueDecoder"));
             }
         }
-    }
-
-    /// Enum-keyed maps must convert wire string keys through the generated factory.
-    #[test]
-    fn enum_keyed_maps_decode_keys_through_from_json() {
-        let function_type = SerializableType {
-            full_type: "FunctionType".to_string(),
-            supports_serialize: true,
-            supports_deserialize: true,
-            kind: SerializableTypeKind::Enum {
-                variants: vec![variant("CHAT", &[]), variant("SUMMARY", &[])],
-                unit_only: true,
-            },
-        };
-        let types = HashMap::from([(function_type.full_type.clone(), function_type)]);
-        let enum_map = dart_message_pack_decode_expr(
-            "reader",
-            "Map<FunctionType, String>",
-            &types,
-        );
-        assert!(
-            enum_map.contains("key: (raw) => FunctionType.fromJson(raw)"),
-            "enum map keys must be converted: {enum_map}"
-        );
-        let string_map = dart_message_pack_decode_expr(
-            "reader",
-            "Map<String, String>",
-            &types,
-        );
-        assert!(
-            !string_map.contains("key:"),
-            "string maps keep the zero-conversion fast path: {string_map}"
-        );
-        let int_map = dart_message_pack_decode_expr(
-            "reader",
-            "Map<int, String>",
-            &types,
-        );
-        assert!(int_map.contains("key: (raw) => int.parse(raw)"));
     }
 
     fn variant(name: &str, fields: &[(&str, &str)]) -> SerializableEnumVariant {
