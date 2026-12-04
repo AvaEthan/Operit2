@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'theme_surface_style.dart';
+
 class ThemePreferenceSnapshot {
   /// Creates the complete effective theme state for one UI surface.
   const ThemePreferenceSnapshot({
@@ -17,6 +19,11 @@ class ThemePreferenceSnapshot {
     required this.useBackgroundBlur,
     required this.backgroundBlurRadius,
     required this.transparentSurfaceEnabled,
+    this.surfaceStyles = const <ThemeSurfaceRegion, ThemeSurfaceStyle>{},
+    this.sidebarBackgroundColor,
+    this.useSidebarBackgroundImage = false,
+    this.sidebarBackgroundImageUri,
+    this.sidebarBackgroundImageOpacity = 1,
     required this.chatInputFloating,
     required this.inputStyle,
     this.inputBackgroundColor,
@@ -127,6 +134,26 @@ class ThemePreferenceSnapshot {
   final bool useBackgroundBlur;
   final double backgroundBlurRadius;
   final bool transparentSurfaceEnabled;
+  final Map<ThemeSurfaceRegion, ThemeSurfaceStyle> surfaceStyles;
+  final int? sidebarBackgroundColor;
+  final bool useSidebarBackgroundImage;
+  final String? sidebarBackgroundImageUri;
+  final double sidebarBackgroundImageOpacity;
+
+  /// Applies the global normal/custom choice without discarding saved selections.
+  ThemeSurfaceStyle surfaceStyleFor(ThemeSurfaceRegion region) {
+    if (!transparentSurfaceEnabled) return ThemeSurfaceStyle.normal;
+    return configuredSurfaceStyleFor(region);
+  }
+
+  /// Returns the declared default for an unset material preference.
+  ThemeSurfaceStyle configuredSurfaceStyleFor(ThemeSurfaceRegion region) =>
+      surfaceStyles[region] ?? ThemeSurfaceStyle.normal;
+
+  /// Keeps the background visible only when an active material needs it.
+  bool get hasCustomSurfaces =>
+      transparentSurfaceEnabled &&
+      surfaceStyles.values.any((style) => style != ThemeSurfaceStyle.normal);
   final bool chatInputFloating;
   final String inputStyle;
   final int? inputBackgroundColor;
@@ -207,8 +234,8 @@ class ThemePreferenceSnapshot {
   /// Font slot shared by code blocks, inline code, diffs, previews and editors.
   ///
   /// Uses the same type values as [fontType]: `system` selects the bundled
-  /// OperitCodeMono face, `file` and `device` select a runtime-registered
-  /// asset referenced by [codeFontPath].
+  /// Cascadia Mono face with bundled OperitCodeMono for CJK; `file` and
+  /// `device` select a runtime-registered asset referenced by [codeFontPath].
   final String codeFontType;
   final String? codeFontSystemName;
   final String? codeFontPath;
@@ -247,6 +274,12 @@ class ThemePreferenceSnapshot {
       'useBackgroundBlur': useBackgroundBlur,
       'backgroundBlurRadius': backgroundBlurRadius,
       'transparentSurfaceEnabled': transparentSurfaceEnabled,
+      'sidebarBackgroundColor': sidebarBackgroundColor,
+      'useSidebarBackgroundImage': useSidebarBackgroundImage,
+      'sidebarBackgroundImageUri': sidebarBackgroundImageUri,
+      'sidebarBackgroundImageOpacity': sidebarBackgroundImageOpacity,
+      for (final region in ThemeSurfaceRegion.values)
+        region.jsonKey: configuredSurfaceStyleFor(region).name,
       'chatInputFloating': chatInputFloating,
       'inputStyle': inputStyle,
       'inputBackgroundColor': inputBackgroundColor,
@@ -379,6 +412,18 @@ class ThemePreferenceSnapshot {
       useBackgroundBlur: requiredBool('useBackgroundBlur'),
       backgroundBlurRadius: requiredDouble('backgroundBlurRadius'),
       transparentSurfaceEnabled: requiredBool('transparentSurfaceEnabled'),
+      sidebarBackgroundColor: optionalInt('sidebarBackgroundColor'),
+      useSidebarBackgroundImage:
+          (json['useSidebarBackgroundImage'] as bool?) ?? false,
+      sidebarBackgroundImageUri: optionalString('sidebarBackgroundImageUri'),
+      sidebarBackgroundImageOpacity:
+          (json['sidebarBackgroundImageOpacity'] as num?)?.toDouble() ?? 1,
+      surfaceStyles: Map<ThemeSurfaceRegion, ThemeSurfaceStyle>.unmodifiable({
+        for (final region in ThemeSurfaceRegion.values)
+          region: ThemeSurfaceStyle.values.byName(
+            (json[region.jsonKey] as String?) ?? 'normal',
+          ),
+      }),
       chatInputFloating: requiredBool('chatInputFloating'),
       inputStyle: requiredString('inputStyle'),
       inputBackgroundColor: optionalInt('inputBackgroundColor'),
@@ -417,7 +462,7 @@ class ThemePreferenceSnapshot {
       inputStopAsset: optionalString('inputStopAsset'),
       inputStopAssetSize:
           (json['inputStopAssetSize'] as num?)?.toDouble() ?? 26,
-      userChatStyle: (json['userChatStyle'] as String?) ?? 'cursor',
+      userChatStyle: (json['userChatStyle'] as String?) ?? 'bubble',
       aiChatStyle: (json['aiChatStyle'] as String?) ?? 'cursor',
       bubbleShowAvatar: requiredBool('bubbleShowAvatar'),
       bubbleWideLayoutEnabled: requiredBool('bubbleWideLayoutEnabled'),

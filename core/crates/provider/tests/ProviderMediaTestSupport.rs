@@ -72,7 +72,7 @@ pub(crate) fn tool_image_request(image: &TestImage) -> SendMessageRequest {
         PromptTurn::new(
             PromptTurnKind::TOOL_RESULT,
             format!(
-                "<tool_result name=\"read_file\"><content>tool text{}</content></tool_result>",
+                "<tool_result name=\"read_file\">tool text{}</tool_result>",
                 image.link()
             ),
         ),
@@ -187,6 +187,25 @@ impl ProviderRuntimeSupport for TestRuntimeSupport {
         _endpoint: &str,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send + '_>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn toolPkgProviderAuthContext(
+        &self,
+        _providerTypeId: &str,
+        _providerId: &str,
+        _endpoint: &str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<
+                        Option<crate::runtime_support::ProviderToolPkgAuthContext>,
+                        String,
+                    >,
+            > + Send
+            + '_,
+        >,
     > {
         Box::pin(async { Ok(None) })
     }

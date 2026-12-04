@@ -154,7 +154,7 @@ def check_cli_rust_targets(target_platform: str, cli_arches: str) -> list[CheckR
     return results
 
 
-# Checks that Corepack resolves the pnpm version pinned by the plugin packages.
+# Checks that the repository's Corepack resolves the pnpm pinned by the plugin packages.
 def check_pnpm_pin() -> CheckResult:
     package_json = REPO_ROOT / "plugins" / "packages" / "buildin" / "workflow" / "package.json"
     try:
@@ -165,14 +165,25 @@ def check_pnpm_pin() -> CheckResult:
     if not pinned.startswith("pnpm@"):
         return missing("pnpm via corepack", f"packageManager pin missing in {package_json}")
     pinned_version = pinned.removeprefix("pnpm@")
-    environment = dict(os.environ, COREPACK_ENABLE_DOWNLOAD_PROMPT="0")
-    result = command_output(["corepack", "pnpm", "--version"], cwd=package_json.parent, env=environment)
+    tools_root = REPO_ROOT / "plugins" / "tools"
+    tool_manifest = json.loads((tools_root / "package.json").read_text(encoding="utf-8"))
+    corepack_version = tool_manifest["dependencies"]["corepack"]
+    corepack = tools_root / "node_modules" / ".bin" / ("corepack.cmd" if os.name == "nt" else "corepack")
+    if not corepack.is_file():
+        return missing("pnpm via corepack", "install build tools: npm ci --prefix plugins/tools")
+    environment = dict(
+        os.environ,
+        COREPACK_ENABLE_DOWNLOAD_PROMPT="0",
+        COREPACK_HOME=str(REPO_ROOT / ".ci-tools" / "corepack" / corepack_version),
+        COREPACK_NPM_REGISTRY="https://registry.npmjs.org",
+    )
+    result = command_output([corepack, "pnpm", "--version"], cwd=package_json.parent, env=environment)
     if result.returncode != 0:
         return missing("pnpm via corepack", f"corepack pnpm --version failed: {(result.stderr or result.stdout).strip()}")
     resolved = result.stdout.strip()
     if resolved != pinned_version:
         return missing("pnpm via corepack", f"corepack resolves pnpm {resolved}, project pins {pinned_version}")
-    detail = f"corepack resolves pinned pnpm {resolved}"
+    detail = f"repository corepack {corepack_version} resolves pinned pnpm {resolved}"
     path_pnpm = shutil.which("pnpm")
     if path_pnpm is not None:
         path_result = command_output([path_pnpm, "--version"])
@@ -200,7 +211,6 @@ def check_common_tools(products: str) -> list[CheckResult]:
         check_command("dart", ["--version"]),
         check_node24(),
         check_command("npm", ["--version"]),
-        check_command("corepack", ["--version"]),
         check_pnpm_pin(),
         check_file("Flutter FVM pin", FLUTTER_APP_DIR / ".fvmrc"),
         check_file("Flutter pubspec lock", FLUTTER_APP_DIR / "pubspec.lock"),
@@ -245,10 +255,23 @@ def check_native_app_tools(include_ios: bool) -> list[CheckResult]:
                 check_pkg_config_package("ayatana-appindicator3-0.1"),
                 check_pkg_config_package("gstreamer-1.0"),
                 check_pkg_config_package("gstreamer-app-1.0"),
+                check_pkg_config_package("gstreamer-video-1.0"),
+                check_pkg_config_package("nlohmann_json"),
+                check_pkg_config_package("atspi-2"),
+                check_pkg_config_package("gio-unix-2.0"),
+                check_pkg_config_package("xcomposite"),
+                check_pkg_config_package("xrandr"),
+                check_pkg_config_package("xtst"),
+                check_pkg_config_package("libspa-0.2"),
                 check_pkg_config_package("gstreamer-audio-1.0"),
                 check_pkg_config_package("webkit2gtk-4.1"),
             ]
         )
+        from linux_ui_runtime import PLUGINS
+        if shutil.which("pkg-config"):
+            plugin_dir = command_output(["pkg-config", "--variable=pluginsdir", "gstreamer-1.0"])
+            if plugin_dir.returncode == 0 and plugin_dir.stdout.strip():
+                results.extend(check_file(f"native desktop media plugin {name}", Path(plugin_dir.stdout.strip()) / f"libgst{name}.so") for name in PLUGINS)
     elif platform_name == "macos":
         results.extend([check_command("xcodebuild", ["-version"]), check_command("xcrun", ["--version"]), check_command("ditto")])
         if include_ios:

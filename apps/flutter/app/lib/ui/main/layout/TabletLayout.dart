@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../theme/OperitTheme.dart';
 import 'package:operit_ui/operit_ui.dart';
 
 import '../../../core/bridge/OperitRuntimeBridge.dart';
@@ -158,6 +159,7 @@ class _TabletLayoutState extends State<TabletLayout> {
           child: RepaintBoundary(
             child: _sidebarSurface(
               appearance: appearance,
+              primaryNavigation: true,
               child: Padding(
                 padding: EdgeInsets.only(
                   top: contentInsets.top,
@@ -294,56 +296,67 @@ class _TabletLayoutState extends State<TabletLayout> {
       alignment: Alignment.topLeft,
       minWidth: width,
       maxWidth: width,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: appearance.containerColor,
-          border: Border(right: BorderSide(color: appearance.dividerColor)),
+      child: _sidebarSurface(
+        appearance: appearance,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(right: BorderSide(color: appearance.dividerColor)),
+          ),
+          child: isChatRoute
+              ? AnimatedSwitcher(
+                  duration: _sidebarContentFadeDuration,
+                  child: _isSidebarContentExpanded
+                      ? ValueListenableBuilder<DrawerConversationState>(
+                          key: const ValueKey('conversationSidebarContent'),
+                          valueListenable: widget.drawerConversationState,
+                          builder: (context, drawerState, _) => DrawerContent(
+                            bridge: widget.bridge,
+                            navigationEntries: widget.navigationEntries,
+                            pluginEntries: const [],
+                            selectedRouteId: widget.selectedRouteId,
+                            appearance: appearance,
+                            histories: drawerState.histories,
+                            activeStreamingChatIds:
+                                drawerState.activeStreamingChatIds,
+                            currentChatId: drawerState.currentChatId,
+                            errorMessage: drawerState.errorMessage,
+                            loading: drawerState.loading,
+                            onNavigationEntrySelected:
+                                widget.onNavigationEntrySelected,
+                            onConversationActivated:
+                                widget.onConversationActivated,
+                            onCollapseSidebar: widget.onCollapseSidebar,
+                            conversationsOnly: true,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                )
+              : const SizedBox.shrink(),
         ),
-        child: isChatRoute
-            ? AnimatedSwitcher(
-                duration: _sidebarContentFadeDuration,
-                child: _isSidebarContentExpanded
-                    ? ValueListenableBuilder<DrawerConversationState>(
-                        key: const ValueKey('conversationSidebarContent'),
-                        valueListenable: widget.drawerConversationState,
-                        builder: (context, drawerState, _) => DrawerContent(
-                          bridge: widget.bridge,
-                          navigationEntries: widget.navigationEntries,
-                          pluginEntries: const [],
-                          selectedRouteId: widget.selectedRouteId,
-                          appearance: appearance,
-                          histories: drawerState.histories,
-                          activeStreamingChatIds:
-                              drawerState.activeStreamingChatIds,
-                          currentChatId: drawerState.currentChatId,
-                          errorMessage: drawerState.errorMessage,
-                          loading: drawerState.loading,
-                          onNavigationEntrySelected:
-                              widget.onNavigationEntrySelected,
-                          onConversationActivated:
-                              widget.onConversationActivated,
-                          onCollapseSidebar: widget.onCollapseSidebar,
-                          conversationsOnly: true,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              )
-            : const SizedBox.shrink(),
       ),
     ),
   );
 
-  /// Desktop chrome already paints the same sidebar surface around the panel.
+  /// Bounds the independent sidebar background to the actual navigation pane.
   Widget _sidebarSurface({
     required NavigationDrawerAppearance appearance,
     required Widget child,
-  }) => usesDesktopWindowChrome
-      ? child
-      : ThemeDesktopSidebarSurface(
-          color: appearance.containerColor,
-          transparentSurface: appearance.transparentSurfaceEnabled,
-          child: child,
-        );
+    bool primaryNavigation = false,
+  }) {
+    final snapshot = OperitTheme.of(context).themePreferenceSnapshot;
+    final privateBackground =
+        snapshot.sidebarBackgroundColor != null ||
+        snapshot.useSidebarBackgroundImage;
+    // The desktop surround already owns the primary rail's material.
+    if (usesDesktopWindowChrome && primaryNavigation && !privateBackground) {
+      return child;
+    }
+    return ThemeDesktopSidebarSurface(
+      color: appearance.containerColor,
+      snapshot: snapshot,
+      child: child,
+    );
+  }
 }
 
 /// Places a forgiving hit target over the divider without taking layout space.

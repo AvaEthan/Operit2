@@ -1,7 +1,5 @@
 // ignore_for_file: file_names
 
-import 'dart:typed_data';
-
 import '../link/CoreLinkCodec.dart';
 import '../link/CoreLinkProtocol.dart';
 
@@ -36,13 +34,16 @@ abstract interface class PlatformRuntimeHost {
     String runtimeRoot,
     String workspaceRoot,
   );
+
+  /// Asks the attached gateway to shut down (explicit full-stop exit).
+  Future<void> stopGateway();
 }
 
 abstract class CoreProxy implements PlatformRuntimeHost {
   const CoreProxy();
 
   /// Sends one encoded Core call and returns its MessagePack response unchanged.
-  Future<Uint8List> callBytes(CoreCallRequest request);
+  Future<Object> callBytes(CoreCallRequest request);
 
   /// Decodes one Core call through the generic Link value representation.
   Future<Object?> call(CoreCallRequest request) async {
@@ -50,7 +51,7 @@ abstract class CoreProxy implements PlatformRuntimeHost {
   }
 
   /// Sends one control call and returns its MessagePack response unchanged.
-  Future<Uint8List> callControlBytes(CoreCallRequest request) =>
+  Future<Object> callControlBytes(CoreCallRequest request) =>
       callBytes(request);
 
   /// Executes a control call concurrently with serialized runtime work.

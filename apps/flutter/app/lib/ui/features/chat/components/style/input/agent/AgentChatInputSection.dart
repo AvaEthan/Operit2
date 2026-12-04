@@ -10,6 +10,7 @@ import 'package:operit_ui/operit_ui.dart';
 import '../../../../../../../core/logging/ClientLogger.dart';
 import '../../../../../../../core/application/PluginHotReload.dart';
 import '../../../../../../common/contributions/ToolPkgChatUiCatalog.dart';
+import '../../../../../../common/ModelDisplayName.dart';
 import '../../../../../../main/navigation/ToolPkgCatalogChangeBus.dart';
 import '../../../../../../../core/proxy/generated/CoreProxyModels.g.dart'
     as core_proxy;
@@ -345,7 +346,9 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
                     popupLeft: placement.left,
                     popupWidth: placement.width,
                     builder: (context, animation) => ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: placement.maxHeight),
+                      constraints: BoxConstraints(
+                        maxHeight: placement.maxHeight,
+                      ),
                       child: builder(context, animation),
                     ),
                   ),
@@ -426,8 +429,12 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
         onAttachImage: _runAttachmentAction(widget.onAttachImage),
         onTakePhoto: _runAttachmentAction(widget.onTakePhoto),
         onAttachFile: _runAttachmentAction(widget.onAttachFile),
-        onAttachScreenContent: _runAttachmentAction(widget.onAttachScreenContent),
-        onAttachNotifications: _runAttachmentAction(widget.onAttachNotifications),
+        onAttachScreenContent: _runAttachmentAction(
+          widget.onAttachScreenContent,
+        ),
+        onAttachNotifications: _runAttachmentAction(
+          widget.onAttachNotifications,
+        ),
         onAttachLocation: _runAttachmentAction(widget.onAttachLocation),
         onAttachPackage: () => _dismissPopupAnimated(_attachmentPopup),
         onSelectPackage: _selectAttachmentPackage,
@@ -547,7 +554,16 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
         }
       }
       setState(() {
-        _modelLabel = selection.label;
+        _modelLabel = selection.labelUsing(
+          (modelId) => modelDisplayName(
+            modelId,
+            listedName: listedNameInProfiles(
+              _modelProfiles,
+              providerId: binding?.providerId ?? '',
+              modelId: binding?.modelId ?? '',
+            ),
+          ),
+        );
         _modelProviderTypeId = boundProvider?.providerTypeId ?? '';
         _modelProviderName = boundProvider?.name ?? '';
       });
@@ -754,8 +770,9 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
                 child: ThemeComposerCard(
                   inputStyle: ThemePreferenceDefaults.INPUT_STYLE_AGENT,
                   floating: themePreferenceSnapshot.chatInputFloating,
-                  transparentSurface:
-                      themePreferenceSnapshot.transparentSurfaceEnabled,
+                  surfaceStyle: themePreferenceSnapshot.surfaceStyleFor(
+                    ThemeSurfaceRegion.input,
+                  ),
                   backgroundColor:
                       themePreferenceSnapshot.inputBackgroundColor != null
                       ? Color(themePreferenceSnapshot.inputBackgroundColor!)
@@ -1587,4 +1604,3 @@ IconData _actionIcon({
   }
   return Icons.mic;
 }
-

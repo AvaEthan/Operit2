@@ -175,6 +175,7 @@ void main() {
                 title: 'Latest $cycle',
                 updatedAt: '0',
                 displayOrder: 0,
+                messageCount: 0,
                 parentChatId: null,
                 group: null,
                 workspaceId: null,
@@ -333,7 +334,6 @@ void main() {
           drawerOpen: drawerOpen,
           enableNavigationAnimation: enableNavigationAnimation,
           content: WorkspacePanelSurface(
-            transparentSurface: false,
             child: CodeEditor(
               text: List.generate(
                 200,
@@ -396,7 +396,6 @@ void main() {
               open: open,
               onOpenChanged: (value) => workspaceOpen.value = value,
               panel: WorkspacePanelSurface(
-                transparentSurface: false,
                 child: Column(
                   children: [
                     const SizedBox(height: 64),
@@ -790,6 +789,7 @@ void main() {
                 title: 'Running chat',
                 updatedAt: '2026-10-28T00:00:00Z',
                 displayOrder: 0,
+                messageCount: 0,
                 parentChatId: null,
                 group: null,
                 workspaceId: null,
@@ -843,6 +843,7 @@ void main() {
                   title: 'retained query $index',
                   updatedAt: '0',
                   displayOrder: index,
+                  messageCount: 0,
                   parentChatId: null,
                   group: null,
                   workspaceId: null,

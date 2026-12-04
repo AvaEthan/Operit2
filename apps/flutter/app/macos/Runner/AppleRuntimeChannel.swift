@@ -130,6 +130,10 @@ final class AppleRuntimeChannel: NSObject {
         }
         return encoded
       }
+    case "stopGateway":
+      runRuntime(result: result) { handle in
+        self.takeString(operit_flutter_bridge_gateway_stop(handle))
+      }
     case "localRuntimeStorageDefaults":
       localRuntimeStorageDefaults(result: result)
     case "dataRescue":
@@ -662,7 +666,7 @@ final class AppleRuntimeChannel: NSObject {
     completion(response)
   }
 
-  /// Reports notification authorization to onboarding and the shared Host settings.
+  /// Reports current notification, capture and control grants without prompting.
   private func hostOnboardingPermissionSnapshot(call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let arguments = call.arguments as? [String: Any],
           let hostId = arguments["hostId"] as? String,
@@ -673,12 +677,12 @@ final class AppleRuntimeChannel: NSObject {
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       let authorized = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
       DispatchQueue.main.async {
-        result([
-          "macos.notifications": [
+        var snapshot = MacOSControlPermissions.snapshot()
+        snapshot["macos.notifications"] = [
             "id": "macos.notifications",
             "status": authorized ? "Satisfied" : "Missing",
-          ],
-        ])
+        ]
+        result(snapshot)
       }
     }
   }
@@ -688,9 +692,24 @@ final class AppleRuntimeChannel: NSObject {
     guard let arguments = call.arguments as? [String: Any],
           let hostId = arguments["hostId"] as? String,
           hostId == "macos",
-          let requirementId = arguments["requirementId"] as? String,
-          requirementId == "macos.notifications" else {
+          let requirementId = arguments["requirementId"] as? String else {
       result(FlutterError(code: "INVALID_ONBOARDING_REQUIREMENT", message: "Invalid onboarding notification requirement", details: nil))
+      return
+    }
+    if ["macos.screenRecording", "macos.accessibility", "macos.automation"].contains(requirementId) {
+      // Launch the consent target asynchronously; Apple Event queries run off the main thread.
+      Task { @MainActor in
+        do {
+          try await MacOSControlPermissions.request(requirementId)
+          result(nil)
+        } catch {
+          result(FlutterError(code: "MACOS_CONTROL_PERMISSION_ERROR", message: error.localizedDescription, details: nil))
+        }
+      }
+      return
+    }
+    guard requirementId == "macos.notifications" else {
+      result(FlutterError(code: "INVALID_ONBOARDING_REQUIREMENT", message: "Unknown macOS authorization requirement", details: nil))
       return
     }
     let center = UNUserNotificationCenter.current()

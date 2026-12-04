@@ -89,6 +89,16 @@ pub const WORKSPACE_ROOT_PATH_PREFIX: &str = "workspaces/";
 pub const SECURE_ROOT_DIR_PATH: &str = "secure";
 pub const SECURE_ROOT_PATH_PREFIX: &str = "secure/";
 
+/// Public VFS namespaces and the storage trees replicated between peers.
+pub const VFS_WORKSPACE_ROOT: &str = "/operitapp/workspaces";
+pub const VFS_OUTPUT_ROOT: &str = "/operitapp/outputs";
+pub const VFS_RUNTIME_ROOT: &str = "/operitapp/data";
+pub const MANAGED_FILE_ROOTS: [(&str, &str); 3] = [
+    (VFS_WORKSPACE_ROOT, WORKSPACE_DIR_PATH),
+    (VFS_OUTPUT_ROOT, RUNTIME_CHAT_OUTPUTS_DIR_PATH),
+    ("/operitapp/data/data/chat_attachments", LEGACY_CHAT_ATTACHMENTS_DIR_PATH),
+];
+
 pub const CONFIG_PREFERENCES_DIR_PATH: &str = "runtime/config/preferences";
 
 pub const DATA_MEMORY_CHARACTERS_USER_MARKDOWN: RuntimeStoragePathDefinition =
@@ -342,6 +352,8 @@ pub const RUNTIME_CHAT_OUTPUTS_DIR_PATH: &str = "runtime/data/chat_outputs";
 pub const RUNTIME_CHAT_OUTPUT_BINDINGS_DIR_PATH: &str = "runtime/data/chat_output_bindings";
 pub const DEFAULT_AUTO_SYNC_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const DEFAULT_AUTO_SYNC_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+/// First downloads strictly below 5 MB start without confirmation (decimal MB).
+pub const CHAT_FILE_SYNC_AUTO_ACTIVATION_BYTES: u64 = 5 * 1000 * 1000;
 /// Historical attachment files remain readable and synchronized; new imports use the current file directory.
 pub const LEGACY_CHAT_ATTACHMENTS: RuntimeStoragePathDefinition =
     RuntimeStoragePathDefinition::tree("runtime/data/chat_attachments", RuntimeStorageOwnership::Space);

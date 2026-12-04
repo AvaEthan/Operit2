@@ -2523,7 +2523,10 @@ impl OperitTui {
                 self.focus = FocusArea::Input;
                 return Ok(());
             }
-            (KeyCode::Char('?'), _) | (KeyCode::F(1), _) => {
+            // `?` must stay a literal character: the help panel lives on
+            // F1 and the /help (alias /?) commands, so a typed question
+            // mark reaches the input like any other text.
+            (KeyCode::F(1), _) => {
                 self.show_help = true;
                 return Ok(());
             }
@@ -3059,14 +3062,14 @@ impl OperitTui {
         // Builtin dispatch is case-insensitive to match the completion popup;
         // plugin commands still receive the original spelling.
         match command.to_ascii_lowercase().as_str() {
-            "help" => {
+            "help" | "?" => {
                 self.show_help = true;
             }
             "diff" => {
                 self.open_diff_viewer().await?;
             }
             "quit" | "exit" => {
-                self.should_quit = true;
+                self.handle_quit_command(&parts[1..]).await?;
             }
             "new" => {
                 let shell_args = Self::parse_new_chat_args(&parts[1..])
@@ -4223,6 +4226,30 @@ impl OperitTui {
                 Ok(())
             }
         }
+    }
+
+    /// Quits the TUI without touching the Core; the gateway keeps serving
+    /// other frontends after this process is gone. `/exit core` additionally
+    /// asks the gateway to shut down: the owner records its stop intent first,
+    /// so the auto-restart supervisor in every attached TUI pauses instead of
+    /// immediately pulling the Core back up. A failed stop request keeps the
+    /// TUI open so the user can retry or fall back to a plain quit.
+    async fn handle_quit_command(&mut self, args: &[String]) -> Result<(), String> {
+        let stop_core = match parse_quit_args(args) {
+            Ok(stop_core) => stop_core,
+            Err(()) => {
+                self.status_message = self.text().usage_quit().to_string();
+                return Ok(());
+            }
+        };
+        if stop_core {
+            if let Err(error) = crate::gateway::request_shutdown().await {
+                self.status_message = self.text().quit_core_stop_failed(error);
+                return Ok(());
+            }
+        }
+        self.should_quit = true;
+        Ok(())
     }
 
     async fn handle_approval_key(&mut self, key: KeyEvent) {
@@ -5856,16 +5883,45 @@ impl OperitTui {
     }
 
     async fn create_new_chat(&mut self, shell_args: ShellArgs) -> Result<(), String> {
-        if self.current_chat_is_loading() {
-            self.status_message = self.text().wait_for_current_request().to_string();
-            return Ok(());
+        // Explicit source/input requests always build the derived conversation;
+        // plain requests reuse an existing empty conversation first so repeated
+        // `/new` (and Ctrl+N) do not stack blank chats.
+        if shell_args.sourceChatId.is_none() && shell_args.input.is_none() {
+            let current_chat_id = self.current_chat_id().ok();
+            let chats = self
+                .core
+                .chat_runtime_holder_main()
+                .chatHistoriesFlowSnapshot()
+                .await
+                .map_err(|error| error.to_string())?;
+            if let Some(chat_id) =
+                crate::chat_runtime::reusable_empty_chat_id_from_histories(
+                    &chats,
+                    current_chat_id.as_deref(),
+                )
+            {
+                if Some(chat_id.as_str()) == current_chat_id.as_deref() {
+                    self.status_message = self.text().already_in_new_chat().to_string();
+                    return Ok(());
+                }
+                let title = self
+                    .chats
+                    .iter()
+                    .find(|chat| chat.id == chat_id)
+                    .map(|chat| chat.title.clone())
+                    .unwrap_or_else(|| chat_id.clone());
+                self.switch_to_chat(chat_id.clone()).await?;
+                self.status_message =
+                    self.text().reused_empty_chat(&title).to_string();
+                return Ok(());
+            }
         }
-
         self.core
             .runCoreCommand(&shell_args.new_chat_command_args())
             .await
             .map_err(|error| error.to_string())?;
         self.refresh_core_snapshot().await?;
+        self.reconcile_loading_state_after_chat_change();
         let chat_id = self.current_chat_id()?;
         self.follow_transcript = true;
         self.refresh_chats().await;
@@ -5890,11 +5946,6 @@ impl OperitTui {
     }
 
     async fn resume_previous_chat(&mut self) -> Result<(), String> {
-        if self.current_chat_is_loading() {
-            self.status_message = self.text().wait_for_current_request().to_string();
-            return Ok(());
-        }
-
         self.refresh_chats().await;
         let current_chat_id = self.current_chat_id()?;
         let target = self
@@ -5918,6 +5969,7 @@ impl OperitTui {
             .await
             .map_err(|error| error.to_string())?;
         self.refresh_core_snapshot().await?;
+        self.reconcile_loading_state_after_chat_change();
         self.follow_transcript = true;
         self.select_chat_by_id(&target.id);
         self.status_message = self.text().resumed_chat(&target.title);
@@ -5925,11 +5977,6 @@ impl OperitTui {
     }
 
     async fn switch_to_chat(&mut self, chat_id: String) -> Result<(), String> {
-        if self.current_chat_is_loading() {
-            self.status_message = self.text().wait_for_current_request().to_string();
-            return Ok(());
-        }
-
         self.refresh_chats().await;
         let exists = self.chats.iter().any(|chat| chat.id == chat_id);
         if !exists {
@@ -5941,6 +5988,7 @@ impl OperitTui {
             .await
             .map_err(|error| error.to_string())?;
         self.refresh_core_snapshot().await?;
+        self.reconcile_loading_state_after_chat_change();
         self.follow_transcript = true;
         self.select_chat_by_id(&chat_id);
         self.status_message = self.text().switched_chat().to_string();
@@ -6131,6 +6179,11 @@ impl OperitTui {
             }
         }
         if should_refresh_messages {
+            // The current chat changed (another client switched); re-key the
+            // chat-state watch too, or loading and tool-permission state
+            // would keep tracking the chat that was left behind.
+            self.refresh_current_chat_state_for_cached_chat().await?;
+            self.reconcile_loading_state_after_chat_change();
             self.refresh_current_messages_for_cached_chat().await?;
             should_sync_content_streams = false;
         }
@@ -6161,6 +6214,14 @@ impl OperitTui {
     ) -> Result<(), String> {
         let markdown: MarkdownStreamEvent =
             operit_link::fromCoreValue(event.value).map_err(|error| error.to_string())?;
+        // The projector emits every chunk twice inside semantic blocks: once
+        // as the root raw chunk and once flattened from the block's child
+        // projector. The TUI rebuilds raw text from root events only, exactly
+        // like the plain-content path, so child events must not re-enter the
+        // state or every thinking chunk would be appended twice.
+        if !is_root_markdown_stream_event(&markdown) {
+            return Ok(());
+        }
         let eventKind = event.kind.clone();
         let streamId = info.streamId.clone();
         let messageTimestamp = info.messageTimestamp;
@@ -6434,6 +6495,19 @@ impl OperitTui {
 
     pub(super) fn current_chat_is_loading(&mut self) -> bool {
         self.last_current_chat_loading || self.raw_current_chat_is_loading()
+    }
+
+    /// Re-binds the TUI-initiated loading latch to the newly displayed chat.
+    ///
+    /// `last_current_chat_loading` bridges the gap between a local submit and
+    /// the first core state push, so it must never describe a chat left
+    /// streaming in the background: a switch (local or pushed from another
+    /// client) re-seeds it from the incoming chat's snapshot, leaving the
+    /// background turn untouched. `awaiting_runtime_loading` is deliberately
+    /// left alone so the periodic status refresh still resolves any pending
+    /// submit-transition against the chat now on screen.
+    fn reconcile_loading_state_after_chat_change(&mut self) {
+        self.last_current_chat_loading = self.current_chat_is_loading_cache;
     }
 
     fn raw_current_chat_is_loading(&mut self) -> bool {
@@ -8009,6 +8083,15 @@ fn tui_sync_trace_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("OPERIT_TUI_SYNC_TRACE").as_deref() == Ok("1"))
 }
 
+/// Returns whether one Markdown stream event belongs to the root raw text
+/// stream the TUI reconstructs. Child-projector events (parentBlockId set)
+/// replay block-scoped content — text inside a `<think>` block arrives both
+/// as the root raw chunk and flattened from the block's child projector, so
+/// consuming both would append every thinking chunk twice.
+fn is_root_markdown_stream_event(event: &MarkdownStreamEvent) -> bool {
+    event.parentBlockId.is_none()
+}
+
 /// The approval levels the picker offers, mirroring the Flutter tool
 /// settings panel ordering (read-only, workspace write, full).
 const APPROVAL_SETTINGS_MODES: [AiPermissionMode; 3] = [
@@ -8476,6 +8559,16 @@ fn read_log_tail(path: &str, max_lines: usize) -> Vec<String> {
     lines
 }
 
+/// Parses `/exit` arguments. No argument quits the TUI only — the gateway
+/// keeps running for whatever attaches next; `core` additionally stops it.
+fn parse_quit_args(args: &[String]) -> Result<bool, ()> {
+    match args {
+        [] => Ok(false),
+        [target] if target.eq_ignore_ascii_case("core") => Ok(true),
+        _ => Err(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8487,12 +8580,87 @@ mod tests {
     use operit_node_runtime::SpaceDoctor::JoinHealth;
     use std::collections::BTreeSet;
 
+    /// Builds one Markdown stream event with the given root/child placement.
+    fn stream_event(eventType: &str, parentBlockId: Option<u64>, value: Option<&str>) -> MarkdownStreamEvent {
+        MarkdownStreamEvent {
+            chatId: "chat".to_string(),
+            eventType: eventType.to_string(),
+            value: value.map(str::to_string),
+            id: None,
+            blockId: None,
+            inlineId: None,
+            parentBlockId,
+            nodeType: None,
+            headerLevel: None,
+            xml: None,
+        }
+    }
+
+    /// Thinking blocks emit their body twice on the wire — once as the root
+    /// raw chunk and once flattened from the block's child projector. The
+    /// TUI must consume only the root stream or the thinking chain shows
+    /// every chunk doubled.
+    #[test]
+    fn thinking_child_events_do_not_double_stream_content() {
+        assert!(is_root_markdown_stream_event(&stream_event("chunk", None, Some("思0"))));
+        assert!(!is_root_markdown_stream_event(&stream_event("chunk", Some(1), Some("思0"))));
+
+        let mut state = TuiMessageContentStreamState::new();
+        let mut apply = |state: &mut TuiMessageContentStreamState,
+                         event: &MarkdownStreamEvent| {
+            if !is_root_markdown_stream_event(event) {
+                return;
+            }
+            if event.eventType == "chunk" {
+                let _ = state.pushChunk(event.value.as_deref().unwrap_or_default());
+            }
+        };
+        apply(&mut state, &stream_event("chunk", None, Some("<think>")));
+        for index in 0..5 {
+            let body = format!("思{index}");
+            // The wire carries both shapes for every thinking chunk.
+            apply(&mut state, &stream_event("chunk", None, Some(&body)));
+            apply(&mut state, &stream_event("chunk", Some(1), Some(&body)));
+        }
+        apply(&mut state, &stream_event("chunk", None, Some("</think>")));
+        apply(&mut state, &stream_event("completed", None, None));
+
+        let thinking: String = state
+            .partStream
+            .parts()
+            .iter()
+            .filter(|part| part.kind == MessagePartKind::Thinking)
+            .map(|part| part.content.clone())
+            .collect();
+        assert_eq!(thinking, "思0思1思2思3思4");
+    }
+
     /// The OSC 52 payload is standard padded base64 of the UTF-8 bytes, so
     /// any terminal decodes exactly what the TUI copied.
     #[test]
     fn osc52_payload_is_standard_base64() {
         assert_eq!(osc52_payload("abc"), "YWJj");
         assert_eq!(osc52_payload("已复制"), "5bey5aSN5Yi2");
+    }
+
+    /// `/exit` quits the TUI only; `/exit core` additionally stops the
+    /// gateway. Anything else is a usage error.
+    #[test]
+    fn quit_args_select_the_exit_mode() {
+        assert_eq!(parse_quit_args(&[]), Ok(false));
+        assert_eq!(
+            parse_quit_args(&["core".to_string()]),
+            Ok(true)
+        );
+        assert_eq!(
+            parse_quit_args(&["CORE".to_string()]),
+            Ok(true)
+        );
+        assert_eq!(parse_quit_args(&["session".to_string()]), Err(()));
+        assert_eq!(
+            parse_quit_args(&["core".to_string(), "extra".to_string()]),
+            Err(())
+        );
     }
 
     /// Pasted CRLF endings become plain newlines and stray CR characters

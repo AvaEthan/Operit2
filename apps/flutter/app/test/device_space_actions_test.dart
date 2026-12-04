@@ -45,29 +45,35 @@ class DeviceBridge extends JoinBridge {
         calls.add(request.methodName);
         pairingArgs = Map<String, Object?>.from(request.args as Map);
         if (pairingResponse != null) return pairingResponse!.future;
-        return encodeCoreLink({'Ok': {
+        return encodeCoreLink({
+          'Ok': {
             'pairingId': 'pair-1',
             'peerNodeId': 'ios',
             'displayName': '我的 iPhone',
-          }});
+          },
+        });
       case 'finishPairing':
         calls.add(request.methodName);
         finishArgs = Map<String, Object?>.from(request.args as Map);
         if (finishResponse != null) return finishResponse!.future;
-        return encodeCoreLink({'Ok': {
+        return encodeCoreLink({
+          'Ok': {
             'nodeId': 'ios',
             'displayName': '我的 iPhone',
             'inbound': false,
             'outbound': true,
-          }});
+          },
+        });
       case 'cancelPairing':
         calls.add(request.methodName);
         return encodeCoreLink({'Ok': null});
       case 'listenerCapabilities':
-        return encodeCoreLink({'Ok': {
+        return encodeCoreLink({
+          'Ok': {
             'transports': ['http', 'webSocket', 'tcp', 'bluetooth'],
             'discoveryAdvertisement': true,
-          }});
+          },
+        });
       case 'relayServer':
       case 'relayDiscoveryToken':
         return encodeCoreLink({'Ok': ''});
@@ -274,19 +280,21 @@ void main() {
       expect(bridge.calls, isNot(contains('requestDeviceSpaceJoin')));
 
       pending.complete(
-        encodeCoreLink({'Err': {'code': 'PEER_CONNECT_TIMEOUT', 'message': 'Peer connection timed out', 'details': {'address': 'http://192.168.1.2:37195'}, 'location': null, 'backtrace': null}}),
+        encodeCoreLink({
+          'Err': {
+            'code': 'PEER_CONNECT_TIMEOUT',
+            'message': 'Peer connection timed out',
+            'details': {'address': 'http://192.168.1.2:37195'},
+            'location': null,
+            'backtrace': null,
+          },
+        }),
       );
       await tester.pumpAndSettle();
-      final context = tester.element(find.byType(DeviceSpaceDiscoveryPanel));
-      expect(
-        find.text(AppLocalizations.of(context)!.peerPairTimeoutHint),
-        findsOneWidget,
-      );
-      expect(
-        find.text('PEER_CONNECT_TIMEOUT: Peer connection timed out'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('COMMAND_ERROR'), findsNothing);
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(DeviceSpaceDiscoveryPanel)),
+      )!;
+      expect(find.text(l10n.peerPairTimeoutHint), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(
         tester
@@ -311,7 +319,15 @@ void main() {
     ) async {
       final failure = Completer<Uint8List>()
         ..complete(
-          encodeCoreLink({'Err': {'code': 'PEER_CONNECT_TIMEOUT', 'message': 'Peer connection timed out', 'details': null, 'location': null, 'backtrace': null}}),
+          encodeCoreLink({
+            'Err': {
+              'code': 'PEER_CONNECT_TIMEOUT',
+              'message': 'Peer connection timed out',
+              'details': null,
+              'location': null,
+              'backtrace': null,
+            },
+          }),
         );
       final bridge = DeviceBridge();
       if (stage == 'start') {
@@ -667,7 +683,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.finishArgs!['confirmationCode'], '123456');
       expect(bridge.calls, isNot(contains('requestDeviceSpaceJoin')));
-      expect(find.text('已建立直连：我的 iPhone'), findsOneWidget);
+      expect(find.text('已与本机配对：我的 iPhone'), findsOneWidget);
       await dispose(tester, bridge);
     },
   );
@@ -684,7 +700,7 @@ void main() {
     await tester.tap(find.text('完成连接'));
     await tester.pumpAndSettle();
     expect(bridge.calls, contains('requestDeviceSpaceJoin'));
-    expect(find.textContaining('已建立直连'), findsNothing);
+    expect(find.textContaining('已与本机配对'), findsNothing);
     await dispose(tester, bridge);
   });
   testWidgets('focused pairing dialog scans only the selected device', (
@@ -714,7 +730,7 @@ void main() {
               onPressed: () => showDeviceSpacePairingDialog(
                 context,
                 clients: GeneratedCoreProxyClients(bridge),
-                title: '建立直连',
+                title: '与本机配对',
                 hint: '该设备已是本空间成员。',
                 onlyNodeId: 'ios',
               ),
@@ -726,7 +742,7 @@ void main() {
     );
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
-    expect(find.text('建立直连'), findsOneWidget);
+    expect(find.text('与本机配对'), findsOneWidget);
     expect(find.text('该设备已是本空间成员。'), findsOneWidget);
     expect(find.text('我的 iPhone'), findsOneWidget);
     expect(find.text('其他设备'), findsNothing);

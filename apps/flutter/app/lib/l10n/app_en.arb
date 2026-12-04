@@ -194,6 +194,8 @@
     }
   },
   "close": "Close",
+  "windowMinimize": "Minimize",
+  "windowMaximizeRestore": "Maximize or restore",
   "workspaceCloseOtherTabs": "Close Others",
   "workspaceDockDropTarget": "Drop into workspace",
   "workspaceOpenWith": "Open with",
@@ -1578,7 +1580,7 @@
       }
     }
   },
-  "settingsRuntimeSpaceTopologySummary": "{deviceCount} devices · {connectionCount} direct connections",
+  "settingsRuntimeSpaceTopologySummary": "{deviceCount} devices · {connectionCount} device links",
   "@settingsRuntimeSpaceTopologySummary": {
     "placeholders": {
       "deviceCount": {
@@ -1590,8 +1592,8 @@
     }
   },
   "settingsRuntimeDisconnectConnection": "Disconnect",
-  "settingsRuntimeDisconnectConnectionTitle": "Disconnect direct connection",
-  "settingsRuntimeDisconnectConnectionMessage": "Disconnect the direct connection to {deviceName}? Pairing records will be kept.",
+  "settingsRuntimeDisconnectConnectionTitle": "Disconnect local link",
+  "settingsRuntimeDisconnectConnectionMessage": "Disconnect the local link to {deviceName}? Pairing records will be kept. The device may remain reachable through other members.",
   "@settingsRuntimeDisconnectConnectionMessage": {
     "placeholders": {
       "deviceName": {
@@ -1837,7 +1839,27 @@
   "settingsAppearanceAiTextColor": "AI text",
   "settingsAppearanceMessageSurface": "Global texture",
   "settingsAppearanceMessageSurfaceNormal": "Normal",
-  "settingsAppearanceMessageSurfaceTransparent": "Transparent",
+  "settingsAppearanceSidebarBackground": "Sidebar background",
+  "settingsAppearanceSidebarBackgroundDescription": "Choose a separate color and image for the navigation sidebar. The chat background is set independently.",
+  "settingsAppearanceSidebarBackgroundColor": "Sidebar color",
+  "settingsAppearanceSidebarBackgroundResetColor": "Use theme color",
+  "settingsAppearanceSidebarBackgroundImage": "Sidebar background image",
+  "settingsAppearanceSidebarBackgroundImageEnabled": "Show sidebar image",
+  "settingsAppearanceMessageSurfaceCustom": "Custom",
+  "settingsAppearanceSurfaceCustomTitle": "Custom materials",
+  "settingsAppearanceSurfaceCustomDescription": "Choose a material for each region. Save to apply; normal mode keeps these choices.",
+  "settingsAppearanceSurfaceLiquidGlass": "Liquid glass",
+  "settingsAppearanceSurfaceFrosted": "Frosted",
+  "settingsAppearanceSurfaceSidebar": "Navigation sidebar",
+  "settingsAppearanceSurfaceSidebarButton": "Sidebar buttons and conversations",
+  "settingsAppearanceSurfaceTopBar": "Top bar",
+  "settingsAppearanceSurfaceInput": "Chat input",
+  "settingsAppearanceSurfaceCursorUser": "Cursor style · user messages",
+  "settingsAppearanceSurfaceBubbleUser": "Bubble style · user messages",
+  "settingsAppearanceSurfaceBubbleAi": "Bubble style · AI messages",
+  "settingsAppearanceSurfacePanel": "Settings and workspace panels",
+  "settingsAppearanceSurfaceCard": "Cards",
+  "settingsAppearanceSurfaceControl": "Controls and toolbars",
   "settingsAppearanceUserBubbleFont": "User bubble font",
   "settingsAppearanceAiBubbleFont": "AI bubble font",
   "settingsAppearanceAdjustUserBubbleFont": "Adjust user bubble font",
@@ -2652,9 +2674,14 @@
   "deviceSpaceDevices": "Devices",
   "deviceSpaceMemberNotPaired": "Space member · not paired",
   "deviceSpaceMemberPaired": "Space member · paired",
+  "deviceSpaceNotPaired": "Not paired",
+  "deviceSpaceMember": "Space member",
+  "deviceSpaceNonMember": "Outside this Space",
+  "deviceSpaceReachable": "Reachable",
+  "deviceSpaceUnreachable": "Currently unreachable",
   "deviceSpacePairedOnly": "Paired",
-  "deviceSpaceDirectLink": "Direct",
-  "deviceSpaceRelayHops": "Relayed · {hops} hops",
+  "deviceSpaceDirectLink": "One-hop link",
+  "deviceSpaceRelayHops": "{hops} hops",
   "@deviceSpaceRelayHops": {
     "placeholders": {
       "hops": {
@@ -2665,13 +2692,13 @@
   "deviceSpaceRelayPath": "Path",
   "deviceSpaceLocalDevice": "This device",
   "deviceSpaceManageDevice": "Manage device",
-  "deviceSpaceConnectDirect": "Connect directly",
-  "deviceSpaceConnectDirectHint": "This device is already a Space member. Pairing it adds a direct link without joining again; pairing shows a six-digit code on the other device for you to enter.",
-  "deviceSpaceUpdateEndpoint": "Update direct address",
-  "deviceSpaceUpdateEndpointLabel": "Direct address",
+  "deviceSpaceConnectDirect": "Pair with this device",
+  "deviceSpaceConnectDirectHint": "This device is already a Space member. Pairing establishes trust with this device without joining the Space again. Unpaired members can still communicate through automatic connections or other members. Enter the six-digit code shown on the other device to pair.",
+  "deviceSpaceUpdateEndpoint": "Update pairing address",
+  "deviceSpaceUpdateEndpointLabel": "Pairing address",
   "deviceSpaceUpdateEndpointHint": "e.g. ws://host:port/link or host:port — use the peer's current listen port",
-  "deviceSpaceUpdateEndpointSaved": "Direct address updated",
-  "deviceSpaceDirectLinkEstablished": "Direct link established: {device}",
+  "deviceSpaceUpdateEndpointSaved": "Pairing address updated",
+  "deviceSpaceDirectLinkEstablished": "Paired with this device: {device}",
   "@deviceSpaceDirectLinkEstablished": {
     "placeholders": {
       "device": {
@@ -2919,6 +2946,107 @@
     }
   },
   "deviceSpaceSyncBackground": "You can keep using the app while syncing continues.",
+  "chatFileDownloadTitle": "Download chat files",
+  "chatFileDownloadSubtitle": "Choose what to keep on this device",
+  "chatFileDownloadConfirm": "Download and sync",
+  "chatFileDownloadLater": "Not now",
+  "chatFileDownloadEstimate": "Estimated download",
+  "chatFileDownloadCount": "{count} files · Attachments and synced outputs",
+  "chatFileDownloadAutoTitle": "Future changes sync automatically",
+  "chatFileDownloadAutoBody": "Chats sharing a workspace use one local copy.",
+  "chatFileDownloadMountTitle": "Mounted projects stay on their source device",
+  "chatFileDownloadMountBody": "External project folders, dependencies and build outputs are not copied with the chat.",
+  "chatFileDownloadEstimateHint": "Based on the file metadata received so far; actual size may change. You can read the chat now and reopen it to download later.",
+  "workspaceUnboundProjectHint": "Create documents, images and small scripts right away. For project development, create or select a workspace, then mount a local project folder.",
+  "workspaceMountStorageHint": "Synced storage is for documents, images and small scripts. Keep projects, dependencies and build outputs in external mounts on their source device.",
+  "peerProtocolVersion": "Protocol v{version}",
+  "@chatFileDownloadCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@peerProtocolVersion": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceSpaceVersionIncompatible": "Version incompatible · Connection unavailable",
+  "peerUnreachable": "Cannot reach the other device. Check that it is online, its address is correct, and the network and relay are available.",
+  "peerDisconnected": "The connection to the other device was interrupted. Reconnect and try again.",
+  "peerAuthorizationRequired": "Connection authorization is missing. Complete pairing and confirm both devices belong to the same space.",
+  "peerAccessRevoked": "Connection access was revoked or disabled by space policy. Ask a space administrator to restore access.",
+  "peerPermissionDenied": "Your identity does not have permission for this operation. Ask a space administrator to check the device identity and required permissions.",
+  "peerPairingChanged": "Pairing changed while connecting. Refresh the device list and pair again.",
+  "peerAlreadyPaired": "This device is already paired. Connect from the device list.",
+  "peerPairingExpired": "This pairing expired or was cancelled. Start pairing again and use the new confirmation code.",
+  "peerPairingCodeInvalid": "Enter the current six-digit confirmation code shown on the other device.",
+  "peerPairingRateLimited": "Too many pairing attempts. Wait, then start pairing again with a new confirmation code.",
+  "peerPairingVerificationFailed": "Pairing verification failed. Check the current confirmation code on the other device, or start pairing again.",
+  "peerInvalidConnectionCode": "The connection code is invalid or incomplete. Obtain a new complete code from the other device.",
+  "peerConnectionCodeVersion": "This connection code uses an incompatible format. Update the devices and generate a new code.",
+  "peerConnectionCodeSelf": "This connection code belongs to this device. Use a code from another device.",
+  "peerReceiverUnavailable": "No receiving address is available. Enable incoming connections on the other device or check the configured relay.",
+  "peerRelayUnavailable": "The relay is unavailable. Check its address, service status and access credentials.",
+  "peerSecurityFailed": "Secure connection verification failed. Check the device address and pairing state, and pair again if needed.",
+  "peerServiceUnavailable": "The device connection service is not ready or has closed. Reopen the app and try again.",
+  "peerStreamLimit": "Too many tasks are using this connection. Wait for some to finish, then retry.",
+  "peerMessageLimit": "Sync data exceeds the other device’s message size limit. Check both devices use compatible versions and retry.",
+  "peerInvalidSyncData": "Received sync data does not match the current protocol. Update both devices; if it persists, provide logs for diagnosis.",
+  "peerSyncRepairFailed": "Sync validation or repair failed. Keep the original files and check device storage and sync logs.",
+  "peerSnapshotChanged": "The data inventory changed during sync. Retry to obtain the latest inventory.",
+  "peerSyncMigrationRequired": "The other device’s sync data format needs upgrading. Update and reopen its app, then retry.",
+  "peerSpaceChanged": "The device’s space or entry point changed. Refresh the device list and reconnect to the correct space.",
+  "peerRouteUnavailable": "No device route is available. Check the target device and relay are online, then retry.",
+  "peerInvalidTarget": "The target device identifier is missing or invalid. Refresh the device list and select the device again.",
+  "peerTargetIsLocal": "The selected target is this device. Select another device to connect.",
+  "peerOperationFailed": "The connection or sync operation stopped unexpectedly. Try again; if the problem persists, provide the logs for diagnosis.",
+  "peerProtocolUnavailable": "Not provided",
+  "peerErrorUnknown": "The device connection operation failed ({code}). Retry; if it persists, provide logs for diagnosis.",
+  "peerProtocolEndpointVersions": "{firstDevice}: {firstVersion} · {secondDevice}: {secondVersion}",
+  "@peerErrorUnknown": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "@peerProtocolEndpointVersions": {
+    "placeholders": {
+      "firstDevice": {
+        "type": "String"
+      },
+      "firstVersion": {
+        "type": "String"
+      },
+      "secondDevice": {
+        "type": "String"
+      },
+      "secondVersion": {
+        "type": "String"
+      }
+    }
+  },
+  "peerPairingProtocolIncompatible": "The pairing protocols are incompatible. Update both apps and pair again.",
+  "peerProtocolMismatch": "The devices use different sync protocol versions. Update them to compatible versions before syncing or switching Core.",
+  "peerProtocolIdentityMissing": "The other device did not provide a sync protocol identity. Check its version and reconnect.",
+  "peerProtocolVersions": "Local protocol: {localVersion} · Remote protocol: {remoteVersion}",
+  "deviceSpaceLinkHealthy": "The connection is working normally.",
+  "deviceSpaceLinkOffline": "This link is unavailable. The device may still be reachable through other links.",
+  "deviceSpaceLinkAnnounced": "Reported by the owning device; this device cannot observe the connection directly.",
+  "@peerProtocolVersions": {
+    "placeholders": {
+      "localVersion": {
+        "type": "String"
+      },
+      "remoteVersion": {
+        "type": "String"
+      }
+    }
+  },
   "runtimeActivityTitle": "Background tasks",
   "runtimeActivitySyncing": "Syncing",
   "runtimeActivitySyncCompleted": "Sync complete",
@@ -4357,7 +4485,7 @@
   "spaceGraphShowRelationships": "Back to relationships",
   "spaceGraphDeviceDetails": "View device and connections",
   "spaceGraphRelationshipsHint": "Hover or select a device · Select the center to explore connections",
-  "spaceGraphTopologyHint": "Blue: paired · Teal: automatic · Dashed: probing or announced",
+  "spaceGraphTopologyHint": "Blue: paired · Teal: automatic · See details for dashed link status",
   "spaceGraphPairedConnection": "Paired connection",
   "spaceGraphAutomaticConnection": "Automatic Space connection",
   "spaceGraphActiveConnections": "{count} local links",
@@ -4366,15 +4494,15 @@
   "spaceGraphDeviceCount": "{count} devices",
   "@spaceGraphDeviceCount": {"placeholders": {"count": {"type": "int"}}},
   "spaceGraphCompactRelationshipsHint": "Tap a device for details · Tap the center for connections",
-  "spaceGraphCompactTopologyHint": "Blue: paired · Teal: automatic · Dashed: probing or announced",
+  "spaceGraphCompactTopologyHint": "Blue: paired · Teal: automatic · Dashed: see details",
   "spaceGraphNoConnections": "No recorded connections",
   "spaceGraphProtocolVersion": "Protocol v{version}",
   "@spaceGraphProtocolVersion": {"placeholders": {"version": {"type": "int"}}},
-  "spaceGraphOnline": "Online",
-  "spaceGraphConnecting": "Connecting",
-  "spaceGraphOffline": "Offline",
+  "spaceGraphOnline": "Connected",
+  "spaceGraphConnecting": "Establishing local link",
+  "spaceGraphOffline": "Not connected",
   "spaceGraphVersionMismatch": "Version incompatible · Connection unavailable",
-  "spaceGraphAnnounced": "Announced",
+  "spaceGraphAnnounced": "Reported by peer",
   "spaceGraphUnknown": "Unknown",
   "extensionScopeChoose": "Choose where to store",
   "extensionScopeDevice": "This device only",
@@ -4429,5 +4557,29 @@
   "@creatorRevisionCooldown": {"placeholders": {"duration": {"type": "String"}}},
   "creatorWithdrawMessage": "“{title}” will be removed from the market and others will no longer be able to find or install it. Your publishing repository will remain, and you can publish a new version to list it again.",
   "@creatorWithdrawMessage": {"placeholders": {"title": {"type": "String"}}},
-  "skillImportZipButton": "Select ZIP file"
+  "skillImportZipButton": "Select ZIP file",
+  "extensionDependencyIssues": "Plugin dependency issues",
+  "extensionDependencyIssueTitle": "{pluginName} · {status}",
+  "@extensionDependencyIssueTitle": {"placeholders": {"pluginName": {"type": "String"}, "status": {"type": "String"}}},
+  "extensionDependencyMissing": "Not installed",
+  "extensionDependencyDisabled": "Not enabled",
+  "extensionDependencyIncompatible": "Incompatible version",
+  "extensionDependencyUnresolved": "Unresolved dependency",
+  "extensionDependencySuspended": "Dependency paused",
+  "extensionDependencySuspendedBy": "Paused by another plugin",
+  "extensionDependencyMissingDescription": "This required plugin is not installed.",
+  "extensionDependencyDisabledDescription": "The required plugin is installed but is not enabled.",
+  "extensionDependencyIncompatibleDescription": "The required plugin's version does not meet the range declared in the manifest.",
+  "extensionDependencyUnresolvedDescription": "The required plugin has a circular or unmet dependency. The current plugin has stopped loading.",
+  "extensionDependencySuspendedDescription": "The required plugin is paused by the active workspace. Disabling that workspace restores its previous enabled state.",
+  "extensionDependencySuspendedByDescription": "Paused by the workspace of “{pluginName}”. Plugin data and the previous enabled state are preserved.",
+  "@extensionDependencySuspendedByDescription": {"placeholders": {"pluginName": {"type": "String"}}},
+  "extensionDependencyMinVersion": "Requires ≥ {version}",
+  "@extensionDependencyMinVersion": {"placeholders": {"version": {"type": "String"}}},
+  "extensionDependencyMaxVersion": "Requires ≤ {version}",
+  "@extensionDependencyMaxVersion": {"placeholders": {"version": {"type": "String"}}},
+  "extensionDependencyInstalledVersion": "Installed v{version}",
+  "@extensionDependencyInstalledVersion": {"placeholders": {"version": {"type": "String"}}},
+  "extensionDependencyDescriptionWithVersions": "{description} {versions}",
+  "@extensionDependencyDescriptionWithVersions": {"placeholders": {"description": {"type": "String"}, "versions": {"type": "String"}}}
 }

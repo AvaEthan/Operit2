@@ -161,6 +161,7 @@ void main(List<String> arguments) async {
                         applicationName: operitAppDisplayName,
                         androidServiceClassName: 'app.operit.OperitCoreService',
                         openLabel: '打开 $operitAppDisplayName',
+                        exitKeepCoreLabel: '仅保留内核退出',
                         exitLabel: '退出 $operitAppDisplayName',
                       ),
                     );

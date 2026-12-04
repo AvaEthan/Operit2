@@ -68,8 +68,10 @@ pub fn grepCode(request: GrepCodeRequest) -> HostResult<GrepCodeResult> {
         let collected = &collected;
         let walkError = &walkError;
         Box::new(move |entry| {
-            let entry = match entry {
-                Ok(entry) => entry,
+            // Upstream 91c936079: an inaccessible entry is skipped, not fatal for the whole walk.
+            let entry = match crate::scanWalkEntry(entry) {
+                Ok(Some(entry)) => entry,
+                Ok(None) => return ignore::WalkState::Continue,
                 Err(error) => {
                     let mut slot = walkError.lock().expect("grep walk error slot");
                     if slot.is_none() {
@@ -103,14 +105,26 @@ pub fn grepCode(request: GrepCodeRequest) -> HostResult<GrepCodeResult> {
                 .max_matches(Some(remaining as u64))
                 .build()
                 .search_path(matcher, filePath, &mut sink);
-            if let Err(error) = searchOutcome {
-                drop(results);
-                let mut slot = walkError.lock().expect("grep walk error slot");
-                if slot.is_none() {
-                    *slot = Some(format!("search error: {error}"));
+            // Upstream 91c936079: an unreadable file is skipped instead of failing the search.
+            let searched = match operit_host_contract::FileScan::readPath(
+                &filePath.to_string_lossy(),
+                searchOutcome.map_err(|error| HostError::new(format!("search error: {error}"))),
+            ) {
+                Ok(Some(searched)) => searched,
+                Ok(None) => {
+                    drop(results);
+                    return ignore::WalkState::Continue;
                 }
-                return ignore::WalkState::Quit;
-            }
+                Err(error) => {
+                    drop(results);
+                    let mut slot = walkError.lock().expect("grep walk error slot");
+                    if slot.is_none() {
+                        *slot = Some(format!("search error: {error}"));
+                    }
+                    return ignore::WalkState::Quit;
+                }
+            };
+            let _ = searched;
             let lineMatches = sink.intoMatches();
             if !lineMatches.is_empty() {
                 totalMatches.fetch_add(lineMatches.len(), Ordering::Relaxed);
