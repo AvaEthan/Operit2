@@ -150,6 +150,24 @@ jobs:
           }
           Write-Host "cmake 3.22.1 installed at $cmake"
 
+      - name: Select Ninja generator for the Android bridge cmake build
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if ([string]::IsNullOrWhiteSpace($sdk)) { $sdk = $env:ANDROID_SDK_ROOT }
+          $cmakeBin = Join-Path $sdk "cmake/3.22.1/bin"
+          $ninja = Join-Path $cmakeBin "ninja.exe"
+          if (-not (Test-Path -LiteralPath $ninja)) {
+            throw "ninja.exe was not shipped with cmake 3.22.1 at $ninja"
+          }
+          # boring-sys passes no explicit generator, so cmake falls back to the platform default,
+          # which on the Windows runner is nmake - and nmake is not installed. The SDK's cmake ships
+          # ninja next to it, so pin the generator for the Android target only (leaving host cmake
+          # builds untouched) and put the directory on PATH so cmake can find ninja.exe.
+          "CMAKE_GENERATOR_aarch64-linux-android=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $cmakeBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Host "cmake generator pinned to Ninja for aarch64-linux-android; $cmakeBin prepended to PATH"
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
