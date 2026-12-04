@@ -122,6 +122,34 @@ jobs:
         shell: pwsh
         run: fvm install --skip-pub-get
 
+      - name: Install Android SDK cmake for boring-sys
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if ([string]::IsNullOrWhiteSpace($sdk)) { $sdk = $env:ANDROID_SDK_ROOT }
+          if ([string]::IsNullOrWhiteSpace($sdk)) {
+            throw "ANDROID_HOME and ANDROID_SDK_ROOT are both unset on this runner"
+          }
+          $cmake = Join-Path $sdk "cmake/3.22.1/bin/cmake.exe"
+          if (Test-Path -LiteralPath $cmake) {
+            Write-Host "cmake 3.22.1 already present at $cmake"
+            exit 0
+          }
+          $sdkmanager = Get-ChildItem -Path (Join-Path $sdk "cmdline-tools") -Recurse -Filter "sdkmanager.bat" -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $sdkmanager) {
+            throw "sdkmanager was not found under $(Join-Path $sdk 'cmdline-tools'); cannot install cmake;3.22.1"
+          }
+          Write-Host "Installing cmake;3.22.1 using $sdkmanager"
+          # boring-sys 5.6.1 builds BoringSSL with cmake and resolves it from the SDK path.
+          # Without this step the bridge crate fails with "is `cmake` not installed?" whenever
+          # the V8 source cache misses, so the failure looks intermittent but is deterministic.
+          "y`ny`ny`ny`ny`n" | & $sdkmanager "cmake;3.22.1"
+          if (-not (Test-Path -LiteralPath $cmake)) {
+            throw "cmake 3.22.1 was not installed at $cmake"
+          }
+          Write-Host "cmake 3.22.1 installed at $cmake"
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
