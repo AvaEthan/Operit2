@@ -39,11 +39,15 @@ pub const VERBOSE_LEVEL_6: i32 = 6;
 const TOOLPKG_LOG_TAG: &str = "ToolPkg";
 
 /// Size cap for one log file; crossing it evicts the oldest records.
-const LOG_FILE_MAX_BYTES: i64 = 8 * 1024 * 1024;
+///
+/// Sized for post-hoc diagnosis of intermittent stalls. An active session rotated
+/// three 8 MiB files in one hour, which discarded the very window an investigation
+/// needed; a few hundred megabytes of logs is a cheap price for retaining it.
+const LOG_FILE_MAX_BYTES: i64 = 32 * 1024 * 1024;
 /// Newest bytes kept after one log file eviction pass.
-const LOG_FILE_KEEP_BYTES: i64 = 4 * 1024 * 1024;
+const LOG_FILE_KEEP_BYTES: i64 = 16 * 1024 * 1024;
 /// Archive generations retained beside the live log (`.1` newest … `.N` oldest).
-const LOG_ARCHIVE_GENERATIONS: usize = 3;
+const LOG_ARCHIVE_GENERATIONS: usize = 15;
 /// Cap for the in-memory entry history.
 const MAX_MEMORY_ENTRIES: usize = 4096;
 /// Entries kept after one in-memory eviction pass.
