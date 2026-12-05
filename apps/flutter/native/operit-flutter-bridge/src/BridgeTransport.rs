@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot, watch, Mutex};
 
 const COMMAND_CAPACITY: usize = 64;
 const PUSH_CAPACITY: usize = 16;
-pub(crate) const WATCH_BATCH_CAPACITY: usize = 64;
+pub(crate) const WATCH_BATCH_CAPACITY: usize = 1;
 
 type Reply = oneshot::Sender<Result<Option<String>, CoreLinkError>>;
 pub(crate) type StreamReply = oneshot::Receiver<Result<Option<String>, CoreLinkError>>;
