@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "toolpkg_id": "com.operit.todo_list",
+  "version": "0.1.0",
+  "api_version": "2.0.0",
+  "main": "dist/main.js",
+  "display_name": {
+    "zh": "待办清单",
+    "en": "Todo List",
+    "default": "Todo List"
+  },
+  "description": {
+    "zh": "记录并管理待办事项：添加、勾选完成、删除，数据保存在插件自己的空间数据库。",
+    "en": "Track and manage todo items: add, check off, delete; data is stored in the plugin's own space database.",
+    "default": "Track and manage todo items with persistent storage."
+  },
+  "enabled_by_default": true,
+  "installation_scope": "space",
+  "subpackages": [],
+  "resources": [],
+  "workflow_templates": [],
+  "workspace_templates": []
+}
