@@ -1,0 +1,168 @@
+name: Host Compile Check
+
+# Cheap cross-platform compile verification for the native host crates.
+#
+# The per-platform release workflows build, sign and package apps, so they need
+# Flutter, signing keys, GTK/GStreamer/WebKitGTK, tsc and a display. A host-crate
+# change only needs the Rust compiler, so this workflow installs nothing beyond
+# the toolchain and runs `cargo check` on one host crate per job.
+#
+# It intentionally does not replace the release workflows: it verifies that host
+# code compiles on each target, not that an app packages.
+
+on:
+  workflow_dispatch:
+    inputs:
+      hosts:
+        description: "Comma-separated host crates to check"
+        required: false
+        default: "linux,windows,apple,android"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check-linux:
+    if: ${{ contains(inputs.hosts, 'linux') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            libclang-dev \
+            nasm \
+            pkg-config
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: host-check-linux-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: host-check-linux-
+
+      - name: Check Linux host
+        working-directory: hosts/linux
+        run: cargo check --all-targets
+
+  check-windows:
+    if: ${{ contains(inputs.hosts, 'windows') }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Windows host build tools
+        run: |
+          choco install llvm --no-progress --limit-output --yes
+          python tools/build_scripts/prepare_tls_toolchain.py
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: host-check-windows-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: host-check-windows-
+
+      - name: Check Windows host
+        working-directory: hosts/windows
+        run: cargo check --all-targets
+
+  check-apple:
+    if: ${{ contains(inputs.hosts, 'apple') }}
+    runs-on: macos-14
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Apple host build tools
+        run: brew install nasm
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: host-check-apple-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: host-check-apple-
+
+      - name: Check Apple host
+        working-directory: hosts/apple
+        run: cargo check --all-targets
+
+  check-android:
+    if: ${{ contains(inputs.hosts, 'android') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Android host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            libclang-dev \
+            nasm \
+            pkg-config
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: host-check-android-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: host-check-android-
+
+      - name: Check Android host
+        working-directory: hosts/android
+        run: cargo check --all-targets
