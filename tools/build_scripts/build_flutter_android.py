@@ -68,6 +68,24 @@ def configure_android_flutter_sdk(flutter: str) -> None:
     write_properties(ANDROID_LOCAL_PROPERTIES, local)
 
 
+# pub get with retries: hosted git deps (gitee.com/openharmony-sig) reset
+# connections from US runners intermittently (CI 47703936678/47706120338 both
+# died on `curl 56 Recv failure` mid-clone). Deterministic failures still burn
+# all attempts and fail the build; transient resets get 4 tries with backoff.
+def pub_get_with_retry(enforce_lockfile: bool, attempts: int = 4) -> None:
+    import time
+    for attempt in range(1, attempts + 1):
+        try:
+            flutter_pub_get(enforce_lockfile=enforce_lockfile)
+            return
+        except Exception as error:
+            if attempt == attempts:
+                raise
+            delay = 20 * attempt
+            print(f"pub get attempt {attempt}/{attempts} failed ({error}); retrying in {delay}s", flush=True)
+            time.sleep(delay)
+
+
 # Reads the Android release keystore path from signing properties.
 def android_release_store_file(signing: dict[str, str], signing_properties: Path) -> Path:
     key = "RELEASE_STORE_FILE"
@@ -232,7 +250,7 @@ def main() -> int:
     require_command("cargo")
     if not args.skip_proxy_generation:
         generate_dart_proxy_artifacts()
-    flutter_pub_get(enforce_lockfile=args.enforce_lockfile)
+    pub_get_with_retry(enforce_lockfile=args.enforce_lockfile)
     # Omit `--no-pub` on purpose: this build rewrites GeneratedPluginRegistrant.java
     # for release mode, dropping dev-only plugins (integration_test) that
     # `flutter pub get` leaves in. Gradle excludes dev-dependency modules from release
