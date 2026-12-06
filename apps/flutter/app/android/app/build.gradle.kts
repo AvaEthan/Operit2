@@ -194,11 +194,11 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Empty keeps Impeller's automatic backend selection (including its
-        // driver blacklist); set the operitImpellerBackend Gradle property to
-        // "vulkan" or "opengles" to force one.
+        // Default "vulkan": mt6983 (Dimensity 9000) Mali GLES driver SIGSEGVs on
+        // the raster thread (tombstones 25-31, libGLES_mali.so). Override with the
+        // operitImpellerBackend Gradle property ("opengles" or "" for autoselect).
         manifestPlaceholders["operitImpellerBackend"] =
-            providers.gradleProperty("operitImpellerBackend").orNull ?: ""
+            providers.gradleProperty("operitImpellerBackend").orNull ?: "vulkan"
     }
 
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())

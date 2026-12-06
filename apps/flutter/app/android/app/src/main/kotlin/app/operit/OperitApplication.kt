@@ -39,6 +39,10 @@ class OperitApplication : Application() {
         if (isCrashProcess) return
         if (isMaintenanceProcess) return
 
+        // Capture why previous processes died before any other startup work can crash.
+        Thread { AndroidProcessExitInfo.recordRecentExits(applicationContext) }
+            .apply { name = "exit-info-capture" }.start()
+
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             Log.e("OperitApplication", "Unhandled Android exception on ${thread.name}", error)
             try {
