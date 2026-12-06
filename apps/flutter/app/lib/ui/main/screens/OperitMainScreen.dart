@@ -10,6 +10,7 @@ import 'package:desktop_widgets/desktop_widgets.dart';
 import '../../window/DesktopWindowChrome.dart';
 import '../design/SoftwareDesignCatalog.dart';
 
+import '../../../core/application/PluginHotReload.dart';
 import '../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../common/contributions/ChatSidebarTabHost.dart'
     show ChatSidebarPreparation, ChatSidebarPreparationScope;
@@ -93,6 +94,9 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
   bool _requestedInitialToolPkgNavigationRefresh = false;
   StreamSubscription<void>? _toolPkgCatalogChangeSubscription;
   StreamSubscription<int>? _coreCatalogRevisionSubscription;
+  /// Fingerprint of the last toolpkg catalog actually applied to plugin sessions.
+  String? _lastToolPkgSessionFingerprint;
+  int _lastToolPkgSessionReloadMs = 0;
   int _backPressedTime = 0;
 
   /// Initializes navigation services and drawer data subscriptions.
@@ -402,6 +406,8 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
   }
 
   Future<void> _refreshToolPkgNavigationModel() async {
+    final previousFingerprint =
+        _lastToolPkgSessionFingerprint ?? _toolPkgSessionFingerprint();
     final useEnglish = _useEnglishForToolPkgText(context);
     final packageManager = _clients.application.packageManager();
     final results = await Future.wait<Object>(<Future<Object>>[
@@ -425,6 +431,73 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
       );
       AppRouteDiscoveryGateway.install(() => _navigationModel.routes);
       _synchronizeSidebarDock();
+    });
+    _applyToolPkgSessionChanges(previousFingerprint);
+  }
+
+  /// Fingerprints the plugin-owned route surface; settings/skill/MCP catalog
+  /// mutations leave it unchanged and must not tear down live plugin sessions.
+  String _toolPkgSessionFingerprint() {
+    final routes = _toolPkgUiRoutes
+        .map((r) => '${r.containerPackageName}|${r.uiModuleId}|${r.routeId}|${r.keepAlive}')
+        .toList()
+      ..sort();
+    final entries = _toolPkgNavigationEntries
+        .map((e) => '${e.containerPackageName}|${e.entryId}|${e.surface}|${e.routeId}')
+        .toList()
+      ..sort();
+    return '${routes.join(';')}#${entries.join(';')}';
+  }
+
+  /// Reloads plugin sessions only when the plugin surface really changed
+  /// (R1/R2/R3: fingerprint diff + debounce + shared applied fingerprint),
+  /// then retires routes that a disable/remove just erased (R4).
+  void _applyToolPkgSessionChanges(String previousFingerprint) {
+    final fingerprint = _toolPkgSessionFingerprint();
+    if (fingerprint != previousFingerprint) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - _lastToolPkgSessionReloadMs >= 2000) {
+        _lastToolPkgSessionReloadMs = now;
+        _lastToolPkgSessionFingerprint = fingerprint;
+        PluginHotReload.revision.value += 1;
+      } else {
+        // Coalesce bursts: one deferred reload carries the newest fingerprint.
+        Future<void>.delayed(const Duration(milliseconds: 2000), () {
+          if (!mounted) return;
+          _retireErasedRoutes();
+          if (_toolPkgSessionFingerprint() == _lastToolPkgSessionFingerprint) return;
+          _lastToolPkgSessionReloadMs = DateTime.now().millisecondsSinceEpoch;
+          _lastToolPkgSessionFingerprint = _toolPkgSessionFingerprint();
+          PluginHotReload.revision.value += 1;
+        });
+        return;
+      }
+    }
+    _lastToolPkgSessionFingerprint = fingerprint;
+    _retireErasedRoutes();
+  }
+
+  /// A plugin disabled while its page is current (or stacked) erases its
+  /// routes; without this the next build throws StateError('Unknown routeId').
+  /// Runs post-frame so router mutation never lands inside build/setState.
+  void _retireErasedRoutes() {
+    // Runs on every refresh: the fingerprint may be unchanged while the
+    // router still points at an erased route (deferred-reload path).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final routes = _navigationModel.routesById;
+      final current = _routerState.currentEntry;
+      final currentErased = !routes.containsKey(current.routeId);
+      final stackErased = _routerState.backStack
+          .any((entry) => !routes.containsKey(entry.routeId));
+      if (!currentErased && !stackErased) return;
+      debugPrint(
+        'OperitMainScreen: retiring erased plugin routes '
+        '(current=${current.routeId} currentErased=$currentErased '
+        'stackErased=$stackErased) -> initial entry',
+      );
+      _isNavigatingBack = false;
+      _moveRouter(() => _routerState.resetTo(AppRouteCatalog.initialEntry()));
     });
   }
 
@@ -778,7 +851,7 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
             .where((entry) => entry.surface == NavigationSurface.appBar)
             .toList(growable: false);
         final currentRouteTitle =
-            _navigationModel.routesById[currentRouteEntry.routeId]!.title ??
+            _navigationModel.routesById[currentRouteEntry.routeId]?.title ??
             currentScreen.title ??
             '';
         final screenSize = MediaQuery.sizeOf(context);

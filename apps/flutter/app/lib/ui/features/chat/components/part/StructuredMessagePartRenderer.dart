@@ -231,7 +231,7 @@ String _structuredPartMarkup(core_proxy.MessagePart part) {
       _writeProtocolAttributes(markup, part.attributes);
       markup
         ..write('>')
-        ..write(part.content)
+        ..write(_escapeToolResultBody(part.content))
         ..write('</tool_result>');
       break;
     case core_proxy.MessagePartKind.status:
@@ -269,4 +269,21 @@ String _escapeProtocolAttribute(String value) {
       .replaceAll('"', '&quot;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
+}
+
+/// Escapes tool-result body text so embedded literal tags cannot break the
+/// XML-like node boundary (grep/read results routinely contain <tool_result>,
+/// </tool>, etc. from source fixtures). `>` stays literal to keep ordinary
+/// text readable; the render side unescapes &lt;/&amp; back to raw text.
+String _escapeToolResultBody(String value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+}
+
+/// Reverses [_escapeToolResultBody] for display; unknown entities pass through.
+String _unescapeToolResultBody(String value) {
+  return value
+      .replaceAll('&lt;', '<')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&gt;', '>');
 }

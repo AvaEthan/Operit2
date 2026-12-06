@@ -90,6 +90,8 @@ class _AiMessageComposableState extends State<AiMessageComposable> {
     ).themePreferenceSnapshot;
     final nodeGrouper = ThinkToolsXmlNodeGrouper(
       showThinkingProcess: themePreferenceSnapshot.showThinkingProcess,
+      messageTimestamp: widget.message.timestamp,
+      messageCompletedAt: widget.message.completedAt,
     );
     final aiTextColor =
         _optionalColor(themePreferenceSnapshot.bubbleAiTextColor) ??

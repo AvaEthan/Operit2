@@ -92,7 +92,12 @@ class AppRouteCatalog {
   ) {
     final routeSpec = model.routesById[entry.routeId];
     if (routeSpec == null) {
-      throw StateError('Unknown routeId: ${entry.routeId}');
+      // A catalog refresh can erase a plugin route between frames. Fall back
+      // to the initial screen instead of crashing build; the main screen
+      // retires the stale router entry post-frame.
+      debugPrint('AppRouteCatalog: unknown routeId ${entry.routeId}, '
+          'falling back to initial screen');
+      return ScreenRouteRegistry.screenFromEntry(initialEntry());
     }
     if (routeSpec.runtime == RouteRuntime.native) {
       return ScreenRouteRegistry.screenFromEntry(entry);

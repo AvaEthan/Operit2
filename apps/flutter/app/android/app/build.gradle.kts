@@ -231,10 +231,12 @@ android {
 
         release {
             signingConfig = signingConfigs.getByName("release")
-            // Self-use experiment: keep every release optimization (Rust release profile,
-            // Dart AOT, release signing) while allowing run-as and downgrade installs.
-            // Opt-in only; default false leaves every existing build untouched.
-            isDebuggable = providers.gradleProperty("operitDebuggableRelease").orNull == "true"
+            // G9 (2072): a true isDebuggable makes the Flutter Gradle plugin classify
+            // the release variant as a debug build and emit app-arm64-v8a-debug.apk,
+            // which breaks flutter build apk output discovery. run-as is instead
+            // achieved by patching the packaged APK manifest (--make-debuggable in
+            // build_flutter_android.py) and re-signing it, so the release-class APK
+            // name and signature chain stay intact.
             proguardFiles("proguard-rules.pro")
             if (operitExternalRuntime) {
                 proguardFiles(operitModuleAndroid.file("proguard-rules.pro"))

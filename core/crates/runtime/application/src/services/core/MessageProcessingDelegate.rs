@@ -2452,6 +2452,11 @@ impl MessageProcessingDelegate {
                                 persistStreamingSnapshot(&snapshot);
                             })
                             .await;
+                        ChainLogger::info(
+                            RECEIVE_CHAIN,
+                            "completion.stream.drained",
+                            &[("chatId", completionChatId.clone()), ("turnId", completionTurnId.to_string())],
+                        );
                         workspaceToolHookCleanupGuard.registration.close();
                         if !completionMessageProcessingDelegate
                             .lock()
@@ -2465,11 +2470,21 @@ impl MessageProcessingDelegate {
                             .expect("revision tracker mutex poisoned")
                             .current_content()
                             .to_owned();
+                        ChainLogger::info(
+                            RECEIVE_CHAIN,
+                            "completion.presentation.before",
+                            &[("chatId", completionChatId.clone()), ("turnId", completionTurnId.to_string())],
+                        );
                         let presentation = completionPresentationSession.lock().expect("presentation session mutex poisoned").take();
                         let presentationError = match presentation {
                             Some(session) => session.finish(finalContent.clone()).await.err(),
                             None => None,
                         };
+                        ChainLogger::info(
+                            RECEIVE_CHAIN,
+                            "completion.presentation.after",
+                            &[("chatId", completionChatId.clone()), ("turnId", completionTurnId.to_string())],
+                        );
                         if !completionMessageProcessingDelegate.lock().expect("worker message processing delegate mutex poisoned")
                             .isCurrentChatTurn(&completionChatId, completionTurnId) { return; }
                         let mut workerService = workerService;
@@ -2518,6 +2533,11 @@ impl MessageProcessingDelegate {
                                 .expect("worker message processing delegate mutex poisoned")
                                 .toolPkgHandler.clone();
                             if let Some(handler) = &transformHandler {
+                                ChainLogger::info(
+                                    RECEIVE_CHAIN,
+                                    "completion.transform.before",
+                                    &[("chatId", completionChatId.clone()), ("turnId", completionTurnId.to_string())],
+                                );
                                 finalMessage = match ToolPkgMessageTransformBridge::transform(
                                     handler, &completionChatId, finalMessage, "before_persist", 0, false,
                                 ).await {
@@ -2653,6 +2673,11 @@ impl MessageProcessingDelegate {
                                 );
                                 return;
                             }
+                            ChainLogger::info(
+                                MESSAGE_STORE_CHAIN,
+                                "completion.commit.after",
+                                &[("chatId", completionChatId.clone()), ("turnId", completionTurnId.to_string())],
+                            );
                             completionMessageProcessingDelegate.lock()
                                 .expect("worker message processing delegate mutex poisoned")
                                 .recordCommittedAssistant(&completionChatId, completionTurnId, &completedMessage, 0);

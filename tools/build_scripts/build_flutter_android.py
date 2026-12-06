@@ -2,10 +2,14 @@
 from app_build_options import add_app_build_options, apply_app_build_options, flutter_build_options
 
 import argparse
+import hashlib
 import os
+import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from android_native_pages import verify_apk
 from common import (
@@ -26,7 +30,8 @@ from common import (
 )
 
 
-def ensure_android_signing() -> None:
+# Configures Gradle signing and returns the certificate of the selected release key.
+def ensure_android_signing() -> str:
     signing_properties = RELEASE_DIR / "secrets" / "android-signing.properties"
     if not signing_properties.exists():
         raise RuntimeError(f"Android signing properties not found: {signing_properties}")
@@ -43,6 +48,16 @@ def ensure_android_signing() -> None:
             raise RuntimeError(f"Android signing property missing from {signing_properties}: {key}")
         local[key] = signing[key]
     write_properties(ANDROID_LOCAL_PROPERTIES, local)
+    certificate = subprocess.run(
+        [
+            require_command("keytool"), "-exportcert", "-keystore", local["RELEASE_STORE_FILE"],
+            "-alias", signing["RELEASE_KEY_ALIAS"], "-storepass:env", "OPERIT_KEYTOOL_STORE_PASSWORD",
+        ],
+        env={**os.environ, "OPERIT_KEYTOOL_STORE_PASSWORD": signing["RELEASE_STORE_PASSWORD"]},
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    return hashlib.sha256(certificate).hexdigest()
 
 
 # Configures Android Gradle to use the project Flutter SDK selected by FVM.
@@ -70,11 +85,23 @@ def android_release_store_file(signing: dict[str, str], signing_properties: Path
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build the Operit2 Android Flutter app.")
     parser.add_argument("--build-name")
+    parser.add_argument("--application-id", default=None, help="Override the Android applicationId for isolated test builds")
     parser.add_argument("--build-number")
-    parser.add_argument("--application-id")
     parser.add_argument("--enforce-lockfile", action="store_true")
     parser.add_argument("--skip-proxy-generation", action="store_true")
     parser.add_argument("--skip-signing", action="store_true")
+    parser.add_argument(
+        "--make-debuggable",
+        action="store_true",
+        help="Patch the release APK manifest to android:debuggable=true and re-sign "
+        "(G9: run-as for app.operit.test; flutter --release keeps a release-class APK).",
+    )
+    parser.add_argument(
+        "--foreground-chain-tags",
+        default=None,
+        help="Comma-separated chain tags whose events must also be duplicated to the "
+        "shared foreground marker log when the app is backgrounded (stuck-generating probe).",
+    )
     parser.add_argument(
         "--impeller-backend",
         choices=["vulkan", "opengles"],
@@ -112,6 +139,56 @@ def verify_android_runtime_assets(apk_path: Path, abi: str) -> None:
         )
 
 
+# Verifies the sole signing certificate of the final APK and its embedded companion.
+def verify_android_release_signatures(apk_path: Path, expected_signer: str) -> None:
+    import traceback
+    traceback.print_stack()  # G9-DEBUG: which call site failed (pre-patch vs post-resign)
+    print(f"G9-DEBUG: verify {apk_path.name} expected={expected_signer}", flush=True)
+    sdk = read_properties(ANDROID_LOCAL_PROPERTIES).get("sdk.dir")
+    if not sdk:
+        raise RuntimeError("Android SDK path is required to verify release APK signatures")
+    tool = "apksigner.bat" if os.name == "nt" else "apksigner"
+    signers = sorted(
+        Path(sdk).glob(f"build-tools/*/{tool}"),
+        key=lambda path: tuple(map(int, re.findall(r"\d+", path.parent.name))),
+    )
+    if not signers:
+        raise RuntimeError(f"Android SDK Build Tools with {tool} not found in {sdk}")
+    with TemporaryDirectory(prefix="operit-apk-signatures-") as directory:
+        companion = Path(directory) / "operit-accessibility.apk"
+        with zipfile.ZipFile(apk_path) as archive:
+            companion.write_bytes(archive.read("assets/companions/operit-accessibility.apk"))
+        for apk in (apk_path, companion):
+            result = subprocess.run(
+                [str(signers[-1]), "verify", "--print-certs", str(apk)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode:
+                raise RuntimeError(f"Invalid Android APK signature in {apk.name}: {result.stderr.strip()}")
+            certificates = re.findall(
+                r"^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$", result.stdout, re.M,
+            )
+            if certificates != [expected_signer]:
+                print(f"G9-DEBUG: {apk.name} actual={certificates}", flush=True)
+                raise RuntimeError(f"Android APK signing certificate does not match the configured release key: {apk.name}")
+
+
+# G9: flips android:debuggable=true in the built APK manifest and re-signs it.
+def patch_apk_debuggable(apk_path: Path) -> None:
+    from android_native_pages import apk_patch_manifest_debuggable
+    apk_patch_manifest_debuggable(apk_path)
+    print(f"G9: patched android:debuggable=true and re-signed {apk_path}", flush=True)
+
+
+# stuck-generating probe: writes which chain tags to mirror to the foreground marker log.
+def patch_foreground_chain_tags(tags: str) -> None:
+    marker = RELEASE_DIR / "dist" / "foreground-chain-tags.txt"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(tags, encoding="utf-8")
+    print(f"probe: foreground chain tags -> {marker}", flush=True)
+
+
 # Publishes the APK with the shared full release version in its filename.
 def publish_android_apk(apk_path: Path, dist_dir: Path) -> Path:
     destination = dist_dir / release_asset_name("app", "android", "arm64-v8a", "apk")
@@ -125,8 +202,7 @@ def main() -> int:
     args = parse_args()
     apply_app_build_options(args)
     prepare_plugin_assets(flutter_assets=True)
-    if not args.skip_signing:
-        ensure_android_signing()
+    expected_signer = None if args.skip_signing else ensure_android_signing()
     flutter = flutter_command()
     configure_android_flutter_sdk(flutter)
     require_command("cargo")
@@ -147,9 +223,13 @@ def main() -> int:
         "android-arm64",
         "--android-project-arg=operitRuntime=app",
     ]
-    command.extend(flutter_build_options(args))
     if args.application_id:
         command.append(f"--android-project-arg=operitApplicationId={args.application_id}")
+    # G9: ORG_GRADLE_PROJECT_* env did not reach the release variant on CI
+    # (2070 APK lacked DEBUGGABLE). Pass the opt-in explicitly like applicationId.
+    if os.environ.get("ORG_GRADLE_PROJECT_operitDebuggableRelease") == "true":
+        command.append("--android-project-arg=operitDebuggableRelease=true")
+    command.extend(flutter_build_options(args))
     if args.build_name:
         command.extend(["--build-name", args.build_name])
     if args.build_number:
@@ -165,6 +245,13 @@ def main() -> int:
     apk_path = apk_dir / "app-arm64-v8a-release.apk"
     verify_android_runtime_assets(apk_path, "arm64-v8a")
     verify_apk(apk_path)
+    if expected_signer is not None:
+        verify_android_release_signatures(apk_path, expected_signer)
+    if args.make_debuggable:
+        patch_apk_debuggable(apk_path)
+        verify_android_release_signatures(apk_path, expected_signer)
+    if args.foreground_chain_tags:
+        patch_foreground_chain_tags(args.foreground_chain_tags)
     publish_android_apk(apk_path, args.dist_dir)
     return 0
 
