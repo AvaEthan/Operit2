@@ -14,7 +14,7 @@ use operit_model::MessagePartCodec::MessagePartCodec;
 use operit_model::MessagePartEntity::MessagePartEntity;
 
 /// Current SQLite schema version expected by the runtime.
-pub const DATABASE_VERSION: i32 = 33;
+pub const DATABASE_VERSION: i32 = 34;
 
 #[derive(Debug, Error)]
 /// Error surface for opening and migrating the application database.
@@ -189,6 +189,7 @@ impl AppDatabase {
             30 => MIGRATION_30_31(self)?,
             31 => MIGRATION_31_32(self)?,
             32 => MIGRATION_32_33(self)?,
+            33 => MIGRATION_33_34(self)?,
             version => {
                 return Err(AppDatabaseError::MissingMigration {
                     from: version,
@@ -1495,6 +1496,19 @@ fn MIGRATION_32_33(database: &AppDatabase) -> Result<(), SqliteStoreError> {
         "ALTER TABLE usage_request_records ADD COLUMN reportedUsage TEXT")?;
     database.store.transaction(|transaction| {
         transaction.execute("PRAGMA user_version = 33", sqliteParams![])?;
+        Ok(())
+    })
+}
+
+/// Reconciles databases stamped 33 by divergent builds: some shipped the usage-report column,
+/// others used version 33 for unrelated storage changes. Detects structure instead of trusting
+/// the stamp so either lineage converges without rewriting existing records.
+fn MIGRATION_33_34(database: &AppDatabase) -> Result<(), SqliteStoreError> {
+    addColumnIfMissing(database.store(), "usage_request_records", "reportedUsage",
+        "ALTER TABLE usage_request_records ADD COLUMN reportedUsage TEXT")?;
+    createUsageResetTable(database.store())?;
+    database.store.transaction(|transaction| {
+        transaction.execute("PRAGMA user_version = 34", sqliteParams![])?;
         Ok(())
     })
 }
