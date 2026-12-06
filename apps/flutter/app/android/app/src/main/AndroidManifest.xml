@@ -204,9 +204,12 @@
         <meta-data
             android:name="io.flutter.embedding.android.ImpellerBackend"
             android:value="${operitImpellerBackend}" />
+        <!-- Disabled: the operit.15 Android Vulkan partial repaint computes wrong
+             damage rects around hybrid composition changes (tearing / stale frames,
+             masked by screen recording). Full repaints match operit.9.2 behavior. -->
         <meta-data
             android:name="io.flutter.embedding.android.EnablePartialRepaint"
-            android:value="true" />
+            android:value="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
