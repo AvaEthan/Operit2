@@ -11,6 +11,7 @@ $items = @(
     @{
         Name = "busybox-1.38.0"
         Url = "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
+        MirrorUrl = "https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2"
         Archive = "busybox-1.38.0.tar.bz2"
         Sha256 = "34F9EA6FF8636F2C9241153B9114EEFA9E65674A45318AE1EF95BB5F31C53BB2"
         Extracted = "busybox-1.38.0"
@@ -25,6 +26,7 @@ $items = @(
     @{
         Name = "talloc-2.4.3"
         Url = "https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz"
+        MirrorUrl = "https://download.samba.org/pub/talloc/talloc-2.4.3.tar.gz"
         Archive = "talloc-2.4.3.tar.gz"
         Sha256 = "DC46C40B9F46BB34DD97FE41F548B0E8B247B77A918576733C528E83ABD854DD"
         Extracted = "talloc-2.4.3"
@@ -39,10 +41,45 @@ $items = @(
     }
 )
 
+# Retries each candidate URL twice and falls back to the buildroot mirror before failing.
+# Upstream hosts (busybox.net / samba.org) intermittently time out from CI runners; a single
+# Invoke-WebRequest without retry turned those transients into whole-job failures.
+function Get-SourceArchive {
+    param($Item, [string]$Destination)
+    $candidates = @($Item.Url)
+    if ($Item.MirrorUrl) { $candidates += $Item.MirrorUrl }
+    $lastError = $null
+    foreach ($url in $candidates) {
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            try {
+                Write-Host "Downloading $($Item.Name) from $url (attempt $attempt)"
+                Invoke-WebRequest -Uri $url -OutFile $Destination -TimeoutSec 120
+                return
+            } catch {
+                $lastError = $_
+                Write-Warning "Download failed from ${url}: $($_.Exception.Message)"
+                if (Test-Path $Destination) { Remove-Item -LiteralPath $Destination -Force }
+                Start-Sleep -Seconds 3
+            }
+        }
+    }
+    throw "All download sources failed for $($Item.Archive): $($lastError.Exception.Message)"
+}
+
 foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
-    Write-Host "Downloading $($item.Name)"
-    Invoke-WebRequest -Uri $item.Url -OutFile $archivePath
+
+    # Reuse an already-verified archive so reruns skip flaky downloads entirely.
+    $reuse = $false
+    if (Test-Path $archivePath) {
+        $existingSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
+        $reuse = ($existingSha256 -eq $item.Sha256)
+    }
+    if (-not $reuse) {
+        Get-SourceArchive -Item $item -Destination $archivePath
+    } else {
+        Write-Host "Reusing verified $($item.Name)"
+    }
 
     $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
     if ($actualSha256 -ne $item.Sha256) {
