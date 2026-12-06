@@ -231,6 +231,10 @@ android {
 
         release {
             signingConfig = signingConfigs.getByName("release")
+            // Self-use experiment: keep every release optimization (Rust release profile,
+            // Dart AOT, release signing) while allowing run-as and downgrade installs.
+            // Opt-in only; default false leaves every existing build untouched.
+            isDebuggable = providers.gradleProperty("operitDebuggableRelease").orNull == "true"
             proguardFiles("proguard-rules.pro")
             if (operitExternalRuntime) {
                 proguardFiles(operitModuleAndroid.file("proguard-rules.pro"))
