@@ -166,12 +166,36 @@ def verify_android_release_signatures(apk_path: Path, expected_signer: str) -> N
             )
             if result.returncode:
                 raise RuntimeError(f"Invalid Android APK signature in {apk.name}: {result.stderr.strip()}")
-            certificates = re.findall(
-                r"^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$", result.stdout, re.M,
-            )
-            if certificates != [expected_signer]:
-                print(f"G9-DEBUG: {apk.name} actual={certificates}", flush=True)
+            certificates = parse_apksigner_cert_digests(result.stdout)
+            print(f"G9-DEBUG: {apk.name} signer tool={signers[-1]} certs={certificates}", flush=True)
+            if set(certificates) != {expected_signer.lower()}:
+                # G9-DEBUG: dump the raw tool output so format drift is diagnosable from CI logs.
+                print(f"G9-DEBUG: {apk.name} raw stdout={result.stdout!r}", flush=True)
+                print(f"G9-DEBUG: {apk.name} raw stderr={result.stderr!r}", flush=True)
                 raise RuntimeError(f"Android APK signing certificate does not match the configured release key: {apk.name}")
+
+
+# Parses `apksigner verify --print-certs` certificate fingerprints across tool
+# output formats: legacy "Signer #N [in lineage] certificate SHA-256 digest: …"
+# and per-scheme "V2/V3/V3.1/V3.2 Signer [(minSdkVersion=…, maxSdkVersion=…)]
+# certificate SHA-256 digest: …" emitted by newer build-tools. Only certificate
+# lines are matched (public-key / SourceStamp digests are excluded by the
+# literal "certificate SHA-256 digest:" marker). The same certificate printed
+# once per signing scheme dedupes via set() at the call site; a genuinely
+# different signer certificate still fails verification.
+_APKSIGNER_CERT_LINE = re.compile(
+    r"^(?:Signer(?:\s+#\d+(?:\s+in\s+lineage)?)?|V[\d.]+\s+Signer(?::|\b))"
+    r"(?:\s*\([^)]*\))?:?\s+certificate\s+SHA-256\s+digest:\s*([0-9a-fA-F]{64})\s*$"
+)
+
+
+def parse_apksigner_cert_digests(output: str) -> list[str]:
+    digests = []
+    for line in output.splitlines():
+        match = _APKSIGNER_CERT_LINE.match(line.strip())
+        if match:
+            digests.append(match.group(1).lower())
+    return digests
 
 
 # G9: flips android:debuggable=true in the built APK manifest and re-signs it.
