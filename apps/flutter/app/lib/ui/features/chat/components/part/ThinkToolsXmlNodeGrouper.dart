@@ -22,11 +22,18 @@ class ThinkToolsXmlNodeGrouper extends MarkdownNodeGrouper {
     required this.showThinkingProcess,
     this.forceExpandGroups = false,
     this.defaultCompletedDuration,
+    this.messageTimestamp,
+    this.messageCompletedAt,
   });
 
   final bool showThinkingProcess;
   final bool forceExpandGroups;
   final Duration? defaultCompletedDuration;
+
+  /// Real message clock (epoch ms). Lets the group timer survive UI rebuilds:
+  /// elapsed is derived from message timestamps, not a fresh Stopwatch.
+  final int? messageTimestamp;
+  final int? messageCompletedAt;
 
   @override
   bool operator ==(Object other) {
@@ -34,7 +41,9 @@ class ThinkToolsXmlNodeGrouper extends MarkdownNodeGrouper {
         other is ThinkToolsXmlNodeGrouper &&
             other.showThinkingProcess == showThinkingProcess &&
             other.forceExpandGroups == forceExpandGroups &&
-            other.defaultCompletedDuration == defaultCompletedDuration;
+            other.defaultCompletedDuration == defaultCompletedDuration &&
+            other.messageTimestamp == messageTimestamp &&
+            other.messageCompletedAt == messageCompletedAt;
   }
 
   @override
@@ -43,6 +52,8 @@ class ThinkToolsXmlNodeGrouper extends MarkdownNodeGrouper {
       showThinkingProcess,
       forceExpandGroups,
       defaultCompletedDuration,
+      messageTimestamp,
+      messageCompletedAt,
     );
   }
 
@@ -148,6 +159,8 @@ class ThinkToolsXmlNodeGrouper extends MarkdownNodeGrouper {
       xmlStreamResolver: xmlStreamResolver,
       forceExpandGroups: forceExpandGroups,
       defaultCompletedDuration: defaultCompletedDuration,
+      messageTimestamp: messageTimestamp,
+      messageCompletedAt: messageCompletedAt,
     );
   }
 }
@@ -165,6 +178,8 @@ class _ThinkToolsXmlGroup extends StatefulWidget {
     required this.xmlStreamResolver,
     required this.forceExpandGroups,
     this.defaultCompletedDuration,
+    this.messageTimestamp,
+    this.messageCompletedAt,
   });
 
   final MarkdownGroupItem group;
@@ -177,6 +192,8 @@ class _ThinkToolsXmlGroup extends StatefulWidget {
   final Stream<String>? Function(int index) xmlStreamResolver;
   final bool forceExpandGroups;
   final Duration? defaultCompletedDuration;
+  final int? messageTimestamp;
+  final int? messageCompletedAt;
 
   @override
   State<_ThinkToolsXmlGroup> createState() => _ThinkToolsXmlGroupState();
@@ -201,6 +218,20 @@ class _ThinkToolsXmlGroupState extends State<_ThinkToolsXmlGroup> {
   Timer? _tickerTimer;
   Duration? _completedDuration;
   bool _wasStreaming = false;
+
+  /// Real elapsed time anchored to the message clock. A fresh widget state
+  /// (list rebuild / scroll recycle / renderer identity change) must not reset
+  /// the visible timer to zero — derive it from message timestamps instead.
+  Duration? _realElapsed() {
+    final start = widget.messageTimestamp;
+    if (start == null || start <= 0) return null;
+    final end = (widget.messageCompletedAt != null &&
+            widget.messageCompletedAt! > 0)
+        ? widget.messageCompletedAt!
+        : DateTime.now().millisecondsSinceEpoch;
+    if (end <= start) return null;
+    return Duration(milliseconds: end - start);
+  }
 
   void _recordCompletedDuration() {
     if (_stopwatch.isRunning) {
@@ -354,7 +385,9 @@ class _ThinkToolsXmlGroupState extends State<_ThinkToolsXmlGroup> {
       if (!_stopwatch.isRunning) {
         _stopwatch.start();
         _tickerTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-          _elapsedSeconds.value = _stopwatch.elapsed.inSeconds;
+          // Just a repaint tick; the displayed value derives from the real
+          // message clock in buildDynamicTitle, so rebuilds cannot reset it.
+          _elapsedSeconds.value++;
         });
       }
       _wasStreaming = true;
@@ -386,14 +419,15 @@ class _ThinkToolsXmlGroupState extends State<_ThinkToolsXmlGroup> {
           : counts.join(' · ');
 
       if (isExecutionActive) {
-        final elapsed = _stopwatch.elapsed.inSeconds;
-        final timeSuffix = elapsed > 0
-            ? ' (${formatExecutionDuration(_stopwatch.elapsed)})'
+        final elapsed = _realElapsed() ?? _stopwatch.elapsed;
+        final timeSuffix = elapsed.inSeconds > 0
+            ? ' (${formatExecutionDuration(elapsed)})'
             : '';
         return '${l10n.toolGroupExecuting}$timeSuffix · $countsSummary';
       }
 
       final measuredDuration =
+          _realElapsed() ??
           _completedDuration ??
           _measuredGroupDurations['${widget.rendererId}-${widget.group.stableKey}'] ??
           widget.defaultCompletedDuration;

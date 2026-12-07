@@ -54,11 +54,13 @@ pub(crate) struct RuntimeTaskQueue {
 
 struct Admission {
     class: ExecutionClass,
+    name: String,
     factory: HostRuntimeAsyncTask,
 }
 
 struct PooledEntry {
     class: ExecutionClass,
+    name: String,
     future: Option<HostRuntimePooledTask>,
     queued: bool,
     wake: Arc<PooledWake>,
@@ -103,6 +105,29 @@ impl ExecutorState {
                 .iter()
                 .map(|worker| worker.active)
                 .sum::<usize>()
+    }
+
+    /// Names the current occupants so an exhausted admission reports the leak, not the victim.
+    fn occupancyTop(&self, limit: usize) -> String {
+        use std::collections::BTreeMap;
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for task in &self.pending {
+            *counts.entry(task.name.as_str()).or_insert(0) += 1;
+        }
+        for task in self.delayed.values() {
+            *counts.entry(task.name.as_str()).or_insert(0) += 1;
+        }
+        for entry in self.pooled.values() {
+            *counts.entry(entry.name.as_str()).or_insert(0) += 1;
+        }
+        let mut ranked: Vec<_> = counts.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1));
+        ranked
+            .iter()
+            .take(limit)
+            .map(|(name, count)| format!("{name}={count}"))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Finds a reusable worker while preserving the class of its live affine futures.
@@ -223,15 +248,25 @@ impl RuntimeTaskQueue {
     }
 
     /// Admits one affine factory without waiting for a worker or its result.
-    pub(crate) fn send(&self, factory: HostRuntimeAsyncTask) -> Result<(), ()> {
-        self.sendMany(vec![factory])
+    pub(crate) fn send(&self, name: &str, factory: HostRuntimeAsyncTask) -> Result<(), ()> {
+        self.sendMany(name, vec![factory])
     }
 
     /// Admits a complete pipeline atomically, including its service capacity reservation.
-    pub(crate) fn sendMany(&self, factories: Vec<HostRuntimeAsyncTask>) -> Result<(), ()> {
+    pub(crate) fn sendMany(&self, name: &str, factories: Vec<HostRuntimeAsyncTask>) -> Result<(), ()> {
         let shared = &self.owner.shared;
         let mut state = shared.state.lock().expect("Host executor state");
         if factories.len() > TASK_CAPACITY.saturating_sub(state.occupied()) {
+            if operit_host_api::hostLogSinkInstalled() {
+                operit_host_api::logHostError(
+                    "HostTaskLife",
+                    &format!(
+                        "admission_rejected name={name} occupied={} capacity={TASK_CAPACITY} top: {}",
+                        state.occupied(),
+                        state.occupancyTop(20),
+                    ),
+                );
+            }
             return Err(());
         }
         if self.class == ExecutionClass::Service {
@@ -254,6 +289,7 @@ impl RuntimeTaskQueue {
             .pending
             .extend(factories.into_iter().map(|factory| Admission {
                 class: self.class,
+                name: name.into(),
                 factory,
             }));
         drop(state);
@@ -271,6 +307,16 @@ impl RuntimeTaskQueue {
         let shared = &self.owner.shared;
         let mut state = shared.state.lock().expect("Host executor state");
         if state.occupied() == TASK_CAPACITY {
+            if operit_host_api::hostLogSinkInstalled() {
+                operit_host_api::logHostError(
+                    "HostTaskLife",
+                    &format!(
+                        "admission_rejected name={name} occupied={} capacity={TASK_CAPACITY} top: {}",
+                        state.occupied(),
+                        state.occupancyTop(20),
+                    ),
+                );
+            }
             return Err(HostError::new(format!(
                 "Host timer admission capacity exhausted: {name}"
             )));
@@ -283,6 +329,7 @@ impl RuntimeTaskQueue {
             id,
             Admission {
                 class: self.class,
+                name: name.into(),
                 factory,
             },
         );
@@ -318,6 +365,14 @@ impl RuntimeTaskQueue {
         let shared = &self.owner.shared;
         let mut state = shared.state.lock().expect("Host executor state");
         if 1 + usize::from(opening.is_some()) > TASK_CAPACITY.saturating_sub(state.occupied()) {
+            operit_host_api::logHostError(
+                "HostTaskLife",
+                &format!(
+                    "admission_rejected name={name} occupied={} capacity={TASK_CAPACITY} top: {}",
+                    state.occupied(),
+                    state.occupancyTop(20),
+                ),
+            );
             return Err(HostError::new(format!(
                 "Host executor admission capacity exhausted: {name}"
             )));
@@ -334,6 +389,7 @@ impl RuntimeTaskQueue {
             id,
             PooledEntry {
                 class: self.class,
+                name: name.into(),
                 future: Some(future),
                 queued: true,
                 wake,
@@ -343,6 +399,7 @@ impl RuntimeTaskQueue {
         if let Some(factory) = opening {
             state.pending.push_back(Admission {
                 class: self.class,
+                name: format!("{name} phase=open"),
                 factory,
             });
         }
@@ -831,7 +888,7 @@ mod tests {
             let sent = sent.clone();
             queue
                 .forClass(class)
-                .send(Box::new(move || {
+                .send("test-task", Box::new(move || {
                     Box::pin(async move {
                         sent.send(std::thread::current().id()).unwrap();
                     })
@@ -850,7 +907,7 @@ mod tests {
         let (release, wait) = tokio::sync::oneshot::channel();
         let (sent, received) = mpsc::channel();
         queue
-            .send(Box::new(move || {
+            .send("test-task", Box::new(move || {
                 Box::pin(async move {
                     let value = Rc::new(std::thread::current().id());
                     sent.send(*value).unwrap();
@@ -894,7 +951,7 @@ mod tests {
         });
         let (sent, received) = mpsc::channel();
         queue
-            .send(Box::new(move || {
+            .send("test-task", Box::new(move || {
                 Box::pin(async move {
                     sent.send(()).unwrap();
                 })
@@ -912,7 +969,7 @@ mod tests {
                 .sendDelayed("reserved-timer", 60_000, Box::new(|| Box::pin(async {})))
                 .unwrap();
         }
-        assert!(queue.send(Box::new(|| Box::pin(async {}))).is_err());
+        assert!(queue.send("test-task", Box::new(|| Box::pin(async {}))).is_err());
         let state = queue.owner.shared.state.lock().unwrap();
         assert!(state.workers.is_empty());
         assert_eq!(state.occupied(), TASK_CAPACITY);
@@ -929,7 +986,7 @@ mod tests {
             releases.push(release);
             let entered = entered.clone();
             queue
-                .send(Box::new(move || {
+                .send("test-task", Box::new(move || {
                     Box::pin(async move {
                         entered.send(()).unwrap();
                         wait.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -944,7 +1001,7 @@ mod tests {
         for _ in 0..128 {
             let sent = sent.clone();
             queue
-                .send(Box::new(move || {
+                .send("test-task", Box::new(move || {
                     Box::pin(async move {
                         sent.send(()).unwrap();
                     })
@@ -981,7 +1038,7 @@ mod tests {
                 let entered = entered.clone();
                 queue
                     .forClass(class)
-                    .send(Box::new(move || {
+                    .send("test-task", Box::new(move || {
                         Box::pin(async move {
                             entered.send(()).unwrap();
                             let _ = wait.recv_timeout(Duration::from_secs(10));
@@ -1002,7 +1059,7 @@ mod tests {
             let sent = sent.clone();
             queue
                 .forClass(class)
-                .send(Box::new(move || {
+                .send("test-task", Box::new(move || {
                     Box::pin(async move {
                         tokio::time::sleep(Duration::from_millis(1)).await;
                         sent.send(()).unwrap();
@@ -1089,7 +1146,7 @@ mod tests {
             received.recv_timeout(Duration::from_secs(5)).unwrap();
         }
         assert!(queue
-            .send(Box::new(|| panic!("rejected factory started")))
+            .send("test-task", Box::new(|| panic!("rejected factory started")))
             .is_err());
         assert!(queue
             .schedulePooled(
@@ -1100,7 +1157,7 @@ mod tests {
             .is_err());
         drop(releases);
         until(|| queue.owner.shared.state.lock().unwrap().occupied() == 0);
-        queue.send(Box::new(|| Box::pin(async {}))).unwrap();
+        queue.send("test-task", Box::new(|| Box::pin(async {}))).unwrap();
     }
 
     /// A movable continuation can escape its original worker after that owner enters a blocking poll.
@@ -1110,7 +1167,7 @@ mod tests {
         let (firstEntered, firstReady) = mpsc::channel();
         let (releaseFirst, firstWait) = mpsc::channel();
         queue
-            .send(Box::new(move || {
+            .send("test-task", Box::new(move || {
                 Box::pin(async move {
                     firstEntered.send(()).unwrap();
                     let _ = firstWait.recv_timeout(Duration::from_secs(5));
@@ -1123,7 +1180,7 @@ mod tests {
         let (blocked, blockedReady) = mpsc::channel();
         let (releaseSecond, secondWait) = mpsc::channel();
         queue
-            .send(Box::new(move || {
+            .send("test-task", Box::new(move || {
                 Box::pin(async move {
                     armed.send(()).unwrap();
                     resumed.await.unwrap();
@@ -1162,7 +1219,7 @@ mod tests {
         let queue = executor(1, 10, Some(1));
         let (sent, received) = mpsc::channel();
         queue
-            .send(Box::new(move || {
+            .send("test-task", Box::new(move || {
                 Box::pin(async move {
                     tokio::task::spawn_local(async move {
                         let local = Rc::new(42);

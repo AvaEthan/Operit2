@@ -11,6 +11,9 @@ use std::{
 
 const ANR_THRESHOLD_MS: u64 = 2_000;
 const SAMPLE_INTERVAL_MS: u64 = 100;
+const INVENTORY_INTERVAL_MS: u64 = 60_000;
+const LONG_LIVED_MS: u64 = 60_000;
+const TOP_LONG_LIVED: usize = 20;
 
 struct ActivePoll {
     started: u64,
@@ -20,10 +23,22 @@ struct ActivePoll {
 
 struct TaskProgress {
     name: String,
+    born: u64,
+    polls: std::sync::atomic::AtomicU64,
     active: Mutex<Option<ActivePoll>>,
 }
 
 impl TaskProgress {
+    /// Publishes the full lifecycle end so leaked residents are visible without reproduction.
+    fn reportEnd(&self) {
+        let age = monotonicMillis().saturating_sub(self.born);
+        trace(&format!(
+            "task_end name={} ageMs={age} polls={}",
+            self.name,
+            self.polls.load(std::sync::atomic::Ordering::Relaxed),
+        ));
+    }
+
     /// Publishes an executing poll without retaining a lock while application code runs.
     fn enter(self: &Arc<Self>) -> PollGuard {
         *self.active.lock().expect("task poll monitor mutex") = Some(ActivePoll {
@@ -70,6 +85,16 @@ impl Drop for PollGuard {
 pub(crate) struct MonitoredFuture<F: Future<Output = ()> + ?Sized> {
     source: Pin<Box<F>>,
     progress: Arc<TaskProgress>,
+    ended: bool,
+}
+
+impl<F: Future<Output = ()> + ?Sized> Drop for MonitoredFuture<F> {
+    /// Ends the lifecycle exactly once, including cancellation before the first poll.
+    fn drop(&mut self) {
+        if !self.ended {
+            self.progress.reportEnd();
+        }
+    }
 }
 
 impl<F: Future<Output = ()> + ?Sized> Future for MonitoredFuture<F> {
@@ -78,8 +103,14 @@ impl<F: Future<Output = ()> + ?Sized> Future for MonitoredFuture<F> {
     /// Times exactly one executor poll, including the task factory's synchronous work.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
+        this.progress.polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let _guard = this.progress.enter();
-        this.source.as_mut().poll(cx)
+        let outcome = this.source.as_mut().poll(cx);
+        if matches!(outcome, Poll::Ready(())) && !this.ended {
+            this.ended = true;
+            this.progress.reportEnd();
+        }
+        outcome
     }
 }
 
@@ -99,6 +130,7 @@ fn registry() -> HostResult<&'static Arc<Mutex<Vec<Weak<TaskProgress>>>>> {
             let registry: Registry = Arc::new(Mutex::new(Vec::new()));
             let observed = registry.clone();
             crate::runtime_task_scheduler::scheduleObserver(async move {
+                let mut last_inventory = 0u64;
                 loop {
                     let tasks = {
                         let mut entries = observed.lock().expect("task monitor registry mutex");
@@ -107,10 +139,14 @@ fn registry() -> HostResult<&'static Arc<Mutex<Vec<Weak<TaskProgress>>>>> {
                         tasks
                     };
                     let now = monotonicMillis();
-                    for task in tasks {
+                    for task in &tasks {
                         if let Some(message) = task.sample(now, false) {
                             operit_host_api::logHostError("HostRuntimeANR", &message);
                         }
+                    }
+                    if now.saturating_sub(last_inventory) >= INVENTORY_INTERVAL_MS {
+                        last_inventory = now;
+                        reportInventory(&tasks, now);
                     }
                     crate::NativeHostRuntimeTaskSchedulerHost
                         .waitForHostRuntimeDelay(SAMPLE_INTERVAL_MS)
@@ -125,6 +161,38 @@ fn registry() -> HostResult<&'static Arc<Mutex<Vec<Weak<TaskProgress>>>>> {
         .map_err(|error| HostError::new(format!("start task ANR monitor failed: {error}")))
 }
 
+/// Aggregates live registrations by name so leaked residents surface without reproduction.
+fn reportInventory(tasks: &[Arc<TaskProgress>], now: u64) {
+    use std::collections::BTreeMap;
+    let mut counts: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+    for task in tasks {
+        let entry = counts.entry(task.name.as_str()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 = entry.1.max(now.saturating_sub(task.born));
+    }
+    let mut ranked: Vec<_> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    let summary: Vec<String> = ranked
+        .iter()
+        .map(|(name, (count, max_age))| format!("{name}={count}/maxAgeMs={max_age}"))
+        .collect();
+    trace(&format!("task_inventory total={} {}", tasks.len(), summary.join(" ")));
+    let mut long_lived: Vec<&Arc<TaskProgress>> = tasks
+        .iter()
+        .filter(|task| now.saturating_sub(task.born) >= LONG_LIVED_MS)
+        .collect();
+    long_lived.sort_by_key(|task| task.born);
+    for task in long_lived.iter().take(TOP_LONG_LIVED) {
+        trace(&format!(
+            "task_resident name={} ageMs={} polls={} executing={}",
+            task.name,
+            now.saturating_sub(task.born),
+            task.polls.load(std::sync::atomic::Ordering::Relaxed),
+            task.active.lock().map(|a| a.is_some()).unwrap_or(false),
+        ));
+    }
+}
+
 /// Registers a named task without moving its thread-affine future between executors.
 pub(crate) fn monitorTask(
     name: &str,
@@ -135,6 +203,7 @@ pub(crate) fn monitorTask(
         Box::pin(MonitoredFuture {
             source: Box::pin(async move { task().await }),
             progress,
+            ended: false,
         })
     }))
 }
@@ -147,6 +216,7 @@ pub(crate) fn monitorFuture<F: Future<Output = ()> + ?Sized>(
     Ok(Box::pin(MonitoredFuture {
         source,
         progress: register(name)?,
+        ended: false,
     }))
 }
 
@@ -154,13 +224,23 @@ pub(crate) fn monitorFuture<F: Future<Output = ()> + ?Sized>(
 fn register(name: &str) -> HostResult<Arc<TaskProgress>> {
     let progress = Arc::new(TaskProgress {
         name: name.into(),
+        born: monotonicMillis(),
+        polls: std::sync::atomic::AtomicU64::new(0),
         active: Mutex::new(None),
     });
+    trace(&format!("task_start name={} bornMs={}", progress.name, progress.born));
     registry()?
         .lock()
         .expect("task monitor registry mutex")
         .push(Arc::downgrade(&progress));
     Ok(progress)
+}
+
+/// Writes lifecycle diagnostics only when a host log sink exists (unit tests run without one).
+fn trace(message: &str) {
+    if operit_host_api::hostLogSinkInstalled() {
+        operit_host_api::logHostError("HostTaskLife", message);
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +251,8 @@ mod tests {
     fn executing(started: u64) -> TaskProgress {
         TaskProgress {
             name: "test-watch".into(),
+            born: 0,
+            polls: std::sync::atomic::AtomicU64::new(0),
             active: Mutex::new(Some(ActivePoll {
                 started,
                 thread: std::thread::current().id(),

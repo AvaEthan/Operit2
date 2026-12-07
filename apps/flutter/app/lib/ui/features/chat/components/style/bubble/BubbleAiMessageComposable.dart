@@ -157,6 +157,8 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
     final nodeGrouper = ThinkToolsXmlNodeGrouper(
       showThinkingProcess: showThinkingProcess,
       forceExpandGroups: widget.expandThinkToolsGroups,
+      messageTimestamp: widget.message.timestamp,
+      messageCompletedAt: widget.message.completedAt,
     );
     final effectiveBubbleImageStyle = widget.bubbleImageStyle;
     final bubbleShape = widget.bubbleRoundedCornersEnabled

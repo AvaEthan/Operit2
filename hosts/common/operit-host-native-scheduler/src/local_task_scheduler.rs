@@ -84,7 +84,7 @@ impl HostRuntimeTaskSchedulerHost for LocalHostRuntimeTaskSchedulerHost {
         task: HostRuntimeAsyncTask,
     ) -> HostResult<()> {
         self.tasks
-            .send(crate::task_poll_monitor::monitorTask(name, task)?)
+            .send(name, crate::task_poll_monitor::monitorTask(name, task)?)
             .map_err(|_| HostError::new(format!("Host async queue is closed or full: {name}")))
     }
 
@@ -95,7 +95,7 @@ impl HostRuntimeTaskSchedulerHost for LocalHostRuntimeTaskSchedulerHost {
         task: HostRuntimeAsyncTask,
     ) -> HostResult<()> {
         self.blocking
-            .send(crate::task_poll_monitor::monitorTask(name, task)?)
+            .send(name, crate::task_poll_monitor::monitorTask(name, task)?)
             .map_err(|_| HostError::new(format!("Host blocking queue is closed or full: {name}")))
     }
 

@@ -39,7 +39,7 @@ fn runtimeTaskQueue(class: ExecutionClass) -> HostResult<RuntimeTaskQueue> {
 /// Adds diagnostics and asynchronously admits one task to the common Host queue.
 fn schedule(class: ExecutionClass, name: &str, task: HostRuntimeAsyncTask) -> HostResult<()> {
     runtimeTaskQueue(class)?
-        .send(crate::task_poll_monitor::monitorTask(name, task)?)
+        .send(name, crate::task_poll_monitor::monitorTask(name, task)?)
         .map_err(|_| HostError::new(format!("Host task admission capacity exhausted: {name}")))
 }
 
@@ -142,7 +142,7 @@ impl NativeHostRuntimeTaskSchedulerHost {
             })
             .collect();
         runtimeTaskQueue(ExecutionClass::Service)?
-            .sendMany(tasks)
+            .sendMany(name, tasks)
             .map_err(|_| {
                 HostError::new(format!("Host service admission capacity exhausted: {name}"))
             })
@@ -835,7 +835,7 @@ mod admission_tests {
         for _ in 0..2 {
             let started = started.clone();
             let released = released.clone();
-            pool.send(Box::new(move || {
+            pool.send("test-released", Box::new(move || {
                 Box::pin(async move {
                     let _released = Released(released);
                     started.send(()).unwrap();
