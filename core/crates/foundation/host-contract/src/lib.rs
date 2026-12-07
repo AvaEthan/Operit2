@@ -74,6 +74,15 @@ pub fn setHostLogSink(sink: HostLogSink) {
     *holder.write().expect("host log sink lock poisoned") = Some(sink);
 }
 
+/// Reports whether a process-wide host log sink is installed (diagnostics must not require one).
+pub fn hostLogSinkInstalled() -> bool {
+    HOST_LOG_SINK
+        .get_or_init(|| RwLock::new(None))
+        .read()
+        .map(|holder| holder.is_some())
+        .unwrap_or(false)
+}
+
 /// Writes a host error message through the installed host log sink.
 pub fn logHostError(tag: &str, message: &str) {
     let sink = HOST_LOG_SINK
