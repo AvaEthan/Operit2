@@ -792,6 +792,11 @@ impl StructuredToolCallBridge {
             if let Some(default) = &param.default {
                 property.insert("default".to_string(), json!(default));
             }
+            if let Some(Value::Object(extra)) = &param.schema {
+                for (key, value) in extra {
+                    property.insert(key.clone(), value.clone());
+                }
+            }
             properties.insert(param.name.clone(), Value::Object(property));
             if param.required {
                 required.push(Value::String(param.name.clone()));

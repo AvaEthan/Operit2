@@ -18,6 +18,9 @@ pub struct ToolParameterSchema {
     pub required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// Optional full JSON Schema override merged over type/description by builders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -784,6 +787,7 @@ fn param(
         description: description.to_string(),
         required,
         default: default.map(ToOwned::to_owned),
+        schema: None,
     }
 }
 

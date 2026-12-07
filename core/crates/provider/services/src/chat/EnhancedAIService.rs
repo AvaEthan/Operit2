@@ -1386,8 +1386,47 @@ impl EnhancedAIService {
             .filter(|tool| registered_tool_names.contains(&tool.name))
             .map(systemToolPromptToModelToolPrompt)
             .collect::<Vec<_>>();
-        available_tools.push(buildPackageProxyToolPrompt());
+        let package_param_schemas = self.collectPackageProxyParamSchemas();
+        available_tools.push(buildPackageProxyToolPrompt(&package_param_schemas));
         available_tools
+    }
+
+    /// Collects per-tool parameter schemas from enabled packages so package_proxy's
+    /// `params` object advertises concrete properties. Some upstream models emit an
+    /// empty object for schema-less nested objects; explicit properties prevent that.
+    fn collectPackageProxyParamSchemas(&self) -> Vec<(String, Vec<(String, String, String, bool)>)> {
+        let package_manager = self.tool_handler.getOrCreatePackageManager();
+        let guard = package_manager
+            .lock()
+            .expect("package manager mutex poisoned");
+        let mut result = Vec::new();
+        for package_name in guard.getEnabledPackageNames() {
+            if guard.isToolPkgContainer(&package_name) {
+                continue;
+            }
+            let Some(tool_package) = guard.getEffectivePackageTools(&package_name) else {
+                continue;
+            };
+            for tool in &tool_package.tools {
+                if tool.advice {
+                    continue;
+                }
+                let params = tool
+                    .parameters
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.name.clone(),
+                            p.parameter_type.clone(),
+                            p.description.resolve(false),
+                            p.required,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                result.push((format!("{}:{}", package_name, tool.name), params));
+            }
+        }
+        result
     }
 
     /// Composes the same tool surface for estimates and execution, while keeping prepared text tool-free.
@@ -3568,33 +3607,76 @@ fn resolveToolDisplayName(tool: &RuntimeAITool) -> String {
 }
 
 #[allow(non_snake_case)]
-fn buildPackageProxyToolPrompt() -> ToolPrompt {
+fn buildPackageProxyToolPrompt(
+    package_param_schemas: &[(String, Vec<(String, String, String, bool)>)],
+) -> ToolPrompt {
+    // Merge every enabled package tool's parameter names into `params.properties`.
+    // A schema-less nested object makes some upstream models emit `{}` unconditionally;
+    // concrete properties (even a permissive union) keep them filling real arguments.
+    let mut param_properties = serde_json::Map::new();
+    let mut param_doc_lines: Vec<String> = Vec::new();
+    for (tool_full_name, params) in package_param_schemas {
+        let required_names: Vec<&str> = params
+            .iter()
+            .filter(|(_, _, _, required)| *required)
+            .map(|(name, _, _, _)| name.as_str())
+            .collect();
+        if !required_names.is_empty() {
+            param_doc_lines.push(format!("{} requires: {}", tool_full_name, required_names.join(", ")));
+        }
+        for (name, value_type, description, _required) in params {
+            param_properties
+                .entry(name.clone())
+                .or_insert_with(|| {
+                    json!({
+                        "type": normalizePackageParamType(value_type),
+                        "description": description,
+                    })
+                });
+        }
+    }
+    let params_description = if param_doc_lines.is_empty() {
+        "JSON object of parameters to forward to the target tool. Include every required parameter of the target tool.".to_string()
+    } else {
+        format!(
+            "JSON object of parameters to forward to the target tool. Include every required parameter of the target tool. {}",
+            param_doc_lines.join("; ")
+        )
+    };
+    let params_schema = json!({
+        "type": "object",
+        "description": params_description,
+        "properties": param_properties,
+        "additionalProperties": true,
+    });
+    let parameters_json = {
+        let mut root = serde_json::Map::new();
+        root.insert("type".to_string(), json!("object"));
+        let mut properties = serde_json::Map::new();
+        properties.insert(
+            "tool_name".to_string(),
+            json!({
+                "type": "string",
+                "description": "Target tool name from an activated package (for example: packageName:toolName)",
+            }),
+        );
+        properties.insert("params".to_string(), params_schema.clone());
+        properties.insert(
+            "timeout_ms".to_string(),
+            json!({
+                "type": "integer",
+                "description": "Foreground wait from 0 to 20000 milliseconds, default 20000. Expiry keeps the execution running; 0 returns immediately.",
+                "default": "20000",
+            }),
+        );
+        root.insert("properties".to_string(), Value::Object(properties));
+        root.insert("required".to_string(), json!(["tool_name", "params"]));
+        Value::Object(root).to_string()
+    };
     ToolPrompt {
         name: "package_proxy".to_string(),
         description: "Execute an activated package tool and wait up to 20 seconds. Completed calls return business results directly. Running work returns execution_id. Use package_wait to wait for completion. Read extra output pages only if needed.".to_string(),
-        parameters: buildToolParametersJson(&[
-            crate::chat::config::SystemToolPrompts::ToolParameterSchema {
-                name: "tool_name".to_string(),
-                value_type: "string".to_string(),
-                description:
-                    "Target tool name from an activated package (for example: packageName:toolName)"
-                        .to_string(),
-                required: true,
-                default: None,
-            },
-            crate::chat::config::SystemToolPrompts::ToolParameterSchema {
-                name: "params".to_string(),
-                value_type: "object".to_string(),
-                description: "JSON object of parameters to forward to the target tool".to_string(),
-                required: true,
-                default: None,
-            },
-            crate::chat::config::SystemToolPrompts::ToolParameterSchema {
-                name: "timeout_ms".to_string(), value_type: "integer".to_string(),
-                description: "Foreground wait from 0 to 20000 milliseconds, default 20000. Expiry keeps the execution running; 0 returns immediately.".to_string(),
-                required: false, default: Some("20000".to_string()),
-            },
-        ]),
+        parameters: parameters_json,
         parametersStructured: Some(vec![
             ToolParameterSchema {
                 name: "tool_name".to_string(),
@@ -3604,22 +3686,37 @@ fn buildPackageProxyToolPrompt() -> ToolPrompt {
                         .to_string(),
                 required: true,
                 default: None,
+                schema: None,
             },
             ToolParameterSchema {
                 name: "params".to_string(),
                 r#type: "object".to_string(),
-                description: "JSON object of parameters to forward to the target tool".to_string(),
+                description: params_description,
                 required: true,
                 default: None,
+                schema: Some(params_schema),
             },
             ToolParameterSchema {
                 name: "timeout_ms".to_string(), r#type: "integer".to_string(),
                 description: "Foreground wait from 0 to 20000 milliseconds, default 20000; expiry keeps execution running.".to_string(),
                 required: false, default: Some("20000".to_string()),
+                schema: None,
             },
         ]),
         details: String::new(),
         notes: String::new(),
+    }
+}
+
+/// Maps package manifest parameter types onto JSON Schema types.
+fn normalizePackageParamType(value_type: &str) -> &'static str {
+    match value_type.trim().to_ascii_lowercase().as_str() {
+        "integer" | "int" | "long" => "integer",
+        "number" | "float" | "double" => "number",
+        "boolean" | "bool" => "boolean",
+        "object" | "json" | "map" => "object",
+        "array" | "list" => "array",
+        _ => "string",
     }
 }
 
@@ -3639,6 +3736,7 @@ fn systemToolPromptToModelToolPrompt(
                     description: parameter.description,
                     required: parameter.required,
                     default: parameter.default,
+                    schema: parameter.schema,
                 })
                 .collect(),
         ),
@@ -4836,13 +4934,57 @@ mod package_proxy_json_tests {
 
     #[test]
     fn package_proxy_advertises_json_objects_in_both_schema_representations() {
-        let prompt = buildPackageProxyToolPrompt();
+        let prompt = buildPackageProxyToolPrompt(&[]);
         let schema: serde_json::Value = serde_json::from_str(&prompt.parameters).unwrap();
         assert_eq!(schema["properties"]["params"]["type"], "object");
         let parameter = prompt.parametersStructured.unwrap().into_iter().find(|p| p.name == "params").unwrap();
         assert_eq!(parameter.r#type, "object");
         assert!(parameter.description.contains("JSON"));
         assert!(!parameter.description.contains("YAML"));
+    }
+
+    /// A schema-less nested object makes some upstream models emit `{}`; the merged
+    /// properties union must advertise every enabled tool's parameter names.
+    #[test]
+    fn package_proxy_params_advertise_enabled_tool_properties() {
+        let schemas = vec![
+            (
+                "super_admin:terminal".to_string(),
+                vec![
+                    ("command".to_string(), "string".to_string(), "命令".to_string(), true),
+                    ("profileId".to_string(), "string".to_string(), "配置".to_string(), false),
+                ],
+            ),
+            (
+                "network_test:http_get".to_string(),
+                vec![("url".to_string(), "string".to_string(), "URL".to_string(), true)],
+            ),
+        ];
+        let prompt = buildPackageProxyToolPrompt(&schemas);
+        let schema: serde_json::Value = serde_json::from_str(&prompt.parameters).unwrap();
+        let params = &schema["properties"]["params"];
+        assert_eq!(params["type"], "object");
+        assert_eq!(params["additionalProperties"], true);
+        assert_eq!(params["properties"]["command"]["type"], "string");
+        assert_eq!(params["properties"]["url"]["type"], "string");
+        assert_eq!(params["properties"]["profileId"]["type"], "string");
+        let description = params["description"].as_str().unwrap();
+        assert!(description.contains("super_admin:terminal requires: command"));
+        assert!(description.contains("network_test:http_get requires: url"));
+        let structured = prompt.parametersStructured.unwrap();
+        let params_structured = structured.into_iter().find(|p| p.name == "params").unwrap();
+        assert!(params_structured.description.contains("super_admin:terminal requires: command"));
+    }
+
+    /// Without enabled packages the params object stays permissive but still carries
+    /// an explicit properties map and additionalProperties, never a bare empty schema.
+    #[test]
+    fn package_proxy_params_without_packages_stay_permissive() {
+        let prompt = buildPackageProxyToolPrompt(&[]);
+        let schema: serde_json::Value = serde_json::from_str(&prompt.parameters).unwrap();
+        let params = &schema["properties"]["params"];
+        assert_eq!(params["additionalProperties"], true);
+        assert!(params["properties"].is_object());
     }
 }
 

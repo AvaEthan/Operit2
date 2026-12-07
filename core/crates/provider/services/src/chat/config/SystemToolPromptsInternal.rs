@@ -2627,5 +2627,6 @@ fn param(
         description: description.to_string(),
         required,
         default,
+        schema: None,
     }
 }

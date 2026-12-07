@@ -1429,6 +1429,7 @@ fn providerParameterToModel(
         description: parameter.description,
         required: parameter.required,
         default: parameter.default,
+        schema: parameter.schema,
     }
 }
 
