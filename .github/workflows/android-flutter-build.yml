@@ -2,9 +2,11 @@ name: Android Flutter Build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/package-proxy-params-schema]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-runtime:
@@ -207,7 +209,20 @@ jobs:
           )
           $missing = $required | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) }
           if ($missing.Count -gt 0) {
-            throw "Missing required GitHub Actions secrets: $($missing -join ', ')"
+            Write-Host "Signing secrets missing ($($missing -join ', ')); falling back to the debug keystore."
+            $debugKeystore = Join-Path $env:ANDROID_USER_HOME "debug.keystore"
+            if (-not (Test-Path -LiteralPath $debugKeystore)) { $debugKeystore = Join-Path $env:USERPROFILE ".android\debug.keystore" }
+            if (-not (Test-Path -LiteralPath $debugKeystore)) { throw "debug.keystore not found" }
+            $secretsDir = "tools/release/secrets"
+            New-Item -ItemType Directory -Force -Path $secretsDir | Out-Null
+            Copy-Item -LiteralPath $debugKeystore -Destination (Join-Path $secretsDir "operit2-release.keystore") -Force
+            @"
+RELEASE_STORE_FILE=operit2-release.keystore
+RELEASE_STORE_PASSWORD=android
+RELEASE_KEY_ALIAS=androiddebugkey
+RELEASE_KEY_PASSWORD=android
+"@ | Set-Content -Path (Join-Path $secretsDir "android-signing.properties") -Encoding utf8
+            exit 0
           }
           $secretsDir = "tools/release/secrets"
           New-Item -ItemType Directory -Force -Path $secretsDir | Out-Null
@@ -255,3 +270,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Upload to prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-latest
+          name: 测试包
+          prerelease: true
+          generate_release_notes: false
+          files: tools/release/dist/operit2-app-android-arm64-v8a-*.apk
