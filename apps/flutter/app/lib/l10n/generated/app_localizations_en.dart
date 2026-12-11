@@ -2663,7 +2663,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsModelClaudeCacheDescription =>
       'Sets a 1-hour TTL on explicit cache breakpoints; when off, the default TTL applies.';
 
-
   @override
   String get settingsModelSummaryThresholdDescription =>
       'Summarize when the context fills to this share. 0 turns summaries off.';
@@ -5605,7 +5604,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get workspaceUnboundProjectHint =>
-      'Create documents, images and small scripts right away. For project development, create or select a workspace, then mount a local project folder.';
+      'Create documents, images and small scripts right away. For projects, create a non-shared internal workspace, or select an existing workspace and mount a project folder.';
 
   @override
   String get workspaceMountFolder => 'Mount folder';
@@ -9000,26 +8999,42 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get workspaceCopyAll => 'Copy all text';
+  String get snapshotImportSelectAll => 'Import all';
 
   @override
-  String get workspaceShareFile => 'Share file';
+  String get snapshotImportPreferences => 'Preferences and themes';
 
   @override
-  String get speechVoiceInputAutomatic => 'Automatically stop voice input';
+  String get snapshotImportCharacters => 'Characters, prompts and memories';
 
   @override
-  String get speechVoiceInputSilenceTime => 'Silence timeout';
+  String get snapshotImportSelectionHelp =>
+      'Select the sections to migrate. Errors are skipped and reported when processing finishes. Historical attachments may be unavailable without resource files; configure models separately if you omit model settings.';
+
+  @override
+  String get snapshotImportResult => 'Import results';
+
+  @override
+  String get snapshotImportProcessed => 'Processed';
+
+  @override
+  String get snapshotImportIssues =>
+      'Issues and skipped content (please review the details)';
+
+  @override
+  String get speechVoiceInputPauseTitle => 'Voice input pause allowance';
+
+  @override
+  String get speechVoiceInputPauseDescription => 'Recording ends after a pause longer than this; the leftmost notch keeps stopping manual.';
+
+  @override
+  String get speechVoiceInputSilenceTime => 'Pause allowance';
+
+  @override
+  String get speechVoiceInputManual => 'Manual';
 
   @override
   String speechVoiceInputSeconds(int seconds) => '$seconds s';
-
-  @override
-  String get speechVoiceInputModeDescription =>
-      'When you stop speaking, recording ends automatically after the selected time. You can also stop it anytime.';
-
-  @override
-  String get speechVoiceInputCaptureLimit => 'Applies to the next recording. Both modes keep the 2-minute safety limit; recognized text returns to the draft without sending.';
 
   @override
   String speechVoiceInputSaveFailed(String error) => 'Could not save voice input settings: $error';

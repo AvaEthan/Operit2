@@ -1397,7 +1397,7 @@
   "settingsToolsMcpStartupTimeout": "MCP startup timeout",
   "settingsToolsMcpStartupTimeoutSeconds": "Wait seconds",
   "settingsToolsToolPkgPreHookTimeout": "ToolPkg pre-hook timeout",
-  "settingsToolsToolPkgPreHookDescription": "Each plugin's tool-call interception hooks share {seconds} seconds.",
+  "settingsToolsToolPkgPreHookDescription": "One ToolPkg pre-hook chain has {seconds} seconds in total.",
   "@settingsToolsToolPkgPreHookDescription": {
     "placeholders": {
       "seconds": {
@@ -1405,7 +1405,7 @@
       }
     }
   },
-  "settingsToolsToolPkgPreHookTimeoutSeconds": "Per-plugin seconds",
+  "settingsToolsToolPkgPreHookTimeoutSeconds": "Total seconds",
   "settingsWorkspaceCurrentDesign": "Current workspace structure",
   "settingsWorkspaceCurrentDesignDescription": "Workspaces are bound to chats. Terminal sessions and browser sessions are global sessions shown flat inside the workspace.",
   "settingsWorkspaceOpenChat": "Return to chat workspace",
@@ -2950,7 +2950,7 @@
   "chatFileDownloadMountTitle": "Mounted projects stay on their source device",
   "chatFileDownloadMountBody": "External project folders, dependencies and build outputs are not copied with the chat.",
   "chatFileDownloadEstimateHint": "Based on the file metadata received so far; actual size may change. You can read the chat now and reopen it to download later.",
-  "workspaceUnboundProjectHint": "Create documents, images and small scripts right away. For project development, create or select a workspace, then mount a local project folder.",
+  "workspaceUnboundProjectHint": "Create documents, images and small scripts right away. For projects, create a non-shared internal workspace, or select an existing workspace and mount a project folder.",
   "workspaceMountFolder": "Mount folder",
   "workspaceUnmountFolder": "Unmount folder",
   "workspaceKeepOneFolder": "Keep at least one folder",
@@ -4591,13 +4591,18 @@
   "@extensionDependencyInstalledVersion": {"placeholders": {"version": {"type": "String"}}},
   "extensionDependencyDescriptionWithVersions": "{description} {versions}",
   "@extensionDependencyDescriptionWithVersions": {"placeholders": {"description": {"type": "String"}, "versions": {"type": "String"}}},
-  "workspaceCopyAll": "Copy all text",
-  "workspaceShareFile": "Share file",
-  "speechVoiceInputAutomatic": "Automatically stop voice input",
-  "speechVoiceInputSilenceTime": "Silence timeout",
+  "snapshotImportSelectAll": "Import all",
+  "snapshotImportPreferences": "Preferences and themes",
+  "snapshotImportCharacters": "Characters, prompts and memories",
+  "snapshotImportSelectionHelp": "Select the sections to migrate. Errors are skipped and reported when processing finishes. Historical attachments may be unavailable without resource files; configure models separately if you omit model settings.",
+  "snapshotImportResult": "Import results",
+  "snapshotImportProcessed": "Processed",
+  "snapshotImportIssues": "Issues and skipped content (please review the details)",
+  "speechVoiceInputPauseTitle": "Voice input pause allowance",
+  "speechVoiceInputPauseDescription": "Recording ends after a pause longer than this; the leftmost notch keeps stopping manual.",
+  "speechVoiceInputSilenceTime": "Pause allowance",
+  "speechVoiceInputManual": "Manual",
   "speechVoiceInputSeconds": "{seconds} s",
-  "speechVoiceInputModeDescription": "When you stop speaking, recording ends automatically after the selected time. You can also stop it anytime.",
-  "speechVoiceInputCaptureLimit": "Applies to the next recording. Both modes keep the 2-minute safety limit; recognized text returns to the draft without sending.",
   "speechVoiceInputSaveFailed": "Could not save voice input settings: {error}",
   "@speechVoiceInputSeconds": {
     "placeholders": {

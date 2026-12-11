@@ -4838,7 +4838,6 @@ abstract class AppLocalizations {
   /// **'Sets a 1-hour TTL on explicit cache breakpoints; when off, the default TTL applies.'**
   String get settingsModelClaudeCacheDescription;
 
-
   /// No description provided for @settingsModelSummaryThresholdDescription.
   ///
   /// In en, this message translates to:
@@ -9886,7 +9885,7 @@ abstract class AppLocalizations {
   /// No description provided for @workspaceUnboundProjectHint.
   ///
   /// In en, this message translates to:
-  /// **'Create documents, images and small scripts right away. For project development, create or select a workspace, then mount a local project folder.'**
+  /// **'Create documents, images and small scripts right away. For projects, create a non-shared internal workspace, or select an existing workspace and mount a project folder.'**
   String get workspaceUnboundProjectHint;
 
   /// No description provided for @workspaceMountFolder.
@@ -15644,35 +15643,47 @@ abstract class AppLocalizations {
     String versions,
   );
 
-  /// No description provided for @workspaceCopyAll.
+  /// No description provided for @snapshotImportSelectAll.
   ///
   /// In en, this message translates to:
-  /// **'Copy all text'**
-  String get workspaceCopyAll;
+  /// **'Import all'**
+  String get snapshotImportSelectAll;
 
-  /// No description provided for @workspaceShareFile.
+  /// No description provided for @snapshotImportPreferences.
   ///
   /// In en, this message translates to:
-  /// **'Share file'**
-  String get workspaceShareFile;
+  /// **'Preferences and themes'**
+  String get snapshotImportPreferences;
 
-  /// Automatically stop voice input
-  String get speechVoiceInputAutomatic;
+  /// No description provided for @snapshotImportCharacters.
+  ///
+  /// In en, this message translates to:
+  /// **'Characters, prompts and memories'**
+  String get snapshotImportCharacters;
 
-  /// Silence timeout
-  String get speechVoiceInputSilenceTime;
+  /// No description provided for @snapshotImportSelectionHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Select the sections to migrate. Errors are skipped and reported when processing finishes. Historical attachments may be unavailable without resource files; configure models separately if you omit model settings.'**
+  String get snapshotImportSelectionHelp;
 
-  /// {seconds} s
-  String speechVoiceInputSeconds(int seconds);
+  /// No description provided for @snapshotImportResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Import results'**
+  String get snapshotImportResult;
 
-  /// When you stop speaking, recording ends automatically after the selected time. You can also stop it anytime.
-  String get speechVoiceInputModeDescription;
+  /// No description provided for @snapshotImportProcessed.
+  ///
+  /// In en, this message translates to:
+  /// **'Processed'**
+  String get snapshotImportProcessed;
 
-  /// Applies to the next recording. Both modes keep the 2-minute safety limit; recognized text returns to the draft without sending.
-  String get speechVoiceInputCaptureLimit;
-
-  /// Could not save voice input settings: {error}
-  String speechVoiceInputSaveFailed(String error);
+  /// No description provided for @snapshotImportIssues.
+  ///
+  /// In en, this message translates to:
+  /// **'Issues and skipped content (please review the details)'**
+  String get snapshotImportIssues;
 }
 
 class _AppLocalizationsDelegate
@@ -15709,4 +15720,22 @@ AppLocalizations lookupAppLocalizations(Locale locale) {
     'on GitHub with a reproducible sample app and the gen-l10n configuration '
     'that was used.',
   );
+
+  /// Voice input pause allowance
+  String get speechVoiceInputPauseTitle;
+
+  /// Recording ends after a pause longer than this; the leftmost notch keeps stopping manual.
+  String get speechVoiceInputPauseDescription;
+
+  /// Pause allowance
+  String get speechVoiceInputSilenceTime;
+
+  /// Manual
+  String get speechVoiceInputManual;
+
+  /// {seconds} s
+  String speechVoiceInputSeconds(int seconds);
+
+  /// Could not save voice input settings: {error}
+  String speechVoiceInputSaveFailed(String error);
 }

@@ -2951,7 +2951,7 @@
   "chatFileDownloadMountTitle": "Les projets montés restent sur leur appareil d’origine",
   "chatFileDownloadMountBody": "Les dossiers de projet externes, dépendances et résultats de compilation ne sont pas copiés avec la conversation.",
   "chatFileDownloadEstimateHint": "Estimation basée sur les métadonnées reçues ; la taille réelle peut varier. Vous pouvez consulter la conversation et la rouvrir pour télécharger plus tard.",
-  "workspaceUnboundProjectHint": "Créez directement des documents, images et petits scripts. Pour un projet, créez ou sélectionnez un espace de travail, puis montez un dossier de projet local.",
+  "workspaceUnboundProjectHint": "Créez directement des documents, images et petits scripts. Pour un projet, créez un espace interne non partagé, ou sélectionnez un espace existant et montez un dossier de projet.",
   "workspaceMountFolder": "Monter un dossier",
   "workspaceUnmountFolder": "Démonter le dossier",
   "workspaceKeepOneFolder": "Conserver au moins un dossier",
@@ -4080,12 +4080,31 @@
   "extensionDependencyMaxVersion": "Version requise ≤ {version}",
   "extensionDependencyInstalledVersion": "Version installée : v{version}",
   "extensionDependencyDescriptionWithVersions": "{description} {versions}",
-  "workspaceCopyAll": "Copier tout le texte",
-  "workspaceShareFile": "Partager le fichier",
-  "speechVoiceInputAutomatic": "Arrêt automatique de la saisie vocale",
-  "speechVoiceInputSilenceTime": "Durée du silence",
+  "snapshotImportSelectAll": "Tout importer",
+  "snapshotImportPreferences": "Préférences et thèmes",
+  "snapshotImportCharacters": "Personnages, prompts et souvenirs",
+  "snapshotImportSelectionHelp": "Choisissez les sections à migrer. Les erreurs sont ignorées et signalées à la fin. Sans les ressources, les anciennes pièces jointes peuvent être indisponibles ; configurez les modèles séparément si vous ne les importez pas.",
+  "snapshotImportResult": "Résultats de l’importation",
+  "snapshotImportProcessed": "Traité",
+  "snapshotImportIssues": "Problèmes et contenus ignorés (veuillez consulter les détails)",
+  "speechVoiceInputPauseTitle": "Tolérance de pause de la saisie vocale",
+  "speechVoiceInputPauseDescription": "L’enregistrement s’arrête après une pause plus longue que ce délai ; le cran le plus à gauche garde l’arrêt manuel.",
+  "speechVoiceInputSilenceTime": "Tolérance de pause",
+  "speechVoiceInputManual": "Manuel",
   "speechVoiceInputSeconds": "{seconds} s",
-  "speechVoiceInputModeDescription": "Lorsque vous cessez de parler, l’enregistrement s’arrête automatiquement après le délai choisi. Vous pouvez aussi l’arrêter à tout moment.",
-  "speechVoiceInputCaptureLimit": "Applicable au prochain enregistrement. Les deux modes gardent la limite de sécurité de 2 minutes ; le texte reconnu revient au brouillon sans être envoyé.",
-  "speechVoiceInputSaveFailed": "Impossible d’enregistrer les réglages de saisie vocale : {error}"
+  "speechVoiceInputSaveFailed": "Impossible d’enregistrer les réglages de saisie vocale : {error}",
+  "@speechVoiceInputSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "@speechVoiceInputSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  }
 }

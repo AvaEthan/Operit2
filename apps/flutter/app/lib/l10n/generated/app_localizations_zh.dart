@@ -2559,7 +2559,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsModelClaudeCacheDescription =>
       '为显式缓存断点设置 1 小时 TTL；关闭时使用默认 TTL。';
 
-
   @override
   String get settingsModelSummaryThresholdDescription =>
       '上下文占用达到这个比例时自动总结，填 0 关闭。';
@@ -5382,7 +5381,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get workspaceUnboundProjectHint =>
-      '可直接生成文档、图片和小脚本。开发项目请先创建或选择工作区，再挂载本地项目文件夹。';
+      '可直接生成文档、图片和小脚本。开发项目可创建不共享的内部工作区，或选择已有工作区并挂载项目文件夹。';
 
   @override
   String get workspaceMountFolder => '挂载文件夹';
@@ -7036,7 +7035,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingImportInProgress => '正在导入快照内容，请稍候。';
 
   @override
-  String get onboardingImportContinueHelp => '点击继续后会开始迁移整份快照。';
+  String get onboardingImportContinueHelp => '选择需要迁移的部分后，点击继续开始导入。';
 
   @override
   String get onboardingEndpoint => '服务地址';
@@ -8554,26 +8553,41 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get workspaceCopyAll => '复制全文';
+  String get snapshotImportSelectAll => '导入全部';
 
   @override
-  String get workspaceShareFile => '分享文件';
+  String get snapshotImportPreferences => '偏好与主题';
 
   @override
-  String get speechVoiceInputAutomatic => '语音输入自动停止';
+  String get snapshotImportCharacters => '角色、提示词与记忆';
 
   @override
-  String get speechVoiceInputSilenceTime => '静音等待时间';
+  String get snapshotImportSelectionHelp =>
+      '勾选需要迁移的部分。出现错误会跳过对应内容并继续，结束后可查看详细结果。未选择资源文件时，历史附件可能无法打开；未选择模型时，请另外配置模型。';
+
+  @override
+  String get snapshotImportResult => '导入结果';
+
+  @override
+  String get snapshotImportProcessed => '已处理';
+
+  @override
+  String get snapshotImportIssues => '发现的问题与跳过内容（请核对详情）';
+
+  @override
+  String get speechVoiceInputPauseTitle => '语音输入留白时间';
+
+  @override
+  String get speechVoiceInputPauseDescription => '停顿超过设定时长后自动结束录音；最左档为手动停止。';
+
+  @override
+  String get speechVoiceInputSilenceTime => '留白时间';
+
+  @override
+  String get speechVoiceInputManual => '手动';
 
   @override
   String speechVoiceInputSeconds(int seconds) => '$seconds 秒';
-
-  @override
-  String get speechVoiceInputModeDescription =>
-      '检测到你停止说话后，等待设定的时间自动结束录音；也可以随时手动停止。';
-
-  @override
-  String get speechVoiceInputCaptureLimit => '修改从下次录音生效。两种模式均保留单次最长 2 分钟的保护限制；识别结果回填输入框，不会自动发送。';
 
   @override
   String speechVoiceInputSaveFailed(String error) => '语音输入设置保存失败：$error';

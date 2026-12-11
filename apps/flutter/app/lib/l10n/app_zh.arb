@@ -1290,7 +1290,7 @@
   "settingsToolsMcpStartupTimeout": "MCP 启动超时",
   "settingsToolsMcpStartupTimeoutSeconds": "等待秒数",
   "settingsToolsToolPkgPreHookTimeout": "ToolPkg 前置 Hook 超时",
-  "settingsToolsToolPkgPreHookDescription": "每个插件的工具调用拦截 Hook 共用 {seconds} 秒。",
+  "settingsToolsToolPkgPreHookDescription": "每条 ToolPkg 前置 Hook 链总计最多执行 {seconds} 秒。",
   "@settingsToolsToolPkgPreHookDescription": {
     "placeholders": {
       "seconds": {
@@ -1298,7 +1298,7 @@
       }
     }
   },
-  "settingsToolsToolPkgPreHookTimeoutSeconds": "每插件秒数",
+  "settingsToolsToolPkgPreHookTimeoutSeconds": "总秒数",
   "settingsWorkspaceCurrentDesign": "当前工作区结构",
   "settingsWorkspaceCurrentDesignDescription": "工作区跟随聊天绑定；终端会话和浏览器会话作为全局会话在工作区里扁平展示。",
   "settingsWorkspaceOpenChat": "回到聊天工作区",
@@ -2843,7 +2843,7 @@
   "chatFileDownloadMountTitle": "挂载的项目文件保留在来源设备",
   "chatFileDownloadMountBody": "外部项目目录、依赖及编译产物不会随聊天复制。",
   "chatFileDownloadEstimateHint": "估算基于当前文件清单，实际下载量可能变化。暂不下载也可查看聊天，重新进入时可再次选择。",
-  "workspaceUnboundProjectHint": "可直接生成文档、图片和小脚本。开发项目请先创建或选择工作区，再挂载本地项目文件夹。",
+  "workspaceUnboundProjectHint": "可直接生成文档、图片和小脚本。开发项目可创建不共享的内部工作区，或选择已有工作区并挂载项目文件夹。",
   "workspaceMountFolder": "挂载文件夹",
   "workspaceUnmountFolder": "解除挂载",
   "workspaceKeepOneFolder": "工作区至少保留一个文件夹",
@@ -3516,7 +3516,7 @@
   "onboardingResourceFiles": "资源文件",
   "onboardingExternalResources": "外部资源",
   "onboardingImportInProgress": "正在导入快照内容，请稍候。",
-  "onboardingImportContinueHelp": "点击继续后会开始迁移整份快照。",
+  "onboardingImportContinueHelp": "选择需要迁移的部分后，点击继续开始导入。",
   "onboardingEndpoint": "服务地址",
   "onboardingCompleteModel": "完成模型配置",
   "onboardingCompleteModelHelp": "选择模型供应商，填写 API Key，拉取并设置默认模型。",
@@ -3972,12 +3972,31 @@
   "extensionDependencyMaxVersion": "需要 ≤ {version}",
   "extensionDependencyInstalledVersion": "当前 v{version}",
   "extensionDependencyDescriptionWithVersions": "{description} {versions}",
-  "workspaceCopyAll": "复制全文",
-  "workspaceShareFile": "分享文件",
-  "speechVoiceInputAutomatic": "语音输入自动停止",
-  "speechVoiceInputSilenceTime": "静音等待时间",
+  "snapshotImportSelectAll": "导入全部",
+  "snapshotImportPreferences": "偏好与主题",
+  "snapshotImportCharacters": "角色、提示词与记忆",
+  "snapshotImportSelectionHelp": "勾选需要迁移的部分。出现错误会跳过对应内容并继续，结束后可查看详细结果。未选择资源文件时，历史附件可能无法打开；未选择模型时，请另外配置模型。",
+  "snapshotImportResult": "导入结果",
+  "snapshotImportProcessed": "已处理",
+  "snapshotImportIssues": "发现的问题与跳过内容（请核对详情）",
+  "speechVoiceInputPauseTitle": "语音输入留白时间",
+  "speechVoiceInputPauseDescription": "停顿超过设定时长后自动结束录音；最左档为手动停止。",
+  "speechVoiceInputSilenceTime": "留白时间",
+  "speechVoiceInputManual": "手动",
   "speechVoiceInputSeconds": "{seconds} 秒",
-  "speechVoiceInputModeDescription": "检测到你停止说话后，等待设定的时间自动结束录音；也可以随时手动停止。",
-  "speechVoiceInputCaptureLimit": "修改从下次录音生效。两种模式均保留单次最长 2 分钟的保护限制；识别结果回填输入框，不会自动发送。",
-  "speechVoiceInputSaveFailed": "语音输入设置保存失败：{error}"
+  "speechVoiceInputSaveFailed": "语音输入设置保存失败：{error}",
+  "@speechVoiceInputSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "@speechVoiceInputSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  }
 }

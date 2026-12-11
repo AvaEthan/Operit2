@@ -2710,7 +2710,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get settingsModelClaudeCacheDescription =>
       'Définit un TTL d\'une heure sur les points de cache explicites ; désactivé, le TTL par défaut s\'applique.';
 
-
   @override
   String get settingsModelSummaryThresholdDescription =>
       'Résume lorsque le contexte atteint cette proportion. 0 désactive les résumés.';
@@ -5738,7 +5737,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get workspaceUnboundProjectHint =>
-      'Créez directement des documents, images et petits scripts. Pour un projet, créez ou sélectionnez un espace de travail, puis montez un dossier de projet local.';
+      'Créez directement des documents, images et petits scripts. Pour un projet, créez un espace interne non partagé, ou sélectionnez un espace existant et montez un dossier de projet.';
 
   @override
   String get workspaceMountFolder => 'Monter un dossier';
@@ -9200,26 +9199,42 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get workspaceCopyAll => 'Copier tout le texte';
+  String get snapshotImportSelectAll => 'Tout importer';
 
   @override
-  String get workspaceShareFile => 'Partager le fichier';
+  String get snapshotImportPreferences => 'Préférences et thèmes';
 
   @override
-  String get speechVoiceInputAutomatic => 'Arrêt automatique de la saisie vocale';
+  String get snapshotImportCharacters => 'Personnages, prompts et souvenirs';
 
   @override
-  String get speechVoiceInputSilenceTime => 'Durée du silence';
+  String get snapshotImportSelectionHelp =>
+      'Choisissez les sections à migrer. Les erreurs sont ignorées et signalées à la fin. Sans les ressources, les anciennes pièces jointes peuvent être indisponibles ; configurez les modèles séparément si vous ne les importez pas.';
+
+  @override
+  String get snapshotImportResult => 'Résultats de l’importation';
+
+  @override
+  String get snapshotImportProcessed => 'Traité';
+
+  @override
+  String get snapshotImportIssues =>
+      'Problèmes et contenus ignorés (veuillez consulter les détails)';
+
+  @override
+  String get speechVoiceInputPauseTitle => 'Tolérance de pause de la saisie vocale';
+
+  @override
+  String get speechVoiceInputPauseDescription => 'L’enregistrement s’arrête après une pause plus longue que ce délai ; le cran le plus à gauche garde l’arrêt manuel.';
+
+  @override
+  String get speechVoiceInputSilenceTime => 'Tolérance de pause';
+
+  @override
+  String get speechVoiceInputManual => 'Manuel';
 
   @override
   String speechVoiceInputSeconds(int seconds) => '$seconds s';
-
-  @override
-  String get speechVoiceInputModeDescription =>
-      'Lorsque vous cessez de parler, l’enregistrement s’arrête automatiquement après le délai choisi. Vous pouvez aussi l’arrêter à tout moment.';
-
-  @override
-  String get speechVoiceInputCaptureLimit => 'Applicable au prochain enregistrement. Les deux modes gardent la limite de sécurité de 2 minutes ; le texte reconnu revient au brouillon sans être envoyé.';
 
   @override
   String speechVoiceInputSaveFailed(String error) => 'Impossible d’enregistrer les réglages de saisie vocale : $error';
