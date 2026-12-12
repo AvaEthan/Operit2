@@ -19,6 +19,25 @@ import 'package:operit2/ui/theme/OperitTheme.dart';
 
 /// Verifies global voice selection preserves the existing provider widget tree.
 void main() {
+  testWidgets('local TTS groups isolate model IDs and versions', (tester) async {
+    final bridge = _TtsSettingsBridge();
+    for (final model in ['one@v1', 'one@v2', 'two@v1', 'one@v1']) {
+      bridge.configs.add(_config(id: 'local-${bridge.configs.length}',
+        name: '本地语音', providerType: 'LOCAL_MODEL', model: model, voice: '${bridge.configs.length}'));
+    }
+    await _pumpSection(tester, bridge);
+    await tester.tap(find.text('TTS 供应商'));
+    await tester.pumpAndSettle();
+    expect(find.text('本地语音'), findsNWidgets(3));
+    await tester.tap(find.text('本地语音').first);
+    await tester.pumpAndSettle();
+    expect(find.text('one@v1 · 2'), findsOneWidget);
+    expect(find.text('one@v1 · 5'), findsOneWidget);
+    expect(find.textContaining('one@v2 ·'), findsNothing);
+    expect(find.textContaining('two@v1 ·'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('HTTP TTS reports missing JSON fields before saving', (tester,
   ) async {
     final bridge = _TtsSettingsBridge();
