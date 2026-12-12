@@ -38,7 +38,78 @@ jobs:
 
           if git('rev-parse', 'HEAD') != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
               raise SystemExit('Unexpected Nova source baseline')
-          patch = r'''diff --git a/apps/flutter/app/pubspec.yaml b/apps/flutter/app/pubspec.yaml
+          patch = r'''diff --git a/apps/flutter/app/lib/l10n/app_en.arb b/apps/flutter/app/lib/l10n/app_en.arb
+          index e5982a87b8fcdbe6a1fca0ed451c3e1ee7208e3c..2feae2144bd243171c972909bc391b4107570f7d 100644
+          --- a/apps/flutter/app/lib/l10n/app_en.arb
+          +++ b/apps/flutter/app/lib/l10n/app_en.arb
+          @@ -2724,0 +2725,2 @@
+          +  "workspaceCopyAll": "Copy all",
+          +  "workspaceShareFile": "Share file",
+          diff --git a/apps/flutter/app/lib/l10n/app_fr.arb b/apps/flutter/app/lib/l10n/app_fr.arb
+          index 43e44841f67d3933ec8640b5c58be9e79a7ee138..ae47ee8e9722a4557c24cf745ad5318969fd6408 100644
+          --- a/apps/flutter/app/lib/l10n/app_fr.arb
+          +++ b/apps/flutter/app/lib/l10n/app_fr.arb
+          @@ -2725,0 +2726,2 @@
+          +  "workspaceCopyAll": "Tout copier",
+          +  "workspaceShareFile": "Partager le fichier",
+          diff --git a/apps/flutter/app/lib/l10n/app_zh.arb b/apps/flutter/app/lib/l10n/app_zh.arb
+          index 81f6a454d92e9344f2242610ae05d4e3b56084cc..1fcf196552b3b970bc1347e3b71731237a7bc792 100644
+          --- a/apps/flutter/app/lib/l10n/app_zh.arb
+          +++ b/apps/flutter/app/lib/l10n/app_zh.arb
+          @@ -2617,0 +2618,2 @@
+          +  "workspaceCopyAll": "复制全部",
+          +  "workspaceShareFile": "分享文件",
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations.dart b/apps/flutter/app/lib/l10n/generated/app_localizations.dart
+          index 2e758a187383c7783b06d6c88fd7c79caee29f4f..addd4b9dfa159ee21770bb23d8a55ce909b9fa4e 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations.dart
+          @@ -9290,0 +9291,12 @@ abstract class AppLocalizations {
+          +  /// No description provided for @workspaceCopyAll.
+          +  ///
+          +  /// In en, this message translates to:
+          +  /// **'Copy all'**
+          +  String get workspaceCopyAll;
+          +
+          +  /// No description provided for @workspaceShareFile.
+          +  ///
+          +  /// In en, this message translates to:
+          +  /// **'Share file'**
+          +  String get workspaceShareFile;
+          +
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart b/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart
+          index 77d618dae90a94ea8246953ff8576f062f194af5..94e415ecb8bdd9ccda7a132d99a686610710b67f 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart
+          @@ -5255,0 +5256,6 @@ class AppLocalizationsEn extends AppLocalizations {
+          +  @override
+          +  String get workspaceCopyAll => 'Copy all';
+          +
+          +  @override
+          +  String get workspaceShareFile => 'Share file';
+          +
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart b/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart
+          index 26d9218af0b017c104a518a878a3ab6653ac76db..685295b025f3508361afd5ee69c255ee7e73a182 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart
+          @@ -5378,0 +5379,6 @@ class AppLocalizationsFr extends AppLocalizations {
+          +  @override
+          +  String get workspaceCopyAll => 'Tout copier';
+          +
+          +  @override
+          +  String get workspaceShareFile => 'Partager le fichier';
+          +
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart b/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart
+          index ede58c117ad6e6cd17943260b1b47dd3ed04a317..a508c04d8f1e29a77732bf267f5a8a34a73f11d0 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart
+          @@ -5044,0 +5045,6 @@ class AppLocalizationsZh extends AppLocalizations {
+          +  @override
+          +  String get workspaceCopyAll => '复制全部';
+          +
+          +  @override
+          +  String get workspaceShareFile => '分享文件';
+          +
+          diff --git a/apps/flutter/app/pubspec.yaml b/apps/flutter/app/pubspec.yaml
           index e0f483075d85b62e2b6ed5585c0decc5f4f96f85..94f779fca0ccb03bedd2c8f1954b8804d2bafcd5 100644
           --- a/apps/flutter/app/pubspec.yaml
           +++ b/apps/flutter/app/pubspec.yaml
@@ -377,20 +448,46 @@ jobs:
           +    }
           +
           '''.encode('utf-8')
-          if hashlib.sha256(patch).hexdigest() != '3e8a45e45ded0b7d2b7de62096d75035aac98dab39f0cf74ece1711e77b2c1bf':
+          if hashlib.sha256(patch).hexdigest() != 'b056275e936479ef7135228ae2dbba0b3523bfc8b1492c01af3fbabe3da8f929':
               raise SystemExit('Diagnostic patch SHA-256 mismatch')
           git_dir = pathlib.Path(git('rev-parse', '--git-dir'))
           patch_file = git_dir / 'nova-js-2081.patch'
           patch_file.write_bytes(patch)
           git('apply', '--cached', '--unidiff-zero', '--whitespace=error', str(patch_file))
-          if git('write-tree') != '53864fb2eb54192bc7542c4364fdaf6e504ea674':
+          if git('write-tree') != '105123a21b95356a68dba95c2c76e16ba7ee825c':
               raise SystemExit('Unexpected source tree after patch')
           paths = git('diff', '--cached', '--name-only', 'HEAD').splitlines()
-          if len(paths) != 7:
-              raise SystemExit('Expected seven diagnostic files')
+          if len(paths) != 14:
+              raise SystemExit('Expected fourteen diagnostic files')
           git('checkout-index', '-f', '--', *paths)
           git('diff', '--exit-code', '--', *paths)
-          print('Verified Nova 2081 source tree 53864fb2eb54192bc7542c4364fdaf6e504ea674')
+          print('Verified Nova 2081 source tree 105123a21b95356a68dba95c2c76e16ba7ee825c')
+
+      - name: Check workspace preview translations (2081 r2)
+        shell: python
+        run: |
+          import json, re
+          from pathlib import Path
+
+          lib = Path('apps/flutter/app/lib')
+          preview = lib / 'ui/features/chat/components/workspace/file_preview/WorkspaceTextPreview.dart'
+          keys = set(re.findall(r'\bl10n\.(\w+)', preview.read_text(encoding='utf-8')))
+          keys.update(('workspaceCopyAll', 'workspaceShareFile'))
+          loc = lib / 'l10n'
+          problems = []
+          for lang in ('en', 'fr', 'zh'):
+              messages = json.loads((loc / f'app_{lang}.arb').read_text(encoding='utf-8'))
+              missing = sorted(k for k in keys if not messages.get(k))
+              if missing:
+                  problems.append(f'app_{lang}.arb missing {missing}')
+          for suffix in ('', '_en', '_fr', '_zh'):
+              dart = loc / 'generated' / f'app_localizations{suffix}.dart'
+              members = set(re.findall(r'\bString\s+(?:get\s+)?(\w+)', dart.read_text(encoding='utf-8')))
+              if keys - members:
+                  problems.append(f'{dart.name} missing {sorted(keys - members)}')
+          if problems:
+              raise SystemExit('\n'.join(problems))
+          print(f'Checked {len(keys)} workspace preview messages in en, fr, zh and the Dart interfaces')
 
       - name: Test JS owner poll diagnostics
         run: |
@@ -607,7 +704,7 @@ jobs:
           data = json.loads(record.read_text(encoding='utf-8'))
           if data['commit'] != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
               raise SystemExit('Unexpected release base')
-          data.update(diagnosticSourceTree='53864fb2eb54192bc7542c4364fdaf6e504ea674', diagnosticPatchSha256='3e8a45e45ded0b7d2b7de62096d75035aac98dab39f0cf74ece1711e77b2c1bf', workflowCommit='${{ github.sha }}')
+          data.update(diagnosticSourceTree='105123a21b95356a68dba95c2c76e16ba7ee825c', diagnosticPatchSha256='b056275e936479ef7135228ae2dbba0b3523bfc8b1492c01af3fbabe3da8f929', workflowCommit='${{ github.sha }}')
           record.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
       - name: Run focused Flutter regressions
