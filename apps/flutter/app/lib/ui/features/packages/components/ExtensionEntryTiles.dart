@@ -1,9 +1,11 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../model/ExtensionCatalogController.dart';
@@ -20,30 +22,61 @@ import 'StoreVisuals.dart';
 ) {
   final enabled = ExtensionCatalogController.isEnabled(entry);
   if (entry.kind == 'skill') {
-    return (label: enabled ? 'AI 可见' : 'AI 不可见', restatesSwitch: true);
+    return (
+      label: enabled
+          ? AppLocalizationContext.current.uiExtensionEntryTilesLabel
+          : AppLocalizationContext.current.uiExtensionEntryTilesLabel2,
+      restatesSwitch: true,
+    );
   }
   if (entry.runtimeState.startsWith('error:')) {
-    return (label: '启动失败', restatesSwitch: false);
+    return (
+      label: AppLocalizationContext.current.uiExtensionEntryTilesLabel3,
+      restatesSwitch: false,
+    );
   }
   if (entry.runtimeState == 'error') {
     return (
-      label: entry.kind == 'a2a' ? '配置异常' : '依赖异常',
+      label: entry.kind == 'a2a'
+          ? AppLocalizationContext.current.uiExtensionEntryTilesLabel4
+          : AppLocalizationContext.current.uiExtensionEntryTilesLabel5,
       restatesSwitch: false,
     );
   }
   if (entry.kind == 'a2a' && entry.runtimeState == 'unconfigured') {
-    return (label: '未读取 Agent Card', restatesSwitch: false);
+    return (
+      label: AppLocalizationContext.current.uiExtensionEntryTilesLabel6,
+      restatesSwitch: false,
+    );
   }
   if (entry.kind == 'mcp') {
     return switch (entry.runtimeState) {
-      'running' => (label: '运行中', restatesSwitch: false),
+      'running' => (
+        label: AppLocalizationContext
+            .current
+            .uiTopBarCapsuleModelsExecutionActivityLabel5,
+        restatesSwitch: false,
+      ),
       _ =>
         enabled
-            ? (label: '未运行', restatesSwitch: false)
-            : (label: '已停用', restatesSwitch: true),
+            ? (
+                label:
+                    AppLocalizationContext.current.uiExtensionEntryTilesLabel7,
+                restatesSwitch: false,
+              )
+            : (
+                label:
+                    AppLocalizationContext.current.uiExtensionEntryTilesLabel8,
+                restatesSwitch: true,
+              ),
     };
   }
-  return (label: enabled ? '已启用' : '已停用', restatesSwitch: true);
+  return (
+    label: enabled
+        ? AppLocalizationContext.current.uiExtensionEntryTilesLabel9
+        : AppLocalizationContext.current.uiExtensionEntryTilesLabel8,
+    restatesSwitch: true,
+  );
 }
 
 /// One line of facts: kind, location and version, minus what the section
@@ -120,16 +153,16 @@ class ExtensionEntrySummary extends StatelessWidget {
                 : running
                 ? colorScheme.primary
                 : null,
-            fontWeight: problem || running ? FontWeight.w600 : null,
+            fontWeight: problem || running ? OperitFontWeight.bold : null,
           ),
         ),
       if (facts.isNotEmpty) TextSpan(text: facts),
       if (update)
         TextSpan(
-          text: '有新版本',
+          text: context.l10n.uiExtensionEntryTilesText,
           style: TextStyle(
             color: colorScheme.primary,
-            fontWeight: FontWeight.w600,
+            fontWeight: OperitFontWeight.bold,
           ),
         ),
     ];
@@ -161,7 +194,7 @@ class ExtensionEntrySummary extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: OperitFontWeight.bold,
                     color: colorScheme.onSurface,
                   ),
                 ),
@@ -269,7 +302,10 @@ class ExtensionEnableSwitch extends StatelessWidget {
     if (entry.scope != 'space') {
       return toggle;
     }
-    return Tooltip(message: '启用状态会同步到设备空间的其他设备', child: toggle);
+    return Tooltip(
+      message: context.l10n.uiExtensionEntryTilesMessage,
+      child: toggle,
+    );
   }
 
   Future<void> _toggle(BuildContext context, bool value) async {
@@ -423,7 +459,9 @@ class ExtensionCard extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: Text(
-                  description.isEmpty ? '没有简介' : description,
+                  description.isEmpty
+                      ? context.l10n.uiExtensionEntryTilesChild
+                      : description,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -457,12 +495,29 @@ class _CapabilityTags extends StatelessWidget {
     final tags = <(IconData, String)>[
       if (entry.kind == 'toolpkg') ...<(IconData, String)>[
         if (entry.subpackageCount > 0)
-          (Icons.inventory_2_outlined, '子包 ${entry.subpackageCount}'),
-        if (entry.hasUi) (Icons.dashboard_customize_outlined, '界面'),
+          (
+            Icons.inventory_2_outlined,
+            context.l10n.uiExtensionEntryTilesBuild(
+              (entry.subpackageCount).toString(),
+            ),
+          ),
+        if (entry.hasUi)
+          (
+            Icons.dashboard_customize_outlined,
+            context.l10n.uiExtensionEntryTilesBuild2,
+          ),
         if (entry.chatSidebarEntryIds.isNotEmpty)
-          (Icons.view_sidebar_outlined, '侧边栏'),
+          (
+            Icons.view_sidebar_outlined,
+            context.l10n.uiExtensionEntryTilesBuild3,
+          ),
       ] else if (entry.kind != 'skill' && entry.toolCount > 0)
-        (Icons.build_outlined, '工具 ${entry.toolCount}'),
+        (
+          Icons.build_outlined,
+          context.l10n.uiExtensionEntryTilesBuild4(
+            (entry.toolCount).toString(),
+          ),
+        ),
     ];
     if (tags.isEmpty) {
       return const SizedBox(height: 22);

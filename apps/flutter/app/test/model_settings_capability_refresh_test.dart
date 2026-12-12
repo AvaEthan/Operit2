@@ -16,7 +16,6 @@ import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:operit2/ui/common/ApiErrorText.dart';
 import 'package:operit2/ui/common/components/M3LoadingIndicator.dart';
 import 'package:operit2/ui/common/contributions/ToolPkgChatUiCatalog.dart';
-import 'package:operit2/ui/features/settings/components/ApiKeyTextField.dart';
 import 'package:operit2/ui/features/settings/model/ModelSettingsPanel.dart';
 import 'package:operit2/ui/features/chat/components/style/input/agent/AgentChatInputSection.dart';
 import 'package:operit2/ui/features/chat/components/style/input/agent/AgentModelSelectorPopup.dart';
@@ -34,6 +33,83 @@ Map<String, Object?> _participantModel({required bool followsGlobal}) => {
 };
 
 void main() {
+  testWidgets('function model mappings expand without decoding errors', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final key = GlobalKey<ModelSettingsPanelState>();
+    await _pumpModelSettings(tester, _ModelSettingsBridge(), key);
+    final l10n = AppLocalizations.of(key.currentContext!)!;
+    final section = find.text(l10n.settingsModelFunctionMappingsSection);
+    await tester.ensureVisible(section);
+    await tester.tap(section);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final advanced = find.text(l10n.settingsModelAdvancedConfigurations(6));
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final transferredSnapshots in [false, true]) {
+    test(
+      'function binding keys support iteration and lookup with transferred snapshots=$transferredSnapshots',
+      () async {
+        final bridge = _ModelSettingsBridge()
+          ..transferredSnapshots = transferredSnapshots;
+        final bindings = StreamIterator(
+          GeneratedCoreProxyClients(
+            bridge,
+          ).preferencesFunctionalConfigManager.functionModelBindingFlow(),
+        );
+        addTearDown(bindings.cancel);
+        expect(await bindings.moveNext(), isTrue);
+        expect(
+          bindings.current.keys,
+          unorderedEquals(core.FunctionType.values),
+        );
+        for (final function in core.FunctionType.values) {
+          expect(bindings.current.containsKey(function), isTrue);
+          expect(
+            bindings.current[function]!.toJson(),
+            _ModelSettingsBridge.binding.toJson(),
+          );
+        }
+        expect(
+          bindings.current.entries,
+          hasLength(core.FunctionType.values.length),
+        );
+
+        const summary = core.FunctionModelBinding(
+          providerId: 'summary-provider',
+          modelId: 'summary-model',
+          followsChat: false,
+        );
+        final next = bindings.moveNext();
+        await pumpEventQueue();
+        bridge.emitBindings({
+          for (final type in core.FunctionType.values)
+            type: type == core.FunctionType.summary
+                ? summary
+                : _ModelSettingsBridge.binding,
+        });
+        expect(await next, isTrue);
+        expect(
+          bindings.current[core.FunctionType.summary]!.toJson(),
+          summary.toJson(),
+        );
+        expect(
+          bindings.current[core.FunctionType.chat]!.toJson(),
+          _ModelSettingsBridge.binding.toJson(),
+        );
+      },
+    );
+  }
+
   for (final initialSize in [const Size(600, 900), const Size(900, 600)]) {
     testWidgets('provider actions survive rotation from $initialSize', (
       tester,
@@ -504,10 +580,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.savedProvider, isNull);
       expect(find.text(l10n.settingsModelPoolNoEligible), findsOneWidget);
-      final addInput = find.byKey(const ValueKey('account-add-input'));
-      await tester.enterText(addInput, 'first-key\nsecond-key');
       await tester.tap(find.byTooltip(l10n.settingsModelAddApiKey));
       await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('pool-key-input')),
+        'first-key\nsecond-key',
+      );
+      await tester.tap(
+        find.widgetWithText(FilledButton, l10n.settingsSectionAdd),
+      );
+      await tester.pumpAndSettle();
+      expect(bridge.savedProvider, isNull);
       await tester.tap(find.text(l10n.save).last);
       await tester.pumpAndSettle();
       final saved = bridge.savedProvider!;
@@ -523,47 +606,63 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets('an added provider type takes another account into its pool', (
-    tester,
-  ) async {
-    final bridge = _ModelSettingsBridge();
-    final panelKey = GlobalKey<ModelSettingsPanelState>();
-    await _pumpModelSettings(tester, bridge, panelKey);
-    final l10n = AppLocalizations.of(panelKey.currentContext!)!;
-    await tester.tap(find.byTooltip('添加模型供应商'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('OpenAI'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text(l10n.settingsModelProviderAlreadyAddedTitle('OpenAI')),
-      findsOneWidget,
-    );
-    await tester.tap(find.text(l10n.settingsModelProviderOpenExisting));
-    await tester.pumpAndSettle();
-    expect(find.text(l10n.settingsModelEditProvider), findsOneWidget);
-    await tester.tap(find.text(l10n.cancel).last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('添加模型供应商'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('OpenAI'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.settingsModelProviderAddAnotherAccount));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(ApiKeyTextField),
-        matching: find.byType(EditableText),
-      ),
-      'another-account',
-    );
-    await tester.tap(
-      find.text(l10n.settingsModelProviderAddAnotherAccount).last,
-    );
-    await tester.pumpAndSettle();
-    expect(bridge.addedAccount, (bridge.provider.id, 'another-account'));
-    expect(bridge.savedProvider, isNull);
-    expect(tester.takeException(), isNull);
-  });
+  for (final type in [
+    core.ApiProviderType.openai,
+    core.ApiProviderType.openaiGeneric,
+  ]) {
+    for (final endpoint in [
+      'https://example.com/v1',
+      'https://another.example/v1',
+    ]) {
+      testWidgets(
+        'adding ${type.value} at $endpoint creates an independent provider',
+        (tester) async {
+          final bridge = _ModelSettingsBridge()..providerType = type;
+          final original = bridge.provider.toJson();
+          final panelKey = GlobalKey<ModelSettingsPanelState>();
+          await _pumpModelSettings(tester, bridge, panelKey);
+          final l10n = AppLocalizations.of(panelKey.currentContext!)!;
+          await tester.tap(find.byTooltip(l10n.settingsModelAddProvider));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('OpenAI'));
+          await tester.pumpAndSettle();
+          expect(find.text(l10n.settingsModelCreateProvider), findsOneWidget);
+          await tester.enterText(
+            find.widgetWithText(TextFormField, l10n.settingsModelProfileName),
+            'Second Site',
+          );
+          await tester.enterText(
+            find.widgetWithText(TextFormField, l10n.settingsModelApiEndpoint),
+            endpoint,
+          );
+          await tester.tap(find.byTooltip(l10n.settingsModelAddApiKey));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const ValueKey('pool-key-input')),
+            'second-site-key',
+          );
+          await tester.tap(
+            find.widgetWithText(FilledButton, l10n.settingsSectionAdd),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(l10n.save).last);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(bridge.addedAccount, isNull);
+          expect(bridge.savedProvider, isNull);
+          expect(bridge.provider.toJson(), original);
+          final created = bridge.createdProvider!;
+          expect(created.id, isNot(bridge.provider.id));
+          expect(created.providerType, type);
+          expect(created.name, 'Second Site');
+          expect(created.endpoint, endpoint);
+          expect(created.apiKey, 'second-site-key');
+          expect(created.apiKeyPool.single.key, 'second-site-key');
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
   testWidgets('model picker opens with a loading indicator immediately', (
     tester,
   ) async {
@@ -1203,6 +1302,7 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
 
   final _bindings = StreamController<Object?>.broadcast();
   final _profiles = StreamController<Object?>.broadcast();
+  bool transferredSnapshots = false;
 
   /// Reports whether a mounted consumer still observes model settings.
   bool get hasListeners => _bindings.hasListener || _profiles.hasListener;
@@ -1240,7 +1340,12 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
       target: request.target,
       propertyName: request.propertyName,
       kind: 'Snapshot',
-      valueBytes: encodeCoreLink(value),
+      valueBytes: transferredSnapshots
+          ? restoreCoreLinkFrame([
+              for (final part in coreLinkFrameParts(encodeCoreLink(value)))
+                Uint8List.fromList(part),
+            ])
+          : encodeCoreLink(value),
       decodeValue: (bytes) => decodeCoreLink<Object?>(bytes),
     );
     yield snapshot(initial);
@@ -1251,6 +1356,8 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
 
   final Map<String, core.FunctionModelBinding> chatBindings = {};
   core.ProviderProfile? savedProvider;
+  core.ProviderProfile? createdProvider;
+  core.ApiProviderType providerType = core.ApiProviderType.openai;
   (String providerId, String apiKey)? addedAccount;
   int? catalogUpdatedAt;
   int catalogRefreshCalls = 0;
@@ -1340,8 +1447,8 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
       core.ProviderProfile(
         id: binding.providerId,
         name: 'Test Provider',
-        providerTypeId: 'OPENAI',
-        providerType: core.ApiProviderType.openai,
+        providerTypeId: providerType.value,
+        providerType: providerType,
         authMethodId: null,
         endpoint: 'https://example.com/v1',
         apiKey: '',
@@ -1624,6 +1731,12 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
           (request.args as Map)['provider'] as Map<String, Object?>,
         );
         result = savedProvider!.toJson();
+      case 'createProviderProfile':
+        createdProvider = core.ProviderProfile.fromJson({
+          ...(request.args as Map)['provider'] as Map<String, Object?>,
+          'id': 'another-provider',
+        });
+        result = createdProvider!.toJson();
       case 'addProviderAccount':
         addedAccount = (
           (request.args as Map)['providerId']! as String,
@@ -1635,8 +1748,8 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
             request.target == 'core/preferences.modelConfigManager' ||
                 request.target == 'core/application'
             ? [
-                const core.ProviderCatalogEntry(
-                  providerTypeId: 'OPENAI',
+                core.ProviderCatalogEntry(
+                  providerTypeId: providerType.value,
                   displayName: 'OpenAI',
                   category: 'vendor',
                   displayNames: {
@@ -1678,6 +1791,7 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
                   defaultFileFieldName: 'file',
                   defaultModelFieldName: 'model',
                   defaultLanguageFieldName: 'language',
+                  defaultRequestBody: null,
                   defaultResponseTextJsonPath: 'text',
                   defaultHeaders: [],
                 ).toJson(),

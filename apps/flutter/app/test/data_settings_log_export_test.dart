@@ -14,7 +14,6 @@ import 'package:operit2/core/proxy/generated/CoreProxyClients.g.dart';
 import 'package:operit2/data/preferences/UserPreferencesManager.dart';
 import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:operit2/ui/features/settings/data/DataSettingsPanel.dart';
-import 'package:operit2/ui/features/settings/components/SettingsControlStyles.dart';
 import 'package:operit2/ui/theme/OperitGlassSurface.dart';
 import 'package:operit2/ui/theme/OperitTheme.dart';
 
@@ -45,10 +44,7 @@ void main() {
 
       final context = tester.element(heading);
       final textTheme = Theme.of(context).textTheme;
-      expect(
-        _renderedTextStyle(tester, heading).fontSize,
-        SettingsControlStyles.sectionTitleTextStyle(context).fontSize,
-      );
+      expect(_renderedTextStyle(tester, heading).fontSize, 13.5);
       expect(
         _renderedTextStyle(
           tester,
@@ -58,7 +54,7 @@ void main() {
       );
       expect(
         _renderedTextStyle(tester, find.text(l10n.chatRestoreTitle)).fontSize,
-        textTheme.bodyMedium!.fontSize,
+        13,
       );
       expect(
         _renderedTextStyle(
@@ -70,6 +66,32 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Operit1 import opens the shared page before choosing a file', (
+    tester,
+  ) async {
+    final l10n = await _pumpPanel(tester, _LogBridge(), showLogs: false);
+    final action = find.text(l10n.settingsDataImportOperit1Snapshot);
+    await _reveal(tester, action);
+    await tester.tap(action);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(l10n.onboardingPickSnapshotFile), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(
+              FilledButton,
+              l10n.settingsDataOperit1SnapshotImportAction,
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.widgetWithText(TextButton, l10n.cancel));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('JSON import writes only after the selected file is confirmed', (
     tester,
@@ -341,7 +363,9 @@ class _JsonImportBridge extends _LogBridge {
     expect(request.methodName, 'importChatHistoriesFromJson');
     imports++;
     expect(request.args, {'jsonString': '{}'});
-    return encodeCoreLink({'Ok': {'new': 1, 'updated': 2, 'skipped': 0}});
+    return encodeCoreLink({
+      'Ok': {'new': 1, 'updated': 2, 'skipped': 0},
+    });
   }
 }
 

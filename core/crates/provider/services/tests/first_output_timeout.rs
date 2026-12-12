@@ -15,7 +15,7 @@ use operit_host_api::{
     HttpStreamOpenedCallback, HttpStreamResponseCallback,
 };
 use operit_providers::chat::llmprovider::{
-    AIService::{collect_response_text, AIService, SendMessageRequest},
+    AIService::{collect_response_text, AIService, AiServiceError, SendMessageRequest},
     ClaudeProvider::ClaudeProvider,
     DeepseekProvider::DeepseekProvider,
     GeminiProvider::GeminiProvider,
@@ -163,6 +163,7 @@ impl HttpStreamHost for HttpFixture {
     }
 }
 
+#[operit_host_api::async_trait]
 impl HttpHost for HttpFixture {
     /// Declares in-memory image delivery for this network-only fixture.
     fn imageDelivery(&self) -> HttpImageDelivery {
@@ -170,7 +171,7 @@ impl HttpHost for HttpFixture {
     }
 
     /// Rejects blocking transport on the asynchronous provider path.
-    fn executeHttpRequest(&self, _: HttpRequestData) -> HostResult<HttpResponseData> {
+    async fn executeHttpRequest(&self, _: HttpRequestData) -> HostResult<HttpResponseData> {
         panic!("async transport required")
     }
 
@@ -350,7 +351,7 @@ async fn retries_after_first_output_timeout(
         .unwrap();
     let collect = async {
         let mut text = String::new();
-        output.collect(&mut |chunk| text.push_str(&chunk)).await;
+        output.collect(&mut |event| { if let operit_model::AiResponseStream::AiResponseEvent::Text { text: chunk, .. } = event { text.push_str(&chunk); } }).await;
         (text, output.terminal_failure())
     };
     let drive = async {
@@ -377,13 +378,10 @@ async fn retries_after_first_output_timeout(
         assert_eq!(deadline.delay_ms, 120_000);
         let second = requests.recv().await.unwrap();
         second.headers(stream);
-        second.bytes(if stream {
-            protocol.output(0)
-        } else {
-            protocol.json()
-        });
         if stream {
-            second.bytes(protocol.completion());
+            second.bytes(&format!("{}{}", protocol.output(0), protocol.completion()));
+        } else {
+            second.bytes(protocol.json());
         }
         (second.closed)(Ok(()));
     };
@@ -416,10 +414,13 @@ async fn output_disarms_deadline(harness: &mut Harness, protocol: Protocol, kind
         first.headers(true);
         first.bytes(protocol.output(kind));
         deadline.expired.closed().await;
+        let mut idle = timers.recv().await.unwrap();
+        assert_eq!(idle.delay_ms, 90_000);
         provider.cancel_streaming();
+        idle.expired.closed().await;
     };
     let (failure, ()) = futures_util::future::join(collect, drive).await;
-    assert_eq!(failure, None);
+    assert_eq!(failure, Some(AiServiceError::RequestCancelled.to_string()));
     assert_eq!(http.cancelled.lock().unwrap().len(), 1);
     assert!(timers.try_recv().is_err());
 }
@@ -467,7 +468,7 @@ async fn terminal_cases(harness: &mut Harness, protocol: Protocol, retries: bool
     };
     let (failure, (attempts, _pending)) = futures_util::future::join(collect, drive).await;
     if cancel {
-        assert_eq!(failure, None);
+        assert_eq!(failure, Some(AiServiceError::RequestCancelled.to_string()));
     } else {
         assert_eq!(
             failure.as_deref(),
@@ -491,19 +492,54 @@ async fn retries_discard_partial_output(harness: &mut Harness, protocol: Protoco
         first.headers(true);
         first.bytes(protocol.output(kind));
         deadline.expired.closed().await;
+        let mut idle = harness.timers.recv().await.unwrap();
+        assert_eq!(idle.delay_ms, 90_000);
         (first.closed)(Err("fixture connection interrupted".into()));
+        idle.expired.closed().await;
         let retry = harness.timers.recv().await.unwrap();
         assert_eq!(retry.delay_ms, 1000);
         retry.expired.send(()).unwrap();
         let _deadline = harness.timers.recv().await.unwrap();
         let second = harness.requests.recv().await.unwrap();
         second.headers(true);
-        second.bytes(protocol.output(0));
-        second.bytes(protocol.completion());
+        second.bytes(&format!("{}{}", protocol.output(0), protocol.completion()));
         (second.closed)(Ok(()));
     };
     let (text, ()) = futures_util::future::join(collect, drive).await;
     assert_eq!(text.unwrap().trim(), "ok", "{protocol:?} kind={kind}");
+}
+
+/// Renews the idle window on heartbeat bytes and retries after the renewed window expires.
+async fn retries_after_stream_idle(harness: &mut Harness, protocol: Protocol) {
+    harness.http.cancelled.lock().unwrap().clear();
+    let mut provider = protocol.provider();
+    let output = provider.send_message(request(true, true, Arc::default())).await.unwrap();
+    let drive = async {
+        let mut first_output = harness.timers.recv().await.unwrap();
+        let first = harness.requests.recv().await.unwrap();
+        first.headers(true);
+        first.bytes(&protocol.output(0).replace("\"ok\"", "\"partial\""));
+        first_output.expired.closed().await;
+        let mut idle = harness.timers.recv().await.unwrap();
+        assert_eq!(idle.delay_ms, 90_000);
+        first.bytes(": heartbeat\n\n");
+        idle.expired.closed().await;
+        let renewed = harness.timers.recv().await.unwrap();
+        assert_eq!(renewed.delay_ms, idle.delay_ms);
+        first.bytes("");
+        renewed.expired.send(()).unwrap();
+        let retry = harness.timers.recv().await.unwrap();
+        assert_eq!(retry.delay_ms, 1000);
+        assert_eq!(*harness.http.cancelled.lock().unwrap(), [first.id]);
+        retry.expired.send(()).unwrap();
+        let _deadline = harness.timers.recv().await.unwrap();
+        let second = harness.requests.recv().await.unwrap();
+        second.headers(true);
+        second.bytes(&format!("{}{}", protocol.output(0), protocol.completion()));
+        (second.closed)(Ok(()));
+    };
+    let (text, ()) = futures_util::future::join(collect_response_text(output), drive).await;
+    assert_eq!(text.unwrap().trim(), "ok", "{protocol:?}");
 }
 
 /// Runs serially because each case intentionally owns the process-wide Host contracts.
@@ -530,6 +566,7 @@ async fn model_first_output_deadline_covers_missing_headers_and_retries() {
             terminal_cases(&mut harness, protocol, false, false).await;
             terminal_cases(&mut harness, protocol, true, false).await;
             terminal_cases(&mut harness, protocol, true, true).await;
+            retries_after_stream_idle(&mut harness, protocol).await;
         }
         for protocol in [Protocol::Deepseek, Protocol::Responses] {
             for kind in 0..3 {

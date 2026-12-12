@@ -1,9 +1,10 @@
 # Coding Suite
 
-Enable `com.operit.coding_suite` in plugin management to use the coding environment.
-It is installed as a built-in plugin but disabled by default so ordinary character
-conversations keep their existing configuration. Activation applies to the current
-plugin installation scope, not just one conversation.
+New installations start with `com.operit.coding_suite` enabled and character cards
+disabled. Existing installations retain their package settings. A successful full
+Operit1 snapshot import enables character cards and disables Coding Suite; importing
+only model configuration does not change the environment. Activation applies to the
+current plugin installation scope, not just one conversation.
 
 While enabled, its manifest `suspends` declaration excludes
 `com.operit.character_cards` from the executable plugin graph. Required dependents,
@@ -37,8 +38,9 @@ file contributes no project instructions. Read failures are reported through the
 prompt hook error mechanism; an inaccessible file is not treated as missing.
 Nested directory instructions remain the coding agent's responsibility when it
 works in those directories. The plugin reads the exact `AGENTS.md` filename.
-Send and estimate requests share this composition hook. A separate send-only hook
-records the memory destination without modifying the system prompt or chat history.
+Send and estimate requests share this composition hook. Time is attached during
+input processing and persisted with the user message, preserving it in later
+history for prompt caching. The send-only hook only records the memory destination.
 
 ## Project timeline
 

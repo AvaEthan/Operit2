@@ -6,7 +6,10 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "default"
+      "default",
+      "tablet",
+      "2in1",
+      "wearable"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
@@ -50,8 +53,6 @@
       {"name": "ohos.permission.KEEP_BACKGROUND_RUNNING"},
       {"name" :  "ohos.permission.INTERNET"},
       {"name" :  "ohos.permission.GET_NETWORK_INFO"},
-      {"name": "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY"},
-      {"name": "ohos.permission.kernel.DISABLE_CODE_MEMORY_PROTECTION"},
       {
         "name": "ohos.permission.ACCESS_BLUETOOTH",
         "reason": "$string:permission_bluetooth_reason",
@@ -93,16 +94,6 @@
           "when": "inuse"
         }
       },
-    ],
-    "hnpPackages": [
-      {
-        "package": "harmonix-public.hnp",
-        "type": "public"
-      },
-      {
-        "package": "harmonix-private.hnp",
-        "type": "private"
-      }
     ]
   }
 }

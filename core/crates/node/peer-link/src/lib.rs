@@ -8,7 +8,7 @@ use operit_link::{CoreLinkRequest, CoreLinkResponse};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod transport;
-pub use transport::HostPeerLink;
+pub use transport::{HostPeerLink, StreamHostPeerLink};
 pub use operit_relay_protocol as relay_protocol;
 pub use transport::relay;
 
@@ -29,6 +29,7 @@ pub enum PeerTransport {
     Serial,
     Bluetooth,
     Relay,
+    Ice,
 }
 
 /// Enumerates independently available inbound peer transports and LAN discovery.
@@ -131,6 +132,35 @@ pub trait PeerListener: Send + Sync {
 /// 传输契约；I/O 使用显式传入的 Host。
 #[async_trait]
 pub trait PeerLink: Send + Sync {
+    /// Carrier availability for dialing and discovery, independent of remote permission.
+    fn supportsTransport(&self, _transport: PeerTransport) -> bool { true }
+
+    /// The selected carrier implementation may expose fewer listeners than the Host.
+    fn listenerCapabilities(&self, host: &HostManager) -> PeerListenerCapabilities {
+        HostPeerLink::listenerCapabilities(host)
+    }
+
+    /// Frames a negotiated ICE session only when the selected carrier supports it.
+    fn connectIce(
+        &self,
+        _source: PeerEndpoint,
+        _target: PeerEndpoint,
+        _session: Arc<dyn operit_host_api::IceSession>,
+    ) -> Result<Arc<dyn PeerConnection>, String> {
+        Err("Selected Link does not support ICE connections".into())
+    }
+
+    /// Supplies node-local credentials only to carriers that support relay dialing.
+    async fn connectRelay(
+        &self,
+        _host: Arc<HostManager>,
+        _source: PeerEndpoint,
+        _target: PeerEndpoint,
+        _config: &relay_protocol::RelayConfig,
+    ) -> Result<Arc<dyn PeerConnection>, String> {
+        Err("Selected Link does not support relay connections".into())
+    }
+
     async fn connect(
         &self,
         host: Arc<HostManager>,

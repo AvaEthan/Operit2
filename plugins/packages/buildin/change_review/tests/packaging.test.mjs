@@ -5,13 +5,14 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { unzipSync } from 'fflate';
 import { buildPackage } from '../scripts/build.mjs';
-import { readSdkScript } from '../../../../../tools/runtime/compose_scripts.mjs';
+import { readSdkScript } from '../../../../tools/compose_scripts.mjs';
 import { composeStreamFixture } from '../../../../../tools/tests/support/compose_stream_fixture.mjs';
 import { message } from './runtime.mjs';
 
 /** Loads only archive-owned modules, preserving the runtime's exported-function metadata. */
 function runtime(files, registrationOnly) {
-  const context = vm.createContext({ console,
+  /** Mirrors the production execution prelude: the host injects getLang into every plugin realm. */
+  const context = vm.createContext({ console, getLang: () => 'en',
     __operitCurrentCallId: 'change-review-registration',
     __operitGetCallState: () => ({ params: { toolPkgId: 'com.operit.change_review', __operit_toolpkg_api_version: '2.0.0' } }),
   });

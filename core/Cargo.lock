@@ -2610,6 +2610,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "futures-channel",
  "http",
  "http-body-util",
  "js-sys",
@@ -2794,6 +2795,7 @@ dependencies = [
 name = "operit-model"
 version = "2.0.0-preview.17"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "operit-host-api",
  "operit-link",
@@ -2826,6 +2828,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bytes",
+ "flate2",
  "futures-util",
  "http",
  "http-body-util",
@@ -2890,6 +2893,7 @@ dependencies = [
  "json5",
  "operit-host-api",
  "operit-host-native-scheduler",
+ "operit-model",
  "operit-plugin-sdk-codegen",
  "operit-plugin-sdk-macros",
  "operit-plugin-theme",
@@ -3133,9 +3137,10 @@ dependencies = [
 
 [[package]]
 name = "operit-runtime"
-version = "2.0.0-preview.49"
+version = "2.0.0-preview.51"
 dependencies = [
  "aes",
+ "arc-swap",
  "async-trait",
  "base64 0.22.1",
  "chrono",

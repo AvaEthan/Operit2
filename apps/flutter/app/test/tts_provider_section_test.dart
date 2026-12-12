@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:operit2/ui/features/chat/tts/TtsFloatingPanel.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -11,87 +13,91 @@ import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart' as core;
 import 'package:operit2/data/preferences/UserPreferencesManager.dart';
 import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:operit2/ui/common/components/M3LoadingIndicator.dart';
+import 'package:operit2/ui/features/settings/components/SettingsSatinControls.dart';
 import 'package:operit2/ui/features/settings/tts/TtsSettingsPanel.dart';
 import 'package:operit2/ui/theme/OperitTheme.dart';
 
 /// Verifies global voice selection preserves the existing provider widget tree.
 void main() {
+  testWidgets('HTTP TTS reports missing JSON fields before saving', (tester,
+  ) async {
+    final bridge = _TtsSettingsBridge();
+    await _pumpSection(tester, bridge);
+    await tester.tap(find.byTooltip('添加 TTS 供应商'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HTTP TTS'));
+    await tester.pumpAndSettle();
+
+    final endpoint = find.widgetWithText(TextFormField, 'Endpoint');
+    final headers = find.widgetWithText(TextFormField, 'Headers JSON');
+    final pipeline = find.widgetWithText(TextFormField, '响应管道 JSON');
+    final save = find.widgetWithText(FilledButton, '保存');
+    await tester.enterText(endpoint, 'http://localhost/tts');
+    await tester.enterText(headers, '[{"key":"X-Test","value":"1"}]');
+    await tester.enterText(pipeline, '[{"type":"pick","expression":"audio"}]');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Headers JSON.name'), findsOneWidget);
+    expect(bridge.calls.where((call) => call.methodName == 'createTtsConfig'), isEmpty,
+    );
+
+    await tester.enterText(headers, '[{"name":"X-Test","value":"1"}]');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('响应管道 JSON[1].path'), findsOneWidget);
+    await tester.enterText(pipeline, r'[{"stepType":"parse_json","path":""},{"stepType":"pick","path":"$.audio_files[0].url"},{"stepType":"http_get","path":""}]',
+    );
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final saved = bridge.configs.last;
+    expect(saved.providerType, 'HTTP_TTS');
+    expect(saved.apiKey, isEmpty);
+    expect(saved.model, isEmpty);
+    expect(saved.responsePipeline[1].path, r'$.audio_files[0].url');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
-    'global selection keeps the section and both providers expanded',
-    (tester) async {
+    'single-layer cards open workspace and update global selection',
+    (tester,
+  ) async {
       final bridge = _TtsSettingsBridge();
       await _pumpSection(tester, bridge);
       await tester.tap(find.text('TTS 供应商'));
       await tester.pumpAndSettle();
+
+      final sectionState = tester.state(
+        find.byType(SatinCollapsibleSectionCard),
+      );
+      final sectionSize = tester.getSize(find.byType(TtsProviderSection));
+      expect(find.text('系统 TTS'), findsOneWidget);
+      expect(find.text('系统默认音色'), findsOneWidget);
+      expect(find.text('SiliconFlow'), findsOneWidget);
+      expect(find.text('remote-model · remote-voice'), findsNothing);
+      expect(find.text('全局当前'), findsOneWidget);
+
       await tester.tap(find.text('SiliconFlow'));
       await tester.pumpAndSettle();
-
-      final sectionState = tester.state(find.byType(ExpansionTile));
-      final sectionSize = tester.getSize(find.byType(TtsProviderSection));
-      final initialReads = bridge.calls.length;
+      expect(find.byType(Dialog), findsOneWidget);
       expect(find.text('remote-model · remote-voice'), findsOneWidget);
-      expect(find.text('系统默认音色'), findsOneWidget);
 
+      final initialReads = bridge.calls.length;
       await tester.tap(find.text('设为全局'));
       await tester.pump();
-      expect(find.byType(M3LoadingIndicator), findsNothing);
-      expect(find.text('remote-model · remote-voice'), findsOneWidget);
-      expect(find.text('系统默认音色'), findsOneWidget);
       expect(bridge.calls, hasLength(initialReads + 1));
       expect(bridge.calls.last.methodName, 'setCurrentTtsConfigId');
       expect(bridge.calls.last.args, <String, Object?>{'id': 'remote'});
 
       bridge.completeSelection();
-      await tester.pump();
-      expect(find.byType(M3LoadingIndicator), findsNothing);
       await tester.pumpAndSettle();
-
-      expect(tester.state(find.byType(ExpansionTile)), same(sectionState));
-      expect(tester.getSize(find.byType(TtsProviderSection)), sectionSize);
-      expect(find.text('remote-model · remote-voice'), findsOneWidget);
-      expect(find.text('系统默认音色'), findsOneWidget);
-      expect(bridge.calls, hasLength(initialReads + 1));
+      expect(find.text('全局当前'), findsWidgets);
       expect(
-        tester.getTopLeft(find.text('全局当前')).dy,
-        lessThan(tester.getTopLeft(find.text('系统 TTS')).dy),
-      );
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.text('设为全局'));
-      bridge.completeSelection();
-      await tester.pumpAndSettle();
-      expect(bridge.calls, hasLength(initialReads + 2));
-      expect(
-        tester.getTopLeft(find.text('全局当前')).dy,
-        greaterThan(tester.getTopLeft(find.text('系统 TTS')).dy),
+        tester.state(find.byType(SatinCollapsibleSectionCard)),
+        same(sectionState),
       );
       expect(tester.getSize(find.byType(TtsProviderSection)), sectionSize);
       expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('selection does not reopen a manually collapsed provider', (
-    tester,
-  ) async {
-    final bridge = _TtsSettingsBridge();
-    await _pumpSection(tester, bridge);
-    await tester.tap(find.text('TTS 供应商'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('系统 TTS'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('SiliconFlow'));
-    await tester.pumpAndSettle();
-    expect(find.text('系统默认音色'), findsNothing);
-
-    await tester.tap(find.text('设为全局'));
-    bridge.completeSelection();
-    await tester.pumpAndSettle();
-
-    expect(find.text('remote-model · remote-voice'), findsOneWidget);
-    expect(find.text('系统默认音色'), findsNothing);
-    expect(find.text('全局当前'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+    });
 
   testWidgets(
     'inactive TTS deletion uses only the independent configuration manager',
@@ -105,7 +111,6 @@ void main() {
       await tester.tap(find.text('remote-model · remote-voice'));
       await tester.pumpAndSettle();
 
-      expect(find.text('编辑 TTS 音色'), findsOneWidget);
       expect(find.widgetWithText(TextButton, '删除'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, '删除'));
       await tester.pumpAndSettle();
@@ -128,10 +133,11 @@ void main() {
       await _pumpSection(tester, bridge);
       await tester.tap(find.text('TTS 供应商'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('系统默认音色'));
+      await tester.tap(find.text('系统 TTS'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('系统默认音色').last);
       await tester.pumpAndSettle();
 
-      expect(find.text('编辑 TTS 音色'), findsOneWidget);
       final l10n = AppLocalizations.of(
         tester.element(find.byType(TtsProviderSection)),
       )!;
@@ -164,6 +170,53 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('closing a preview dismisses it during pending host playback', (
+    tester,
+  ) async {
+    final bridge = _TtsSettingsBridge();
+    await _pumpSection(tester, bridge);
+    await tester.tap(find.text('TTS 供应商'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SiliconFlow'));
+    await tester.pumpAndSettle();
+
+    final preview = find.byTooltip('试听');
+    final close = find.descendant(
+      of: find.byType(TtsFloatingPanel),
+      matching: find.byTooltip('关闭'),
+    );
+    await tester.tap(preview);
+    await tester.pump();
+    expect(bridge.calls.last.methodName, 'playAudio');
+    expect(close, findsOneWidget);
+
+    await tester.tap(close);
+    await tester.pump();
+    expect(bridge.calls.last.methodName, 'stopSpeech');
+    expect(close, findsNothing);
+    expect(preview, findsOneWidget);
+
+    bridge.playbackGate.complete();
+    bridge.stopGate.complete();
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      bridge.calls.where((call) => call.methodName == 'stopSpeech'),
+      hasLength(2),
+    );
+
+    bridge.playbackGate = Completer<void>();
+    await tester.tap(preview);
+    await tester.pump();
+    expect(close, findsOneWidget);
+    await tester.tap(close);
+    bridge.playbackGate.complete();
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+  });
 }
 
 /// Mounts the same initially collapsed TTS section used by model settings.
@@ -173,8 +226,10 @@ Future<void> _pumpSection(
 ) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(600, 1200);
+  tester.platformDispatcher.localesTestValue = const [Locale('zh')];
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.platformDispatcher.clearLocalesTestValue);
   await tester.pumpWidget(
     OperitTheme(
       initialThemePreferenceSnapshot:
@@ -240,6 +295,8 @@ class _TtsSettingsBridge extends OperitRuntimeBridge {
   String currentConfigId = 'system';
   late Completer<Uint8List> selection;
   late String requestedConfigId;
+  Completer<void> playbackGate = Completer<void>();
+  final stopGate = Completer<void>();
 
   /// Completes persistence separately from the button tap to expose loading frames.
   void completeSelection() {
@@ -253,12 +310,48 @@ class _TtsSettingsBridge extends OperitRuntimeBridge {
     calls.add(request);
     final Object? result;
     switch (request.methodName) {
+      case 'getTtsConfig':
+        final id = (request.args as Map)['id'] as String;
+        result = configs.singleWhere((config) => config.id == id).toJson();
+      case 'synthesizeWithConfig':
+        result = const core.TtsSynthesisResult(
+          audioPaths: ['runtime:audio/preview.wav'],
+          audioStoragePaths: ['audio/preview.wav'],
+        ).toJson();
+      case 'playAudio':
+        await playbackGate.future;
+        result = const core.TtsPlaybackResult(
+          path: 'runtime:audio/preview.wav',
+          started: true,
+          details: 'Started',
+        ).toJson();
+      case 'stopSpeech':
+        await stopGate.future;
+        result = const core.TtsHostPlaybackResult(
+          path: '',
+          active: false,
+          paused: false,
+          details: 'Stopped',
+        ).toJson();
       case 'getAllTtsConfigs':
         result = configs.map((config) => config.toJson()).toList();
       case 'getCurrentTtsConfigId':
         result = currentConfigId;
       case 'getProviderCatalogEntries':
         result = <Object?>[
+          const core.TtsProviderCatalogEntry(
+            providerTypeId: 'HTTP_TTS',
+            displayName: 'HTTP TTS',
+            defaultEndpoint: '',
+            defaultModel: '',
+            defaultResponseFormat: 'wav',
+            defaultHttpMethod: 'POST',
+            defaultContentType: 'application/x-www-form-urlencoded',
+            defaultRequestBody: 'text={text}',
+            defaultHeaders: [],
+            defaultResponsePipeline: [],
+            operations: [],
+          ).toJson(),
           const core.TtsProviderCatalogEntry(
             providerTypeId: 'SYSTEM_TTS',
             displayName: '系统 TTS',
@@ -281,6 +374,14 @@ class _TtsSettingsBridge extends OperitRuntimeBridge {
         final count = configs.length;
         configs.removeWhere((config) => config.id == id);
         result = configs.length != count;
+      case 'createTtsConfig':
+        final args = request.args as Map<String, Object?>;
+        final saved = <String, Object?>{
+          ...args['config'] as Map<String, Object?>,
+          'id': 'custom',
+        };
+        configs.add(core.CoreOperitModelTtsConfigTtsConfig.fromJson(saved));
+        result = saved;
       case 'setCurrentTtsConfigId':
         requestedConfigId = (request.args as Map)['id'] as String;
         selection = Completer<Uint8List>();

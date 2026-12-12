@@ -166,6 +166,8 @@ fn rescue_excludes_host_storage_and_preserves_destination_environments() {
         "runtime/identities/a/terminal/rootfs/image/sdcard/record",
         "runtime/ohos-vroot/rootfs/bin/sh",
         "runtime/identities/a/config/preferences/terminal_profiles.json",
+        "runtime/sync/local_device_id",
+        "runtime/identities/a/sync/local_device_id",
     ];
     for path in private { source.write(path, b"source Host bytes"); }
     #[cfg(unix)]
@@ -207,6 +209,7 @@ fn rescue_import_ignores_archived_host_storage_and_nodes() {
     source.write("runtime/data/record", b"portable data");
     source.write("runtime/identities/a/terminal/rootfs/source/bin/sh", b"source environment");
     source.write("runtime/config/preferences/terminal_profiles.json", b"source profiles");
+    source.write("runtime/sync/local_device_id", b"source identity");
     // A separate owning root lets the fixture collect the historical, unfiltered archive layout.
     let legacy = NativeRescueHost::new(&source.0.join("runtime"), source.layout("unused", "workspaces"), None).unwrap();
     let (mut files, mut nodes) = (Vec::new(), Vec::new());
@@ -223,14 +226,16 @@ fn rescue_import_ignores_archived_host_storage_and_nodes() {
     let target = Fixture::new();
     let private = "runtime/identities/a/terminal/rootfs/target/bin/sh";
     target.write(private, b"target environment");
+    target.write("runtime/sync/local_device_id", b"target identity");
     let mut importing = target.session(None);
     let id = transfer(&json!({"fileReference": archive_path}), &mut importing);
     let manifest = importing.execute(json!({"operation":"inspect", "archiveId":id})).unwrap();
+    importing.execute(json!({"operation":"restore", "archiveId":id})).unwrap();
+    assert_eq!(fs::read(target.0.join("runtime/sync/local_device_id")).unwrap(), b"target identity");
     assert_eq!(manifest["files"].as_array().unwrap().len(), 2);
     assert!(manifest["metadata"]["storageNodes"].as_array().unwrap().iter().all(|node| {
         !Path::new(node["path"].as_str().unwrap()).strip_prefix("runtime").is_ok_and(is_host_private_runtime_path)
     }));
-    importing.execute(json!({"operation":"restore", "archiveId":id})).unwrap();
     assert_eq!(fs::read(target.0.join("runtime/data/record")).unwrap(), b"portable data");
     assert_eq!(fs::read(target.0.join(private)).unwrap(), b"target environment");
     assert!(!target.0.join("runtime/identities/a/terminal/rootfs/source").exists());

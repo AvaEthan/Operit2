@@ -1,6 +1,7 @@
 use futures_util::future::{AbortHandle, Abortable, BoxFuture, Shared};
 use futures_util::FutureExt;
 use operit_store::ChatExecutionLease::ChatExecutionLease;
+use operit_store::repository::ChatHistoryManager::summarySnapshotStillCurrent;
 use operit_util::stream::Stream::Stream;
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -56,24 +57,7 @@ struct ConversationSummaryRequest {
     chatProviderIdOverride: Option<String>,
     chatModelIdOverride: Option<String>,
     autoContinue: bool,
-    requireCurrentChat: bool,
     trigger: Option<SummaryTriggerContext>,
-}
-
-/// Uses the original snapshot while it remains a prefix, otherwise uses current history.
-fn summaryHistoryForExecution(snapshot: Vec<ChatMessage>, current: Vec<ChatMessage>) -> Vec<ChatMessage> {
-    if snapshot.len() <= current.len()
-        && snapshot.iter().zip(&current).all(|(captured, live)| {
-            captured.timestamp == live.timestamp
-                && captured.sender == live.sender
-                && captured.parts == live.parts
-                && captured.selectedVariantIndex == live.selectedVariantIndex
-        })
-    {
-        snapshot
-    } else {
-        current
-    }
 }
 
 /// Separates optional history scheduling from the token guard needed during every persisted tool loop.
@@ -133,9 +117,9 @@ impl MessageCoordinationDelegate {
         messageProcessingDelegate: MessageProcessingDelegate,
     ) -> Self {
         Self {
+            tokenStatisticsDelegate: messageProcessingDelegate.tokenStatisticsDelegate.clone(),
             chatHistoryDelegate,
             messageProcessingDelegate,
-            tokenStatisticsDelegate: TokenStatisticsDelegate::default(),
             isUpdatingMemory: false,
             currentPromptFunctionType: PromptFunctionType::CHAT,
             currentChatProviderIdOverride: None,
@@ -371,11 +355,11 @@ impl MessageCoordinationDelegate {
                 return None;
             }
         };
-        let (inputTokens, outputTokens) = (chat.inputTokens, chat.outputTokens);
+        service.publishRequestWindowEstimateWithBreakdown(newWindowSize, breakdown);
         self.tokenStatisticsDelegate.setTokenCountsWithBreakdown(
             Some(targetChatId.clone()),
-            inputTokens,
-            outputTokens,
+            chat.inputTokens,
+            chat.outputTokens,
             newWindowSize,
             breakdown,
         );
@@ -542,14 +526,9 @@ impl MessageCoordinationDelegate {
         defaultHostRuntimeTaskSchedulerHost().scheduleHostRuntimeAsyncTask(
             "message-variant-collection",
             Box::new(move || Box::pin(async move {
-                let mut content = String::new();
-                contentStream
-                    .collect(&mut |chunk| {
-                        content.push_str(&chunk);
-                    })
-                    .await;
-                variantMessage.parts = MessagePartCodec::parseAssistantMarkup(&content)
-                    .expect("regenerated assistant markup must parse into message parts");
+                contentStream.collect(&mut |_| {}).await;
+                if contentStream.terminal_failure().is_some() { return; }
+                variantMessage.parts = contentStream.current_parts();
                 variantMessage.isVariantPreview = false;
                 history.addMessageVariant(targetMessage.timestamp, variantMessage, Some(chatId));
             })),
@@ -910,7 +889,6 @@ impl MessageCoordinationDelegate {
                         chatProviderIdOverride: Some(providerId),
                         chatModelIdOverride: Some(modelId),
                         autoContinue: false,
-                        requireCurrentChat: true,
                         trigger: Some(SummaryTriggerContext {
                             current_tokens: chat.currentWindowSize,
                             max_tokens: maxTokens,
@@ -972,7 +950,7 @@ impl MessageCoordinationDelegate {
                     chatId, participantId: Some(configuration.profile.id.clone()),
                     configuration: configuration.clone(), promptFunctionType: PromptFunctionType::CHAT,
                     chatProviderIdOverride: None, chatModelIdOverride: None,
-                    autoContinue: false, requireCurrentChat: false,
+                    autoContinue: false,
                     trigger: Some(SummaryTriggerContext {
                         current_tokens: window,
                         max_tokens: settings.context.maxContextTokens,
@@ -1141,7 +1119,7 @@ impl MessageCoordinationDelegate {
     ) -> Result<(), String> {
         if let Some(trigger) = request.trigger.as_mut() {
             let current = self.chatHistoryDelegate.getRuntimeChatHistory(request.chatId.clone());
-            messages = summaryHistoryForExecution(messages, current);
+            if !summarySnapshotStillCurrent(&messages, &current) { messages = current; }
             let (window, _) = Self::calculateStableWindowForHistoryFromDelegates(
                 &self.chatHistoryDelegate,
                 enhancedAiService,
@@ -1164,9 +1142,8 @@ impl MessageCoordinationDelegate {
             }
             trigger.current_tokens = window;
         }
-        let insertPosition = self
-            .chatHistoryDelegate
-            .findProperSummaryPosition(messages.clone());
+        let insertPosition = messages.iter().rposition(|message| message.sender == "ai")
+            .map_or(0, |index| index + 1);
         let beforeTimestamp = insertPosition
             .checked_sub(1)
             .and_then(|index| messages.get(index))
@@ -1182,6 +1159,7 @@ impl MessageCoordinationDelegate {
             workspaceFolders: self.chatHistoryDelegate.workspaceFolderPathsForChat(&chat),
             promptFunctionType: request.promptFunctionType.clone(),
         };
+        let summaryInput = messages.clone();
         let summary =
             AIMessageManager::summarizeMemory(
                 enhancedAiService, messages, request.autoContinue, request.chatId.clone(), &request.configuration, summaryOptions, progress, request.trigger, onNonFatalError,
@@ -1189,17 +1167,15 @@ impl MessageCoordinationDelegate {
                 .await
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| "No valid conversation summary was generated".to_string())?;
-        if request.requireCurrentChat
-            && self.chatHistoryDelegate.currentChatIdFlow.value().as_ref() != Some(&request.chatId)
-        {
-            return Ok(());
-        }
-        self.chatHistoryDelegate.addSummaryMessage(
+        if self.chatHistoryDelegate.addSummaryMessage(
             summary,
             beforeTimestamp,
             afterTimestamp,
-            Some(request.chatId.clone()),
-        );
+            request.chatId.clone(),
+            Some(&summaryInput),
+        )?.is_none() {
+            return Ok(());
+        }
         self.refreshStableContextWindow(
             enhancedAiService,
             Some(request.chatId),
@@ -1254,7 +1230,6 @@ impl MessageCoordinationDelegate {
                 chatProviderIdOverride: self.currentChatProviderIdOverride.clone(),
                 chatModelIdOverride: self.currentChatModelIdOverride.clone(),
                 autoContinue: false,
-                requireCurrentChat: false,
                 trigger: None,
             },
         ) {
@@ -1262,18 +1237,6 @@ impl MessageCoordinationDelegate {
             Err(error) => Err(error),
         };
         result.is_ok()
-    }
-
-    /// Starts a user-requested summary and waits for its host-owned task to finish.
-    pub async fn manuallySummarizeConversation(
-        &mut self,
-        enhancedAiService: &mut EnhancedAIService,
-    ) {
-        let Some(chatId) = self.chatHistoryDelegate.currentChatIdFlow.value() else {
-            return;
-        };
-        self.manuallySummarizeConversationForChat(enhancedAiService, chatId)
-            .await;
     }
 
     /// Compacts a persisted tool round and resumes the same committed user turn after compaction.
@@ -1287,40 +1250,38 @@ impl MessageCoordinationDelegate {
             .summaryTaskForChat(&request.chatId)
         {
             task.completion.await?;
-        }
-        if !self
-            .messageProcessingDelegate
-            .isCurrentChatTurn(&request.chatId, request.turnId)
-        {
-            return Err("Summary continuation no longer owns the chat turn".to_string());
-        }
-        let configuration = enhancedAiService.resolveChatConfigurationForOptions(&SendMessageOptions {
-            chatId: Some(request.chatId.clone()),
-            executionParticipantId: request.participantId.clone(),
-            promptFunctionType: request.promptFunctionType.clone(),
-            chatProviderIdOverride: request.chatProviderIdOverride.clone(),
-            chatModelIdOverride: request.chatModelIdOverride.clone(),
-            ..SendMessageOptions::new()
-        }).await.map_err(|error| error.to_string())?;
-        let messages = self
-            .chatHistoryDelegate
-            .getRuntimeChatHistory(request.chatId.clone());
-        self.launchSummary(
-            enhancedAiService,
-            messages,
-            ConversationSummaryRequest {
-                chatId: request.chatId.clone(),
-                configuration,
-                participantId: request.participantId.clone(),
+        } else {
+            if !self
+                .messageProcessingDelegate
+                .isCurrentChatTurn(&request.chatId, request.turnId)
+            {
+                return Err("Summary continuation no longer owns the chat turn".to_string());
+            }
+            let configuration = enhancedAiService.resolveChatConfigurationForOptions(&SendMessageOptions {
+                chatId: Some(request.chatId.clone()),
+                executionParticipantId: request.participantId.clone(),
                 promptFunctionType: request.promptFunctionType.clone(),
                 chatProviderIdOverride: request.chatProviderIdOverride.clone(),
                 chatModelIdOverride: request.chatModelIdOverride.clone(),
-                autoContinue: true,
-                requireCurrentChat: false,
-                trigger: None,
-            },
-        )?
-        .await?;
+                ..SendMessageOptions::new()
+            }).await.map_err(|error| error.to_string())?;
+            let messages = self.chatHistoryDelegate.getRuntimeChatHistory(request.chatId.clone());
+            self.launchSummary(
+                enhancedAiService,
+                messages,
+                ConversationSummaryRequest {
+                    chatId: request.chatId.clone(),
+                    configuration,
+                    participantId: request.participantId.clone(),
+                    promptFunctionType: request.promptFunctionType.clone(),
+                    chatProviderIdOverride: request.chatProviderIdOverride.clone(),
+                    chatModelIdOverride: request.chatModelIdOverride.clone(),
+                    autoContinue: true,
+                    trigger: None,
+                },
+            )?
+            .await?;
+        }
         if !self
             .messageProcessingDelegate
             .isCurrentChatTurn(&request.chatId, request.turnId)
@@ -1456,6 +1417,10 @@ mod summary_send_policy_tests {
 }
 
 #[cfg(test)]
+#[path = "SummaryLifecycleTests.rs"]
+mod summary_lifecycle_tests;
+
+#[cfg(test)]
 mod automatic_summary_tests {
     use super::*;
 
@@ -1515,11 +1480,11 @@ mod automatic_summary_tests {
         let user = ChatMessage::new_with_markdown_timestamp("user".into(), "question".into(), 3);
         let snapshot = vec![old.clone(), user.clone()];
         let replaced = vec![next, user.clone()];
-        assert_eq!(summaryHistoryForExecution(snapshot.clone(), replaced.clone()), replaced);
+        assert!(!summarySnapshotStillCurrent(&snapshot, &replaced));
         let edited = ChatMessage::new_with_markdown_timestamp("user".into(), "edited".into(), 3);
         let changed = vec![snapshot[0].clone(), edited];
-        assert_eq!(summaryHistoryForExecution(snapshot.clone(), changed.clone()), changed);
+        assert!(!summarySnapshotStillCurrent(&snapshot, &changed));
         let appended = vec![old, user.clone(), user];
-        assert_eq!(summaryHistoryForExecution(snapshot.clone(), appended), snapshot);
+        assert!(summarySnapshotStillCurrent(&snapshot, &appended));
     }
 }

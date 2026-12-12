@@ -93,6 +93,25 @@ Widget _renderGroup(
 }
 
 void main() {
+  testWidgets('keeps activity time in transient presentation nodes', (
+    tester,
+  ) async {
+    const completedTool = MarkdownNodeStable(
+      stableKey: 'historical-call',
+      type: MarkdownNodeType.xmlBlock,
+      content: 'run',
+      xmlTagName: 'tool',
+      activityStartedAtMs: 1000,
+      activityCompletedAtMs: 43000,
+      isStreaming: false,
+    );
+    await tester.pumpWidget(_renderGroup([completedTool], live: false));
+    expect(find.textContaining('Completed (42s)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(_renderGroup([completedTool], live: false));
+    expect(find.textContaining('Completed (42s)'), findsOneWidget);
+  });
+
   testWidgets('execution clock ticks do not regenerate the group body', (
     tester,
   ) async {

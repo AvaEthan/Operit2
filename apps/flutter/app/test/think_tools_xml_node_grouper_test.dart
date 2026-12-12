@@ -141,6 +141,29 @@ void main() {
   });
 
   group('ThinkToolsXmlNodeGrouper.group', () {
+    test('preserves activity identity when nodes are prepended', () {
+      const tool = MarkdownNodeStable(
+        type: MarkdownNodeType.xmlBlock,
+        content: 'run',
+        stableKey: 'call-41',
+        xmlTagName: 'tool',
+        isStreaming: false,
+      );
+      const grouper = ThinkToolsXmlNodeGrouper(showThinkingProcess: true);
+      final before = grouper.group([tool], 'reply').single as MarkdownGroupItem;
+      final after =
+          grouper.group([
+                const MarkdownNodeStable(
+                  type: MarkdownNodeType.plainText,
+                  content: 'Earlier paragraph',
+                  isStreaming: false,
+                ),
+                tool,
+              ], 'reply').last
+              as MarkdownGroupItem;
+      expect(after.stableKey, before.stableKey);
+    });
+
     test('collapses a thinking block with two tool calls', () {
       final items = const ThinkToolsXmlNodeGrouper(showThinkingProcess: true)
           .group(<MarkdownNodeStable>[
@@ -155,7 +178,6 @@ void main() {
       final group = items.single as MarkdownGroupItem;
       expect(group.startIndex, 0);
       expect(group.endIndexInclusive, 4);
-      expect(group.stableKey, 'think-tools-0');
     });
 
     test('collapses four calls followed by four results into one group', () {
@@ -179,7 +201,6 @@ void main() {
       final group = items.single as MarkdownGroupItem;
       expect(group.startIndex, 0);
       expect(group.endIndexInclusive, 7);
-      expect(group.stableKey, 'think-tools-0');
     });
 
     test('keeps line-break separators inside one four-call group', () {
@@ -188,6 +209,7 @@ void main() {
         _break(),
         _xml('<tool name="daily_life:device_status" />'),
         _break(),
+        _xml(''),
         _xml('<tool name="visit_web" />'),
         _break(),
         _xml('<tool name="list_core_nodes" />'),
@@ -227,7 +249,6 @@ void main() {
       final group = items.single as MarkdownGroupItem;
       expect(group.startIndex, 0);
       expect(group.endIndexInclusive, 2);
-      expect(group.stableKey, 'think-tools-0');
     });
 
     test('groups a single tool call with its result', () {
@@ -241,7 +262,6 @@ void main() {
       final group = items.single as MarkdownGroupItem;
       expect(group.startIndex, 0);
       expect(group.endIndexInclusive, 1);
-      expect(group.stableKey, 'think-tools-0');
     });
 
     test('collapses a thinking block with one write tool call', () {
@@ -256,7 +276,6 @@ void main() {
       final group = items.single as MarkdownGroupItem;
       expect(group.startIndex, 0);
       expect(group.endIndexInclusive, 2);
-      expect(group.stableKey, 'think-tools-0');
     });
 
     for (final first in [
@@ -283,7 +302,6 @@ void main() {
         final group = items.single as MarkdownGroupItem;
         expect(group.startIndex, 0);
         expect(group.endIndexInclusive, nodes.length - 1);
-        expect(group.stableKey, 'think-tools-0');
       });
     }
 

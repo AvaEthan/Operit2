@@ -1,9 +1,10 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
-import '../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../ApiErrorText.dart';
 
 class CommonNetworkErrorView extends StatelessWidget {
@@ -19,7 +20,7 @@ class CommonNetworkErrorView extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final summary = NetworkErrorSummary.fromDetails(
       errorDetails,
       errorText,
@@ -49,7 +50,7 @@ class CommonNetworkErrorView extends StatelessWidget {
                       summary.title,
                       style: textTheme.titleSmall?.copyWith(
                         color: colorScheme.onErrorContainer,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 4),

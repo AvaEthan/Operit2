@@ -24,7 +24,7 @@ class ThemeAssetImport {
   final String fileName;
 }
 
-class ThemeAssetStore implements ThemeAssetResolver {
+class ThemeAssetStore implements ThemeMediaAssetResolver {
   /// Creates a store backed by the runtime storage repository.
   ThemeAssetStore({
     GeneratedRepositoryRuntimeStorageRepositoryCoreProxy? runtimeStorage,
@@ -39,6 +39,48 @@ class ThemeAssetStore implements ThemeAssetResolver {
   final GeneratedRepositoryRuntimeStorageRepositoryCoreProxy _runtimeStorage;
 
   final ThemeFontRegistry _fontRegistry;
+
+  /// Reads bounded VFS frames without a whole-file Base64 allocation.
+  @override
+  Stream<Uint8List> readStream(String reference) async* {
+    final requestStack = StackTrace.current;
+    var kind = ThemeAssetFailureKind.read;
+    var offset = 0;
+    try {
+      while (true) {
+        final encoded = await _runtimeStorage.readBase64Chunk(
+          path: reference,
+          offset: offset,
+          length: _chunkBytes,
+        );
+        if (encoded == null) {
+          kind = ThemeAssetFailureKind.missing;
+          throw StateError('Theme asset is missing: $reference');
+        }
+        final bytes = base64Decode(encoded);
+        if (bytes.isEmpty) break;
+        if (bytes.length > _chunkBytes) {
+          throw StateError('Theme asset chunk exceeds its byte budget');
+        }
+        offset += bytes.length;
+        yield bytes;
+      }
+      if (offset == 0) {
+        kind = ThemeAssetFailureKind.empty;
+        throw StateError('Theme asset is empty: $reference');
+      }
+    } catch (error, stack) {
+      throw ThemeAssetFailure.capture(
+        reference: reference,
+        stage: ThemeAssetStage.read,
+        kind: kind,
+        cause: error,
+        originalStackTrace: stack,
+        requestStackTrace: requestStack,
+        byteLength: offset,
+      );
+    }
+  }
 
   /// Prepares fonts before persisting a path that appearance will activate.
   Future<ThemeAssetImport> importFontFile(XFile file) async {
@@ -61,48 +103,17 @@ class ThemeAssetStore implements ThemeAssetResolver {
     if (fileName.trim().isEmpty) {
       throw StateError('theme asset file name is empty');
     }
-    final extension = _themeAssetExtension(fileName);
     await _fontRegistry.registerBytes(reference: fileName, bytes: bytes);
-    final directory = await _runtimeStorage.themeAssetsDirPath();
-    final digest = sha256.convert(bytes).toString().substring(0, 16);
-    final storagePath = '$directory/$digest.$extension';
-    await _runtimeStorage.writeBytesStream(
-      path: storagePath,
-      expectedByteLength: bytes.length,
-      bytes: Stream<Uint8List>.fromIterable(_chunks(bytes)),
-    );
-    return ThemeAssetImport(
-      storagePath: storagePath,
-      bytes: bytes,
-      fileName: fileName,
-    );
+    return importBytes(bytes: bytes, fileName: fileName);
   }
 
   /// Reads saved fonts in bounded frames, including fonts imported before this version.
-  Future<Uint8List> readFontBytes(String storagePath) async {
-    final content = BytesBuilder(copy: false);
-    while (true) {
-      final chunk = await _runtimeStorage.readBase64Chunk(
-        path: storagePath,
-        offset: content.length,
-        length: _chunkBytes,
-      );
-      if (chunk == null) {
-        throw StateError('theme asset is missing: $storagePath');
-      }
-      if (chunk.isEmpty) break;
-      final bytes = base64Decode(chunk);
-      if (bytes.length > _chunkBytes ||
-          content.length + bytes.length > themePrivateFontMaxBytes) {
-        throw StateError('Theme font byte budget exceeded: $storagePath');
-      }
-      content.add(bytes);
-    }
-    return content.takeBytes();
-  }
+  Future<Uint8List> readFontBytes(String storagePath) =>
+      readBytes(storagePath, maxBytes: themePrivateFontMaxBytes);
 
   static const int _chunkBytes = 1024 * 1024;
 
+  /// Splits file-picker frames to match the runtime's bounded transport budget.
   static Iterable<Uint8List> _chunks(Uint8List bytes) sync* {
     for (var offset = 0; offset < bytes.length; offset += _chunkBytes) {
       final end = offset + _chunkBytes;
@@ -114,22 +125,32 @@ class ThemeAssetStore implements ThemeAssetResolver {
     }
   }
 
-  /// Imports one selected file into the runtime theme asset pool.
-  Future<ThemeAssetImport> importFile(XFile file) async {
-    final requestStack = StackTrace.current;
-    try {
-      final bytes = await file.readAsBytes();
-      final fileName = _themeAssetFileName(file);
-      return await importBytes(bytes: bytes, fileName: fileName);
-    } catch (error, stack) {
-      throw ThemeAssetFailure.capture(
-        reference: file.name,
-        stage: ThemeAssetStage.importAsset,
-        kind: ThemeAssetFailureKind.read,
-        cause: error,
-        originalStackTrace: stack,
-        requestStackTrace: requestStack,
-      );
+  /// Hashes and transfers selected video in bounded chunks without retaining it.
+  Future<String> importVideoFile(XFile file) async {
+    final extension = _themeAssetExtension(_themeAssetFileName(file));
+    final length = await file.length();
+    if (length == 0) throw StateError('Theme video is empty');
+    final digest = await sha256.bind(_readFileChunks(file, length)).first;
+    final directory = await _runtimeStorage.themeAssetsDirPath();
+    final storagePath = '$directory/${digest.toString().substring(0, 16)}.$extension';
+    await _runtimeStorage.writeBytesStream(
+      path: storagePath,
+      expectedByteLength: length,
+      bytes: _readFileChunks(file, length),
+    );
+    return storagePath;
+  }
+
+  /// Imports a selected static asset through the checked byte importer.
+  Future<ThemeAssetImport> importFile(XFile file) async => importBytes(
+    bytes: await file.readAsBytes(), fileName: _themeAssetFileName(file),
+  );
+
+  /// Bounds the requested slice too, since browser XFile.openRead materializes its range.
+  static Stream<Uint8List> _readFileChunks(XFile file, int length) async* {
+    for (var offset = 0; offset < length; offset += _chunkBytes) {
+      final end = offset + _chunkBytes;
+      yield* file.openRead(offset, end < length ? end : length);
     }
   }
 
@@ -151,9 +172,10 @@ class ThemeAssetStore implements ThemeAssetResolver {
       final digest = sha256.convert(bytes).toString().substring(0, 16);
       final storagePath = '$directory/$digest.$extension';
       reference = storagePath;
-      await _runtimeStorage.writeBase64(
+      await _runtimeStorage.writeBytesStream(
         path: storagePath,
-        base64Content: base64Encode(bytes),
+        expectedByteLength: bytes.length,
+        bytes: Stream<Uint8List>.fromIterable(_chunks(bytes)),
       );
       return ThemeAssetImport(storagePath: storagePath, bytes: bytes, fileName: fileName);
     } catch (error, stack) {
@@ -171,34 +193,15 @@ class ThemeAssetStore implements ThemeAssetResolver {
 
   /// Reads imported theme asset bytes from runtime storage.
   @override
-  Future<Uint8List> readBytes(String storagePath) async {
-    final requestStack = StackTrace.current;
-    var kind = ThemeAssetFailureKind.read;
-    int? byteLength;
-    try {
-      final base64Content = await _runtimeStorage.readBase64(path: storagePath);
-      if (base64Content == null) {
-        kind = ThemeAssetFailureKind.missing;
-        throw StateError('theme asset is missing: $storagePath');
+  Future<Uint8List> readBytes(String storagePath, {int? maxBytes}) async {
+    final content = BytesBuilder(copy: false);
+    await for (final bytes in readStream(storagePath)) {
+      if (maxBytes != null && content.length + bytes.length > maxBytes) {
+        throw StateError('Theme asset byte budget exceeded: $storagePath');
       }
-      final bytes = base64Decode(base64Content);
-      byteLength = bytes.length;
-      if (bytes.isEmpty) {
-        kind = ThemeAssetFailureKind.empty;
-        throw StateError('theme asset is empty: $storagePath');
-      }
-      return bytes;
-    } catch (error, stack) {
-      throw ThemeAssetFailure.capture(
-        reference: storagePath,
-        stage: ThemeAssetStage.read,
-        kind: kind,
-        cause: error,
-        originalStackTrace: stack,
-        requestStackTrace: requestStack,
-        byteLength: byteLength,
-      );
+      content.add(bytes);
     }
+    return content.takeBytes();
   }
 }
 
@@ -216,26 +219,19 @@ class ThemeAssetImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scoped = ThemeAssetScope.of(context);
-    return ResolvedThemeImage(
-      resolver: scoped,
-      reference: storagePath,
-      fit: fit,
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => ResolvedThemeImage(
+        resolver: scoped,
+        reference: storagePath,
+        fit: fit,
+        decodeSize: Size(
+          (constraints.maxWidth * ratio / 64).ceilToDouble() * 64,
+          (constraints.maxHeight * ratio / 64).ceilToDouble() * 64,
+        ),
+      ),
     );
   }
-}
-
-/// Returns the browser video MIME type for one imported theme asset.
-String themeAssetVideoMimeType(String storagePath) {
-  final extension = _themeAssetExtension(storagePath);
-  return switch (extension) {
-    'mp4' => 'video/mp4',
-    'mov' => 'video/quicktime',
-    'm4v' => 'video/x-m4v',
-    'webm' => 'video/webm',
-    'mkv' => 'video/x-matroska',
-    'avi' => 'video/x-msvideo',
-    _ => throw StateError('theme video extension is not supported: $extension'),
-  };
 }
 
 /// Returns the selected file name used for theme asset validation.

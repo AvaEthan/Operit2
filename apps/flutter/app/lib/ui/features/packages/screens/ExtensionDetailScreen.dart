@@ -5,11 +5,12 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../common/components/PageActivityMixin.dart';
 import '../../../main/navigation/AppNavigationModels.dart';
 import '../../settings/components/SettingsControlStyles.dart';
@@ -252,7 +253,11 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             .getExecutableAvailablePackages();
         final package = packages[widget.id];
         if (package == null) {
-          throw StateError('包详情不可用：${widget.id}');
+          throw StateError(
+            AppLocalizationContext.current.uiExtensionDetailScreenFetchDetails(
+              (widget.id).toString(),
+            ),
+          );
         }
         return _ScriptDetails(package: package);
       case 'skill':
@@ -301,7 +306,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     } else {
       body = Center(
         child: Text(
-          '这个扩展已不在目录中',
+          context.l10n.uiExtensionDetailScreenChild,
           style: Theme.of(context).textTheme.titleMedium,
         ),
       );
@@ -313,9 +318,9 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: OperitFontWeight.bold,
+              ),
             ),
       actions: entry == null
           ? null
@@ -368,7 +373,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         actions: <Widget>[
           if (hasUpdate)
             StoreGetButton(
-              label: '更新',
+              label: context.l10n.settingsModelCatalogRetry,
               icon: Icons.arrow_circle_up_rounded,
               prominent: true,
               large: true,
@@ -377,7 +382,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             )
           else if (toolPkg != null && standaloneRoutes.isNotEmpty)
             StoreGetButton(
-              label: '打开',
+              label: context.l10n.open,
               icon: Icons.open_in_new_rounded,
               prominent: true,
               large: true,
@@ -396,12 +401,14 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
           ),
         ],
         footer: entry.scope == 'space'
-            ? const Row(
+            ? Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Icon(Icons.hub_outlined, size: 14),
                   SizedBox(width: 6),
-                  Flexible(child: Text('启用状态在设备空间的所有设备间同步')),
+                  Flexible(
+                    child: Text(context.l10n.uiExtensionDetailScreenChild2),
+                  ),
                 ],
               )
             : null,
@@ -414,36 +421,43 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             child: StoreNoticeCard(
               icon: Icons.error_outline_rounded,
               tone: StoreNoticeTone.error,
-              title: 'MCP 服务启动失败',
+              title: context.l10n.uiExtensionDetailScreenTitle,
               message: mcpError,
             ),
           ),
         if (entry.description.trim().isNotEmpty || entry.kind == 'mcp')
           StoreDetailSection(
-            title: '简介',
+            title: context.l10n.uiMCPConfigDialogsLabelText,
             trailing: details is _McpDetails
                 ? _mcpDescriptionActions(entry, details)
                 : null,
             child: entry.description.trim().isEmpty
-                ? const _EmptyLine(text: '还没有简介，可以手动填写或让 AI 生成。')
+                ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText)
                 : StoreExpandableText(text: entry.description),
           ),
         _availability(entry, busy),
         ..._kindSections(entry, enabled),
         StoreDetailSection(
-          title: '信息',
+          title: context.l10n.uiExtensionDetailScreenTitle2,
           child: StoreInfoTable(items: _infoItems(entry)),
         ),
-        StoreDetailSection(title: '管理', child: _manageCard(entry, busy)),
+        StoreDetailSection(
+          title: context.l10n.uiExtensionDetailScreenTitle3,
+          child: _manageCard(entry, busy),
+        ),
       ],
     );
   }
 
   String _toggleLabel(core_proxy.ExtensionCatalogEntry entry, bool enabled) {
     if (entry.kind == 'skill') {
-      return enabled ? 'AI 可见' : 'AI 不可见';
+      return enabled
+          ? context.l10n.uiExtensionEntryTilesLabel
+          : context.l10n.uiExtensionEntryTilesLabel2;
     }
-    return enabled ? '已启用' : '已停用';
+    return enabled
+        ? context.l10n.uiExtensionEntryTilesLabel9
+        : context.l10n.uiExtensionEntryTilesLabel8;
   }
 
   List<Widget> _entryBadges(
@@ -461,10 +475,13 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         icon: storeScopeIcon(entry.scope),
       ),
       if (entry.isCustomized)
-        const StoreBadge(label: '已自定义', icon: Icons.edit_outlined),
+        StoreBadge(
+          label: context.l10n.uiExtensionDetailScreenLabel,
+          icon: Icons.edit_outlined,
+        ),
       if (hasUpdate)
         StoreBadge(
-          label: '有新版本',
+          label: context.l10n.uiExtensionEntryTilesText,
           icon: Icons.arrow_upward_rounded,
           color: colorScheme.primaryContainer,
           foreground: colorScheme.onPrimaryContainer,
@@ -478,18 +495,34 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
   ) {
     final kind = StoreKind.of(entry.kind);
     return <StoreStat>[
-      StoreStat(label: '类型', value: kind.label, icon: kind.icon),
-      StoreStat(label: '状态', value: _statusLabel(entry, enabled)),
-      if (entry.version.trim().isNotEmpty)
-        StoreStat(label: '版本', value: entry.version),
-      if (entry.kind == 'toolpkg')
-        StoreStat(label: '子包', value: '${entry.subpackageCount}'),
-      if (entry.kind == 'toolpkg' && entry.uiModuleCount > 0)
-        StoreStat(label: '界面', value: '${entry.uiModuleCount}'),
-      if (entry.kind == 'script' || entry.kind == 'mcp')
-        StoreStat(label: '工具', value: '${entry.toolCount}'),
       StoreStat(
-        label: '位置',
+        label: context.l10n.uiExtensionDetailScreenLabel2,
+        value: kind.label,
+        icon: kind.icon,
+      ),
+      StoreStat(
+        label: context.l10n.states,
+        value: _statusLabel(entry, enabled),
+      ),
+      if (entry.version.trim().isNotEmpty)
+        StoreStat(label: context.l10n.version, value: entry.version),
+      if (entry.kind == 'toolpkg')
+        StoreStat(
+          label: context.l10n.subpackages,
+          value: '${entry.subpackageCount}',
+        ),
+      if (entry.kind == 'toolpkg' && entry.uiModuleCount > 0)
+        StoreStat(
+          label: context.l10n.uiExtensionEntryTilesBuild2,
+          value: '${entry.uiModuleCount}',
+        ),
+      if (entry.kind == 'script' || entry.kind == 'mcp')
+        StoreStat(
+          label: context.l10n.toolApprovalToolLabel,
+          value: '${entry.toolCount}',
+        ),
+      StoreStat(
+        label: context.l10n.uiExtensionDetailScreenLabel3,
         value: storeScopeLabel(entry.scope),
         icon: storeScopeIcon(entry.scope),
       ),
@@ -498,22 +531,31 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
 
   String _statusLabel(core_proxy.ExtensionCatalogEntry entry, bool enabled) {
     if (entry.kind == 'skill') {
-      return enabled ? 'AI 可见' : 'AI 不可见';
+      return enabled
+          ? context.l10n.uiExtensionEntryTilesLabel
+          : context.l10n.uiExtensionEntryTilesLabel2;
     }
     if (entry.kind == 'mcp') {
       if (entry.runtimeState.startsWith('error:')) {
-        return '异常';
+        return context.l10n.uiExtensionDetailScreenStatusLabel;
       }
       return switch (entry.runtimeState) {
-        'running' => '运行中',
-        'stopped' => enabled ? '未运行' : '已停用',
+        'running' => context.l10n.uiTopBarCapsuleModelsExecutionActivityLabel5,
+        'stopped' =>
+          enabled
+              ? context.l10n.uiExtensionEntryTilesLabel7
+              : context.l10n.uiExtensionEntryTilesLabel8,
         _ => entry.runtimeState,
       };
     }
     if (entry.runtimeState == 'error') {
-      return entry.kind == 'a2a' ? '配置异常' : '依赖异常';
+      return entry.kind == 'a2a'
+          ? context.l10n.uiExtensionEntryTilesLabel4
+          : context.l10n.uiExtensionEntryTilesLabel5;
     }
-    return enabled ? '已启用' : '已停用';
+    return enabled
+        ? context.l10n.uiExtensionEntryTilesLabel9
+        : context.l10n.uiExtensionEntryTilesLabel8;
   }
 
   // ------------------------------------------------------------ availability
@@ -526,14 +568,22 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final reach = entry.scope == 'space'
         ? devices
         : <core_proxy.RuntimeDeviceSpaceDevice>[?current];
-    final here = current == null ? '这台设备' : '「${current.deviceName}」';
+    final here = current == null
+        ? context.l10n.uiExtensionDetailScreenAvailability
+        : '「${current.deviceName}」';
     final description = switch (entry.scope) {
       'space' =>
         devices.length > 1
-            ? '同步到设备空间的 ${devices.length} 台设备，启用状态和配置一起同步；每台设备上的对话都能用它。'
-            : '已共享到设备空间，之后加入的设备都会同步它和它的配置。',
-      'device' => '只在$here上，只有在这里运行的对话能用它。',
-      'localOnly' => '通过本地命令启动的 MCP 只能在$here上运行，不能共享。',
+            ? context.l10n.uiExtensionDetailScreenAvailability2(
+                (devices.length).toString(),
+              )
+            : context.l10n.uiExtensionDetailScreenAvailability3,
+      'device' => context.l10n.uiExtensionDetailScreenAvailability4(
+        (here).toString(),
+      ),
+      'localOnly' => context.l10n.uiExtensionDetailScreenAvailability5(
+        (here).toString(),
+      ),
       _ => throw StateError('Unknown extension scope: ${entry.scope}'),
     };
     final movable = entry.scope == 'device' || entry.scope == 'space';
@@ -541,9 +591,14 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final name = '「${entry.displayName}」';
     final message = target == 'space'
         ? (devices.length > 1
-              ? '共享后$name会同步到设备空间的 ${devices.length} 台设备，启用状态和配置里的密钥也会一起同步。'
-              : '共享后，之后加入设备空间的设备都会同步$name，配置里的密钥也会一起同步。')
-        : '移回本机后，设备空间里的其他设备会移除$name和它的配置。';
+              ? context.l10n.uiExtensionDetailScreenAvailability6(
+                  (name).toString(),
+                  (devices.length).toString(),
+                )
+              : context.l10n.uiExtensionDetailScreenAvailability7(
+                  (name).toString(),
+                ))
+        : context.l10n.uiExtensionDetailScreenAvailability8((name).toString());
     Widget summary(VoidCallback? requestConfirm) => Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -597,13 +652,15 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
       ),
     );
     return StoreDetailSection(
-      title: '可用位置',
+      title: context.l10n.uiExtensionDetailScreenTitle4,
       child: StoreGroupedList(
         children: <Widget>[
           if (movable)
             StoreInlineConfirm(
               message: message,
-              confirmLabel: target == 'space' ? '共享到设备空间' : '移回本机',
+              confirmLabel: target == 'space'
+                  ? context.l10n.uiExtensionDetailScreenConfirmLabel
+                  : context.l10n.uiExtensionDetailScreenConfirmLabel2,
               onConfirm: () => _run(() => _controller.moveScope(entry, target)),
               trigger: (context, requestConfirm) => summary(requestConfirm),
             )
@@ -630,11 +687,11 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             child: StoreNoticeCard(
               icon: Icons.error_outline_rounded,
               tone: StoreNoticeTone.error,
-              title: '详情加载失败',
+              title: context.l10n.uiExtensionDetailScreenTitle5,
               message: '$error',
               action: TextButton(
                 onPressed: _loadDetails,
-                child: const Text('重试'),
+                child: Text(context.l10n.retry),
               ),
             ),
           ),
@@ -656,17 +713,25 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final skills = card?['skills'] as List<dynamic>? ?? const [];
     return <Widget>[
       StoreDetailSection(
-        title: '连接',
+        title: context.l10n.settingsRuntimeConnect,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             StoreInfoTable(
               items: <StoreInfoItem>[
-                StoreInfoItem('服务地址', '${data.config['url'] ?? ''}'),
-                StoreInfoItem('包名', 'a2a.${widget.id}'),
+                StoreInfoItem(
+                  context.l10n.onboardingEndpoint,
+                  '${data.config['url'] ?? ''}',
+                ),
+                StoreInfoItem(
+                  context.l10n.uiExtensionDetailScreenItems,
+                  'a2a.${widget.id}',
+                ),
                 StoreInfoItem(
                   'Agent Card',
-                  card == null ? '尚未读取，首次调用时获取' : '已读取',
+                  card == null
+                      ? context.l10n.uiExtensionDetailScreenItems2
+                      : context.l10n.uiExtensionDetailScreenItems3,
                 ),
               ],
             ),
@@ -678,12 +743,12 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                 OutlinedButton.icon(
                   onPressed: () => _editA2A(data),
                   icon: const Icon(Icons.edit_outlined),
-                  label: const Text('编辑配置'),
+                  label: Text(context.l10n.uiExtensionDetailScreenLabel4),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _refreshA2A(data),
                   icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('刷新 Agent Card'),
+                  label: Text(context.l10n.uiExtensionDetailScreenLabel5),
                 ),
                 FilledButton.icon(
                   onPressed: enabled
@@ -694,7 +759,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                         )
                       : null,
                   icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('测试任务'),
+                  label: Text(context.l10n.uiExtensionDetailScreenLabel6),
                 ),
               ],
             ),
@@ -702,10 +767,10 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       ),
       StoreDetailSection(
-        title: '能力',
+        title: context.l10n.settingsModelCapabilities,
         count: skills.length,
         child: skills.isEmpty
-            ? const _EmptyLine(text: 'Agent Card 尚未提供能力说明。')
+            ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText2)
             : StoreGroupedList(
                 children: <Widget>[
                   for (final skill in skills)
@@ -717,11 +782,9 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                 ],
               ),
       ),
-      const StoreDetailSection(
-        title: '包工具',
-        child: Text(
-          'send_message · 发送任务与补充消息\nget_task · 查询任务状态和结果\ncancel_task · 请求取消任务',
-        ),
+      StoreDetailSection(
+        title: context.l10n.uiExtensionDetailScreenTitle6,
+        child: Text(context.l10n.uiExtensionDetailScreenChild3),
       ),
     ];
   }
@@ -758,7 +821,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
 
   /// Builds plugin details and localized dependency diagnostics.
   List<Widget> _toolPkgSections(bool enabled, _ToolPkgDetails data) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final runtime = data.runtime;
     final details = data.details;
     final graph = ToolPkgDependencyGraph(
@@ -783,7 +846,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       if (details != null && details.toolboxUiModules.isNotEmpty)
         StoreDetailSection(
-          title: '界面',
+          title: context.l10n.uiExtensionEntryTilesBuild2,
           count: details.toolboxUiModules.length,
           child: StoreGroupedList(
             children: <Widget>[
@@ -797,7 +860,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                       ? module.description
                       : '${module.uiModuleId} · ${module.runtime}',
                   trailing: StoreGetButton(
-                    label: '打开',
+                    label: context.l10n.open,
                     onPressed: enabled
                         ? () => _openUi(runtime, module.routeId)
                         : null,
@@ -808,10 +871,10 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       if (details != null)
         StoreDetailSection(
-          title: '子包',
+          title: context.l10n.subpackages,
           count: details.subpackages.length,
           child: details.subpackages.isEmpty
-              ? const _EmptyLine(text: '这个插件没有子包。')
+              ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText3)
               : StoreGroupedList(
                   children: <Widget>[
                     for (final subpackage in details.subpackages)
@@ -822,7 +885,10 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                         title: subpackage.displayName,
                         subtitle: subpackage.description.trim().isNotEmpty
                             ? subpackage.description
-                            : '${subpackage.packageName} · ${subpackage.toolCount} 个工具',
+                            : context.l10n.uiExtensionDetailScreenSubtitle(
+                                (subpackage.packageName).toString(),
+                                (subpackage.toolCount).toString(),
+                              ),
                         trailing: _subpackageSwitch(subpackage, enabled),
                       ),
                   ],
@@ -836,7 +902,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       if (details != null && details.workspaceTemplates.isNotEmpty)
         StoreDetailSection(
-          title: '工作区模板',
+          title: context.l10n.uiExtensionDetailScreenTitle7,
           count: details.workspaceTemplates.length,
           child: StoreGroupedList(
             children: <Widget>[
@@ -854,14 +920,16 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       if (runtime.desktopWidgets.isNotEmpty)
         StoreDetailSection(
-          title: '桌面小组件',
+          title: context.l10n.uiExtensionDetailScreenTitle8,
           count: runtime.desktopWidgets.length,
           child: StoreGroupedList(
             children: <Widget>[
               StoreListRow(
                 leading: const StoreRowGlyph(icon: Icons.widgets_outlined),
-                title: '管理桌面小组件',
-                subtitle: enabled ? '查看并添加这个插件提供的小组件' : '启用插件后可用',
+                title: context.l10n.uiExtensionDetailScreenTitle9,
+                subtitle: enabled
+                    ? context.l10n.uiExtensionDetailScreenSubtitle2
+                    : context.l10n.uiExtensionDetailScreenSubtitle3,
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: enabled ? () => _openDesktopWidgets(runtime) : null,
               ),
@@ -869,23 +937,35 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
           ),
         ),
       StoreDetailSection(
-        title: '包含内容',
+        title: context.l10n.uiExtensionDetailScreenTitle10,
         child: Wrap(
           spacing: 8,
           runSpacing: 8,
           children: <Widget>[
-            _ContentCount(label: '资源', count: runtime.resources.length),
-            _ContentCount(label: '界面模块', count: runtime.uiModules.length),
             _ContentCount(
-              label: '导航入口',
+              label: context.l10n.uiExtensionDetailScreenLabel7,
+              count: runtime.resources.length,
+            ),
+            _ContentCount(
+              label: context.l10n.uiExtensionDetailScreenLabel8,
+              count: runtime.uiModules.length,
+            ),
+            _ContentCount(
+              label: context.l10n.uiExtensionDetailScreenLabel9,
               count: runtime.navigationEntries.length,
             ),
-            _ContentCount(label: '桌面小组件', count: runtime.desktopWidgets.length),
             _ContentCount(
-              label: '工作区模板',
+              label: context.l10n.uiExtensionDetailScreenTitle8,
+              count: runtime.desktopWidgets.length,
+            ),
+            _ContentCount(
+              label: context.l10n.uiExtensionDetailScreenTitle7,
               count: runtime.workspaceTemplates.length,
             ),
-            _ContentCount(label: 'AI 供应商', count: runtime.aiProviders.length),
+            _ContentCount(
+              label: context.l10n.uiExtensionDetailScreenLabel10,
+              count: runtime.aiProviders.length,
+            ),
           ],
         ),
       ),
@@ -924,7 +1004,11 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             enabled: enabled,
           );
       if (!success) {
-        throw StateError('子包状态切换失败：${subpackage.packageName}');
+        throw StateError(
+          AppLocalizationContext.current.uiExtensionDetailScreenSetSubpackageEnabled(
+            (subpackage.packageName).toString(),
+          ),
+        );
       }
       await _loadDetails();
     } catch (error, stackTrace) {
@@ -949,7 +1033,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final selected = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('选择要打开的界面'),
+        title: Text(context.l10n.uiExtensionDetailScreenTitle11),
         children: [
           for (final route in routes)
             SimpleDialogOption(
@@ -1006,10 +1090,10 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final colorScheme = Theme.of(context).colorScheme;
     return <Widget>[
       StoreDetailSection(
-        title: '工具',
+        title: context.l10n.toolApprovalToolLabel,
         count: package.tools.length,
         child: package.tools.isEmpty
-            ? const _EmptyLine(text: '这个包没有工具。')
+            ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText4)
             : StoreGroupedList(
                 children: <Widget>[
                   for (final tool in package.tools)
@@ -1030,7 +1114,9 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                         ],
                       ),
                       trailing: StoreGetButton(
-                        label: '运行',
+                        label: context
+                            .l10n
+                            .uiDecentralizedFiberTopologyPanelChild7,
                         icon: Icons.play_arrow_rounded,
                         onPressed: () => _runPackageTool(package, tool),
                       ),
@@ -1040,7 +1126,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
       ),
       if (package.env.isNotEmpty)
         StoreDetailSection(
-          title: '环境变量',
+          title: context.l10n.environmentVariables,
           count: package.env.length,
           child: StoreGroupedList(
             children: <Widget>[
@@ -1052,7 +1138,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                   subtitle: localizedText(env.description),
                   trailing: env.requiredValue
                       ? StoreBadge(
-                          label: '必填',
+                          label: context.l10n.required,
                           color: colorScheme.errorContainer,
                           foreground: colorScheme.onErrorContainer,
                         )
@@ -1063,7 +1149,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       if (package.states.isNotEmpty)
         StoreDetailSection(
-          title: '状态',
+          title: context.l10n.states,
           count: package.states.length,
           child: StoreGroupedList(
             children: <Widget>[
@@ -1072,11 +1158,18 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                   leading: const StoreRowGlyph(icon: Icons.rule_outlined),
                   title: state.id,
                   subtitle: <String>[
-                    '条件：${state.condition}',
-                    '${state.tools.length} 个工具',
+                    context.l10n.uiExtensionDetailScreenSubtitle4(
+                      (state.condition).toString(),
+                    ),
+                    context.l10n.uiExtensionDetailScreenSubtitle5(
+                      (state.tools.length).toString(),
+                    ),
                     if (state.excludeTools.isNotEmpty)
-                      '排除 ${state.excludeTools.length} 个',
-                    if (state.inheritTools) '继承工具',
+                      context.l10n.uiExtensionDetailScreenSubtitle6(
+                        (state.excludeTools.length).toString(),
+                      ),
+                    if (state.inheritTools)
+                      context.l10n.uiExtensionDetailScreenSubtitle7,
                   ].join(' · '),
                 ),
             ],
@@ -1118,7 +1211,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
       StoreDetailSection(
         title: 'SKILL.md',
         child: content == null || content.trim().isEmpty
-            ? const _EmptyLine(text: '读取不到技能内容。')
+            ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText5)
             : _CollapsibleCode(text: content),
       ),
     ];
@@ -1144,7 +1237,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         : _mcpConfigItems(server);
     return <Widget>[
       StoreDetailSection(
-        title: '运行',
+        title: context.l10n.uiDecentralizedFiberTopologyPanelChild7,
         child: StoreGroupedList(
           children: <Widget>[
             StoreListRow(
@@ -1154,10 +1247,14 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                     : Icons.pause_circle_outline_rounded,
                 color: running ? success : null,
               ),
-              title: running ? '运行中' : (enabled ? '未运行' : '已停用'),
+              title: running
+                  ? context.l10n.uiTopBarCapsuleModelsExecutionActivityLabel5
+                  : (enabled
+                        ? context.l10n.uiExtensionEntryTilesLabel7
+                        : context.l10n.uiExtensionEntryTilesLabel8),
               subtitle: entry.scope == 'localOnly'
-                  ? '通过本地命令启动，只在这台设备上运行。'
-                  : '连接远程服务。',
+                  ? context.l10n.uiExtensionDetailScreenSubtitle8
+                  : context.l10n.uiExtensionDetailScreenSubtitle9,
               trailing: _mcpBusy
                   ? const SizedBox.square(
                       dimension: 22,
@@ -1187,7 +1284,11 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                                 : Icons.play_arrow_rounded,
                             size: 18,
                           ),
-                          label: Text(running ? '重启' : '启动'),
+                          label: Text(
+                            running
+                                ? context.l10n.uiExtensionDetailScreenLabel11
+                                : context.l10n.uiExtensionDetailScreenLabel12,
+                          ),
                         ),
                         if (running)
                           TextButton.icon(
@@ -1199,7 +1300,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                               ),
                             ),
                             icon: const Icon(Icons.stop_rounded, size: 18),
-                            label: const Text('停止'),
+                            label: Text(context.l10n.stop),
                           ),
                       ],
                     ),
@@ -1208,24 +1309,24 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
       ),
       StoreDetailSection(
-        title: '配置',
+        title: context.l10n.uiMCPImportDialogOptions,
         trailing: TextButton.icon(
           style: SettingsControlStyles.sectionTextButton(),
           onPressed: server == null || _mcpBusy
               ? null
               : () => _editMcpConfig(server),
           icon: const Icon(Icons.edit_outlined, size: 18),
-          label: const Text('编辑'),
+          label: Text(context.l10n.edit),
         ),
         child: configItems.every((item) => item.value.trim().isEmpty)
-            ? const _EmptyLine(text: '没有可显示的配置。')
+            ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText6)
             : StoreInfoTable(items: configItems),
       ),
       StoreDetailSection(
-        title: '工具',
+        title: context.l10n.toolApprovalToolLabel,
         count: tools.length,
         child: tools.isEmpty
-            ? const _EmptyLine(text: '还没有缓存的工具，服务启动后会自动获取。')
+            ? _EmptyLine(text: context.l10n.uiExtensionDetailScreenText7)
             : StoreGroupedList(
                 children: <Widget>[
                   for (final tool in tools)
@@ -1235,7 +1336,9 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                       subtitle: tool.description,
                       footer: _mcpParameterBadges(tool),
                       trailing: StoreGetButton(
-                        label: '运行',
+                        label: context
+                            .l10n
+                            .uiDecentralizedFiberTopologyPanelChild7,
                         icon: Icons.play_arrow_rounded,
                         onPressed: () => _runMcpTool(entry.id, tool),
                       ),
@@ -1261,16 +1364,25 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
   List<StoreInfoItem> _mcpConfigItems(core_proxy.ServerConfig server) {
     return <StoreInfoItem>[
       StoreInfoItem('URL', server.url ?? ''),
-      StoreInfoItem('传输', server.type ?? ''),
       StoreInfoItem(
-        '命令',
+        context.l10n.uiMCPConfigDialogsLabelText2,
+        server.type ?? '',
+      ),
+      StoreInfoItem(
+        context.l10n.uiMentionSuggestionPanelZh,
         server.command.trim().isEmpty
             ? ''
             : <String>[server.command, ...server.args].join(' '),
       ),
-      StoreInfoItem('环境变量', server.env.keys.join(', ')),
+      StoreInfoItem(
+        context.l10n.environmentVariables,
+        server.env.keys.join(', '),
+      ),
       StoreInfoItem('Headers', server.headers.keys.join(', ')),
-      StoreInfoItem('自动批准', server.autoApprove.join(', ')),
+      StoreInfoItem(
+        context.l10n.uiExtensionDetailScreenMcpConfigItems,
+        server.autoApprove.join(', '),
+      ),
     ];
   }
 
@@ -1282,12 +1394,12 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         IconButton(
-          tooltip: '编辑简介',
+          tooltip: context.l10n.uiExtensionDetailScreenTooltip,
           onPressed: _mcpBusy ? null : () => _editMcpMetadata(entry, details),
           icon: const Icon(Icons.edit_note_outlined),
         ),
         IconButton(
-          tooltip: '让 AI 重新生成简介',
+          tooltip: context.l10n.uiExtensionDetailScreenTooltip2,
           onPressed: _mcpBusy
               ? null
               : () => _regenerateMcpDescription(entry, details),
@@ -1428,30 +1540,53 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final marketEntryId = entry.marketEntryId;
     return <StoreInfoItem>[
       StoreInfoItem('ID', entry.id),
-      StoreInfoItem('类型', StoreKind.of(entry.kind).label),
-      StoreInfoItem('版本', entry.version),
-      StoreInfoItem('作者', entry.authors.join('、')),
       StoreInfoItem(
-        '来源',
+        context.l10n.uiExtensionDetailScreenLabel2,
+        StoreKind.of(entry.kind).label,
+      ),
+      StoreInfoItem(context.l10n.version, entry.version),
+      StoreInfoItem(context.l10n.author, entry.authors.join('、')),
+      StoreInfoItem(
+        context.l10n.source,
         entry.isCustomized
-            ? '${storeSourceLabel(entry.source)}（已自定义）'
+            ? context.l10n.uiExtensionDetailScreenInfoItems(
+                (storeSourceLabel(entry.source)).toString(),
+              )
             : storeSourceLabel(entry.source),
       ),
-      StoreInfoItem('分类', entry.category),
+      StoreInfoItem(context.l10n.category, entry.category),
       if (details is _ToolPkgDetails) ...<StoreInfoItem>[
-        StoreInfoItem('API 版本', details.runtime.apiVersion),
-        StoreInfoItem('入口', details.runtime.mainEntry),
-        StoreInfoItem('路径', details.runtime.sourcePath),
-        StoreInfoItem('许可证', details.runtime.license ?? ''),
-      ],
-      if (details is _ScriptDetails) ...<StoreInfoItem>[
-        StoreInfoItem('API 版本', details.package.apiVersion),
         StoreInfoItem(
-          '默认状态',
-          details.package.enabledByDefault ? '默认启用' : '默认停用',
+          context.l10n.uiArtifactPublishScreenLabelText2,
+          details.runtime.apiVersion,
+        ),
+        StoreInfoItem(context.l10n.entry, details.runtime.mainEntry),
+        StoreInfoItem(
+          context.l10n.deviceSpaceRelayPath,
+          details.runtime.sourcePath,
+        ),
+        StoreInfoItem(
+          context.l10n.uiExtensionDetailScreenInfoItems2,
+          details.runtime.license ?? '',
         ),
       ],
-      if (marketEntryId != null) StoreInfoItem('市场条目', marketEntryId),
+      if (details is _ScriptDetails) ...<StoreInfoItem>[
+        StoreInfoItem(
+          context.l10n.uiArtifactPublishScreenLabelText2,
+          details.package.apiVersion,
+        ),
+        StoreInfoItem(
+          context.l10n.defaultStatus,
+          details.package.enabledByDefault
+              ? context.l10n.enabledByDefault
+              : context.l10n.disabledByDefault,
+        ),
+      ],
+      if (marketEntryId != null)
+        StoreInfoItem(
+          context.l10n.uiExtensionDetailScreenInfoItems3,
+          marketEntryId,
+        ),
     ];
   }
 
@@ -1460,19 +1595,21 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
     final customized = entry.isCustomized;
     final removable = entry.source != 'builtin' || customized;
     if (!removable) {
-      return const _EmptyLine(text: '内置扩展不能移除，可以停用它。');
+      return _EmptyLine(text: context.l10n.uiExtensionDetailScreenText8);
     }
     final name = '「${entry.displayName}」';
     final message = customized
-        ? '卸载$name的自定义版本，恢复使用内置版本。数据和配置会保留。'
+        ? context.l10n.uiExtensionDetailScreenManageCard((name).toString())
         : entry.scope == 'space'
-        ? '$name会从设备空间的所有设备上移除，连同它的文件和配置。此操作不可撤销。'
-        : '删除$name和它的文件，移除后需要重新安装才能使用。此操作不可撤销。';
+        ? context.l10n.uiExtensionDetailScreenManageCard2((name).toString())
+        : context.l10n.uiExtensionDetailScreenManageCard3((name).toString());
     return StoreGroupedList(
       children: <Widget>[
         StoreInlineConfirm(
           message: message,
-          confirmLabel: customized ? '卸载自定义版本' : '移除',
+          confirmLabel: customized
+              ? context.l10n.uiExtensionDetailScreenConfirmLabel3
+              : context.l10n.creatorRemove,
           destructive: true,
           onConfirm: () => _remove(entry),
           trigger: (context, requestConfirm) => StoreListRow(
@@ -1482,8 +1619,12 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                   : Icons.delete_outline_rounded,
               color: colorScheme.error,
             ),
-            title: customized ? '卸载自定义版本' : '移除扩展',
-            subtitle: customized ? '恢复使用内置版本' : '删除这个扩展和它的文件',
+            title: customized
+                ? context.l10n.uiExtensionDetailScreenConfirmLabel3
+                : context.l10n.uiExtensionDetailScreenTitle12,
+            subtitle: customized
+                ? context.l10n.uiExtensionDetailScreenSubtitle10
+                : context.l10n.uiExtensionDetailScreenSubtitle11,
             trailing: TextButton(
               onPressed: busy ? null : requestConfirm,
               style: SettingsControlStyles.sectionTextButton().copyWith(
@@ -1491,7 +1632,11 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
                   colorScheme.error,
                 ),
               ),
-              child: Text(customized ? '卸载' : '移除'),
+              child: Text(
+                customized
+                    ? context.l10n.uiExtensionDetailScreenChild4
+                    : context.l10n.creatorRemove,
+              ),
             ),
           ),
         ),
@@ -1509,15 +1654,15 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
 
   Widget _overflowMenu(core_proxy.ExtensionCatalogEntry entry) {
     return PopupMenuButton<String>(
-      tooltip: '更多',
+      tooltip: context.l10n.extensionsMore,
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: (value) {
         switch (value) {
           case 'copy-id':
             unawaited(Clipboard.setData(ClipboardData(text: entry.id)));
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('已复制 ID'),
+              SnackBar(
+                content: Text(context.l10n.extensionQuickIdCopied),
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -1525,19 +1670,19 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             unawaited(_loadDetails());
         }
       },
-      itemBuilder: (context) => const <PopupMenuEntry<String>>[
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
         PopupMenuItem<String>(
           value: 'copy-id',
           child: ListTile(
             leading: Icon(Icons.copy_rounded),
-            title: Text('复制 ID'),
+            title: Text(context.l10n.extensionQuickCopyId),
           ),
         ),
         PopupMenuItem<String>(
           value: 'reload',
           child: ListTile(
             leading: Icon(Icons.refresh_rounded),
-            title: Text('重新加载详情'),
+            title: Text(context.l10n.uiExtensionDetailScreenTitle13),
           ),
         ),
       ],
@@ -1568,17 +1713,20 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         title: candidate.displayName,
         subtitle: <String>[
           if (candidate.authors.isNotEmpty) candidate.authors.join('、'),
-          'Operit 官方',
+          context.l10n.uiStoreVisualsMessage3,
         ].join(' · '),
         badges: <Widget>[
           StoreBadge(label: kind.label, icon: kind.icon),
           if (candidate.version.trim().isNotEmpty)
             StoreBadge(label: 'v${candidate.version}'),
-          const StoreBadge(label: '无需联网', icon: Icons.offline_bolt_outlined),
+          StoreBadge(
+            label: context.l10n.uiExtensionDetailScreenLabel13,
+            icon: Icons.offline_bolt_outlined,
+          ),
         ],
         actions: <Widget>[
           StoreGetButton(
-            label: '安装',
+            label: context.l10n.localModelsInstall,
             icon: Icons.download_rounded,
             prominent: true,
             large: true,
@@ -1605,7 +1753,9 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
             )
           else
             StoreBadge(
-              label: '只能装在${storeScopeLabel(requiredScope)}',
+              label: context.l10n.uiExtensionDetailScreenLabel14(
+                (storeScopeLabel(requiredScope)).toString(),
+              ),
               icon: storeScopeIcon(requiredScope),
             ),
         ],
@@ -1613,15 +1763,25 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
       children: <Widget>[
         StoreStatsStrip(
           stats: <StoreStat>[
-            StoreStat(label: '类型', value: kind.label, icon: kind.icon),
-            if (candidate.version.trim().isNotEmpty)
-              StoreStat(label: '版本', value: candidate.version),
-            if (candidate.subpackageCount > 0)
-              StoreStat(label: '子包', value: '${candidate.subpackageCount}'),
-            if (candidate.kind == 'script' && candidate.toolCount > 0)
-              StoreStat(label: '工具', value: '${candidate.toolCount}'),
             StoreStat(
-              label: '安装到',
+              label: context.l10n.uiExtensionDetailScreenLabel2,
+              value: kind.label,
+              icon: kind.icon,
+            ),
+            if (candidate.version.trim().isNotEmpty)
+              StoreStat(label: context.l10n.version, value: candidate.version),
+            if (candidate.subpackageCount > 0)
+              StoreStat(
+                label: context.l10n.subpackages,
+                value: '${candidate.subpackageCount}',
+              ),
+            if (candidate.kind == 'script' && candidate.toolCount > 0)
+              StoreStat(
+                label: context.l10n.toolApprovalToolLabel,
+                value: '${candidate.toolCount}',
+              ),
+            StoreStat(
+              label: context.l10n.uiExtensionDetailScreenLabel15,
               value: storeScopeLabel(scope),
               icon: storeScopeIcon(scope),
             ),
@@ -1629,33 +1789,39 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen>
         ),
         if (candidate.description.trim().isNotEmpty)
           StoreDetailSection(
-            title: '简介',
+            title: context.l10n.uiMCPConfigDialogsLabelText,
             child: StoreExpandableText(text: candidate.description),
           ),
         StoreDetailSection(
-          title: '安装位置',
+          title: context.l10n.uiExtensionDetailScreenTitle14,
           child: StoreGroupedList(
             children: <Widget>[
               StoreListRow(
                 leading: StoreRowGlyph(icon: storeScopeIcon(scope)),
                 title: storeScopeLabel(scope),
                 subtitle: scope == 'space'
-                    ? '同步到设备空间的所有设备，启用状态和配置一起同步，配置里的密钥也会共享；每台设备上的对话都能用它。'
-                    : '只装在这台设备上，只有在这里运行的对话能用它；安装后可以在扩展详情里共享出去。',
+                    ? context.l10n.uiExtensionDetailScreenSubtitle12
+                    : context.l10n.uiExtensionDetailScreenSubtitle13,
               ),
             ],
           ),
         ),
         StoreDetailSection(
-          title: '信息',
+          title: context.l10n.uiExtensionDetailScreenTitle2,
           child: StoreInfoTable(
             items: <StoreInfoItem>[
               StoreInfoItem('ID', candidate.id),
-              StoreInfoItem('类型', kind.label),
-              StoreInfoItem('版本', candidate.version),
-              StoreInfoItem('作者', candidate.authors.join('、')),
-              StoreInfoItem('分类', candidate.category),
-              const StoreInfoItem('来源', 'Operit 官方离线包'),
+              StoreInfoItem(
+                context.l10n.uiExtensionDetailScreenLabel2,
+                kind.label,
+              ),
+              StoreInfoItem(context.l10n.version, candidate.version),
+              StoreInfoItem(context.l10n.author, candidate.authors.join('、')),
+              StoreInfoItem(context.l10n.category, candidate.category),
+              StoreInfoItem(
+                context.l10n.source,
+                context.l10n.uiExtensionDetailScreenItems4,
+              ),
             ],
           ),
         ),
@@ -1693,7 +1859,7 @@ Widget _dependencyIssueCard(
   core_proxy.ToolPkgDependencyIssue issue,
   List<core_proxy.ToolPkgContainerRuntime> runtimes,
 ) {
-  final l10n = AppLocalizations.of(context)!;
+  final l10n = context.l10n;
   // Missing dependencies have no installed manifest from which to read a name.
   final name = issue.code == 'missing'
       ? issue.id
@@ -1824,7 +1990,7 @@ class _EnableToggle extends StatelessWidget {
               label,
               key: ValueKey<String>(label),
               style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: OperitFontWeight.bold,
               ),
             ),
           ),
@@ -1868,7 +2034,7 @@ class _ContentCount extends StatelessWidget {
           Text(
             '$count',
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
+              fontWeight: OperitFontWeight.bold,
               color: active
                   ? theme.colorScheme.onSurface
                   : theme.colorScheme.onSurfaceVariant,
@@ -1967,7 +2133,11 @@ class _CollapsibleCodeState extends State<_CollapsibleCode> {
           TextButton(
             onPressed: () => setState(() => _expanded = !_expanded),
             style: SettingsControlStyles.sectionTextButton(),
-            child: Text(_expanded ? '收起' : '展开全文'),
+            child: Text(
+              _expanded
+                  ? context.l10n.noticeCollapse
+                  : context.l10n.noticeExpand,
+            ),
           ),
       ],
     );

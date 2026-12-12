@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:operit_ui/operit_ui.dart'
     show
+        OperitFontWeight,
         resolveThemeBubbleMaxWidth,
         themeBubbleAvatarGap,
         themeBubbleAvatarSize;
@@ -19,6 +20,7 @@ import '../../attachments/ChatMessageImageAttachments.dart';
 import '../../../viewmodel/ChatViewModel.dart';
 import 'BubbleSurface.dart';
 import '../common/HiddenUserMessagePlaceholder.dart';
+import '../common/UserMessageText.dart';
 
 export '../../attachments/ChatMessageImageAttachments.dart'
     show AttachmentData, ChatMessageAttachments, ChatMessageImageAttachments;
@@ -281,7 +283,10 @@ class _UserBubbleWithAttachmentsState
         if (widget.parseResult.replyInfo != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: _ReplyInfoView(replyInfo: widget.parseResult.replyInfo!),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: widget.maxBubbleWidth),
+              child: _ReplyInfoView(replyInfo: widget.parseResult.replyInfo!),
+            ),
           ),
         if (widget.parseResult.attachments.any(
           (attachment) => !attachment.isInlineContext,
@@ -305,6 +310,7 @@ class _UserBubbleWithAttachmentsState
             child: Container(
               key: _bubbleKey,
               child: _UserBubbleBody(
+                selectable: widget.enableDialogs,
                 backgroundColor: widget.backgroundColor,
                 textColor: widget.textColor,
                 bubbleShape: widget.bubbleShape,
@@ -397,7 +403,7 @@ class _WideUserBubbleLayout extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                         color: isProxySender
                             ? Theme.of(context).colorScheme.primary
                             : Theme.of(context).colorScheme.onSurface,
@@ -556,7 +562,9 @@ class _NormalUserBubbleLayout extends StatelessWidget {
 }
 
 class _UserBubbleBody extends StatelessWidget {
+  /// Creates the text surface used by both bubble layouts.
   const _UserBubbleBody({
+    required this.selectable,
     required this.backgroundColor,
     required this.textColor,
     required this.bubbleShape,
@@ -566,6 +574,7 @@ class _UserBubbleBody extends StatelessWidget {
     required this.textContent,
   });
 
+  final bool selectable;
   final Color backgroundColor;
   final Color textColor;
   final BorderRadius bubbleShape;
@@ -574,6 +583,7 @@ class _UserBubbleBody extends StatelessWidget {
   final EdgeInsets contentPadding;
   final String textContent;
 
+  /// Paints the message body inside the configured bubble surface.
   @override
   Widget build(BuildContext context) {
     return BubbleSurface(
@@ -584,8 +594,9 @@ class _UserBubbleBody extends StatelessWidget {
       surfaceStyle: surfaceStyle,
       child: Padding(
         padding: contentPadding,
-        child: SelectableText(
+        child: UserMessageText(
           textContent,
+          selectable: selectable,
           style: Theme.of(
             context,
           ).textTheme.bodyMedium?.copyWith(color: textColor),

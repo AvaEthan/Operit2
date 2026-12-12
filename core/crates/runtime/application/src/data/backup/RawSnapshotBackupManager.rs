@@ -290,6 +290,20 @@ mod tests {
             self.manager().exportSnapshot(&mut output).unwrap();
             output.into_inner()
         }
+        /// Checks that a rejected restore preserves both destination data and secrets.
+        fn restoreError(
+            &self, manager: RawSnapshotBackupManager, source: Arc<dyn ArchiveSource>,
+        ) -> String {
+            self.host.writeBytes("runtime/data/keep", b"keep").unwrap();
+            self.secrets.writeSecret(secrets::SECRET_KEYS[0], b"existing-key").unwrap();
+            let error = manager.restoreSnapshotSource(source).unwrap_err();
+            assert_eq!(self.host.readBytes("runtime/data/keep").unwrap(), b"keep");
+            assert_eq!(
+                self.secrets.readSecret(secrets::SECRET_KEYS[0]).unwrap().unwrap(),
+                b"existing-key"
+            );
+            error
+        }
     }
     impl Drop for Fixture {
         /// Removes only the UUID-owned fixture directory after database calls have completed.
@@ -383,6 +397,9 @@ mod tests {
             "runtime/identities/a/terminal/rootfs/image/sdcard/file",
             "runtime/ohos-vroot/rootfs/bin/sh",
             "runtime/config/preferences/terminal_profiles.json",
+            "runtime/sync/local_device_id",
+            "runtime/identities/a/sync/local_device_id",
+            "runtime/data/local_workspaces/project/source.txt",
         ] {
             source.host.writeBytes(path, b"source Host bytes").unwrap();
         }
@@ -409,6 +426,9 @@ mod tests {
             "runtime/identities/local/terminal/rootfs/local/bin/sh",
             "runtime/ohos-vroot/rootfs/bin/sh",
             "runtime/config/preferences/terminal_profiles.json",
+            "runtime/sync/local_device_id",
+            "runtime/identities/local/sync/local_device_id",
+            "runtime/data/local_workspaces/project/uncommitted.txt",
         ];
         for path in private { target.host.writeBytes(path, b"target Host bytes").unwrap(); }
         target.host.writeBytes("runtime/data/stale", b"stale data").unwrap();
@@ -426,6 +446,7 @@ mod tests {
             ("runtime/data/record", b"portable data".as_slice()),
             ("runtime/terminal/rootfs/source/bin/sh", b"source environment".as_slice()),
             ("runtime/config/preferences/terminal_profiles.json", b"source profiles".as_slice()),
+            ("runtime/sync/local_device_id", b"source identity".as_slice()),
             (SYSTEM_SECRETS, b"{}".as_slice()),
         ];
         let mut output = Cursor::new(Vec::new());
@@ -441,12 +462,22 @@ mod tests {
         let target = Fixture::new();
         let profiles = "runtime/config/preferences/terminal_profiles.json";
         target.host.writeBytes(profiles, b"target profiles").unwrap();
+        let identity = "runtime/sync/local_device_id";
+        target.host.writeBytes(identity, b"target identity").unwrap();
         let source = Arc::new(BytesSource(output.into_inner()));
         assert_eq!(target.manager().inspectSnapshotSource(source.clone()).unwrap().includes, vec!["runtime/data/record"]);
-        target.manager().restoreSnapshotSource(source).unwrap();
+        target.manager().restoreSnapshotSource(source.clone()).unwrap();
         assert_eq!(target.host.readBytes("runtime/data/record").unwrap(), b"portable data");
         assert_eq!(target.host.readBytes(profiles).unwrap(), b"target profiles");
+        assert_eq!(target.host.readBytes(identity).unwrap(), b"target identity");
         assert!(!target.host.exists("runtime/terminal/rootfs/source").unwrap());
+
+        let fresh = Fixture::new();
+        fresh.manager().restoreSnapshotSource(source).unwrap();
+        assert!(!fresh.host.exists(identity).unwrap());
+        let origin = SyncOperationStore::new(fresh.host.clone(), RUNTIME_SYNC_DIR_PATH).localDeviceId().unwrap();
+        assert_ne!(origin, "source identity");
+        assert_eq!(SyncOperationStore::new(fresh.host.clone(), RUNTIME_SYNC_DIR_PATH).localDeviceId().unwrap(), origin);
     }
 
     /// Copies changing files and opaque configuration bytes without synchronizing writers.
@@ -546,7 +577,7 @@ mod tests {
         assert_eq!(destination.host.readBytes("runtime/sync/transactions.sqlite").unwrap(), b"opaque sync database");
     }
 
-    /// Restores a fresh installation, reads encrypted journal history, and writes another entry.
+    /// Replaces stale secrets, reads restored encrypted history, and writes another entry.
     #[test]
     fn snapshot_fresh_install_restores_key_and_encrypted_history() {
         let source = Fixture::new();
@@ -589,64 +620,71 @@ mod tests {
             .secrets
             .deleteSecret(secrets::SECRET_KEYS[0])
             .unwrap();
-        let destination = Fixture::new();
-        operit_store::setDefaultHostSecretStore(destination.secrets.clone());
-        assert!(PreferencesEncryption::load_existing().is_err());
-        let archiveSource = Arc::new(BytesSource(bytes));
-        let preview = destination
-            .manager()
-            .inspectSnapshotSource(archiveSource.clone())
-            .unwrap();
-        assert_eq!(preview.formatVersion, 1);
-        destination
-            .manager()
-            .restoreSnapshotSource(archiveSource)
-            .unwrap();
-        assert_eq!(
+        for existingSecrets in [false, true] {
+            let destination = Fixture::new();
+            operit_store::setDefaultHostSecretStore(destination.secrets.clone());
+            assert!(PreferencesEncryption::load_existing().is_err());
+            if existingSecrets {
+                destination.secrets.writeSecret(secrets::SECRET_KEYS[0], b"old-key").unwrap();
+                destination.secrets.writeSecret(secrets::SECRET_KEYS[1], b"stale-oauth").unwrap();
+            }
+            let archiveSource = Arc::new(BytesSource(bytes.clone()));
+            let preview = destination
+                .manager()
+                .inspectSnapshotSource(archiveSource.clone())
+                .unwrap();
+            assert_eq!(preview.formatVersion, 1);
             destination
-                .secrets
-                .readSecret(secrets::SECRET_KEYS[0])
-                .unwrap(),
-            Some(key)
-        );
-        assert_eq!(
-            destination
-                .host
-                .readBytes("runtime/data/large.bin")
-                .unwrap(),
-            vec![23; 140_000]
-        );
-        assert_eq!(
-            destination.host.readBytes("runtime/data/empty").unwrap(),
-            b""
-        );
-        let journal = SyncOperationStore::new(destination.host.clone(), "runtime/sync");
-        assert_eq!(
-            journal
-                .operationsSince(&SyncClock::empty(), &[], 100)
-                .unwrap(),
-            expected
-        );
-        let restored =
-            PreferencesDataStore::newEncryptedWithStorage(destination.host.clone(), path);
-        restored
-            .edit(|values| values.set(&stringPreferencesKey("provider_new"), "new-provider"))
-            .unwrap();
-        assert_eq!(
+                .manager()
+                .restoreSnapshotSource(archiveSource)
+                .unwrap();
+            assert_eq!(
+                destination
+                    .secrets
+                    .readSecret(secrets::SECRET_KEYS[0])
+                    .unwrap(),
+                Some(key.clone())
+            );
+            assert!(destination.secrets.readSecret(secrets::SECRET_KEYS[1]).unwrap().is_none());
+            assert_eq!(
+                destination
+                    .host
+                    .readBytes("runtime/data/large.bin")
+                    .unwrap(),
+                vec![23; 140_000]
+            );
+            assert_eq!(
+                destination.host.readBytes("runtime/data/empty").unwrap(),
+                b""
+            );
+            let journal = SyncOperationStore::new(destination.host.clone(), "runtime/sync");
+            assert_eq!(
+                journal
+                    .operationsSince(&SyncClock::empty(), &[], 100)
+                    .unwrap(),
+                expected
+            );
+            let restored =
+                PreferencesDataStore::newEncryptedWithStorage(destination.host.clone(), path);
             restored
-                .data()
-                .unwrap()
-                .get(&stringPreferencesKey("provider_new"))
-                .unwrap(),
-            &json!("new-provider")
-        );
-        assert!(
-            journal
-                .operationsSince(&SyncClock::empty(), &[], 100)
-                .unwrap()
-                .len()
-                > expected.len()
-        );
+                .edit(|values| values.set(&stringPreferencesKey("provider_new"), "new-provider"))
+                .unwrap();
+            assert_eq!(
+                restored
+                    .data()
+                    .unwrap()
+                    .get(&stringPreferencesKey("provider_new"))
+                    .unwrap(),
+                &json!("new-provider")
+            );
+            assert!(
+                journal
+                    .operationsSince(&SyncClock::empty(), &[], 100)
+                    .unwrap()
+                    .len()
+                    > expected.len()
+            );
+        }
     }
 
     /// Rewrites a ZIP payload with a valid CRC but keeps its original SHA-256 manifest.
@@ -677,31 +715,8 @@ mod tests {
             .unwrap();
         let bytes = change_payload(source.export(), "payload/runtime/data/file", b"tampered");
         let destination = Fixture::new();
-        destination
-            .host
-            .writeBytes("runtime/data/keep", b"keep")
-            .unwrap();
-        destination
-            .secrets
-            .writeSecret(secrets::SECRET_KEYS[0], b"existing-key")
-            .unwrap();
-        let error = destination
-            .manager()
-            .restoreSnapshotSource(Arc::new(BytesSource(bytes)))
-            .unwrap_err();
+        let error = destination.restoreError(destination.manager(), Arc::new(BytesSource(bytes)));
         assert!(error.contains("integrity check failed"), "{error}");
-        assert_eq!(
-            destination.host.readBytes("runtime/data/keep").unwrap(),
-            b"keep"
-        );
-        assert_eq!(
-            destination
-                .secrets
-                .readSecret(secrets::SECRET_KEYS[0])
-                .unwrap()
-                .unwrap(),
-            b"existing-key"
-        );
     }
 
     /// Rejects destinations without secret storage before replacing any existing files.
@@ -713,55 +728,10 @@ mod tests {
             .writeSecret(secrets::SECRET_KEYS[0], &key())
             .unwrap();
         let destination = Fixture::new();
-        destination
-            .host
-            .writeBytes("runtime/data/keep", b"keep")
-            .unwrap();
         let manager =
             RawSnapshotBackupManager::new(destination.host.clone(), destination.host.clone(), None);
-        assert!(manager
-            .restoreSnapshotSource(Arc::new(BytesSource(source.export())))
-            .unwrap_err()
-            .contains("does not support"));
-        assert_eq!(
-            destination.host.readBytes("runtime/data/keep").unwrap(),
-            b"keep"
-        );
-    }
-
-    /// Replaces stale destination keys with the archive's exact portable secret set.
-    #[test]
-    fn snapshot_secret_restore_matches_data_rescue_replacement() {
-        let source = Fixture::new();
-        source
-            .secrets
-            .writeSecret(secrets::SECRET_KEYS[0], &key())
-            .unwrap();
-        let destination = Fixture::new();
-        destination
-            .secrets
-            .writeSecret(secrets::SECRET_KEYS[0], b"old-key")
-            .unwrap();
-        destination
-            .secrets
-            .writeSecret(secrets::SECRET_KEYS[1], b"stale-oauth")
-            .unwrap();
-        destination
-            .manager()
-            .restoreSnapshotSource(Arc::new(BytesSource(source.export())))
-            .unwrap();
-        assert_eq!(
-            destination
-                .secrets
-                .readSecret(secrets::SECRET_KEYS[0])
-                .unwrap(),
-            Some(key())
-        );
-        assert!(destination
-            .secrets
-            .readSecret(secrets::SECRET_KEYS[1])
-            .unwrap()
-            .is_none());
+        let error = destination.restoreError(manager, Arc::new(BytesSource(source.export())));
+        assert!(error.contains("does not support"), "{error}");
     }
 
     /// Rejects the removed raw snapshot format without changing destination files or keys.
@@ -769,14 +739,6 @@ mod tests {
     fn snapshot_rejects_legacy_format_before_restore() {
         let destination = Fixture::new();
         let path = RuntimeStorageLayout::MODEL_CONFIGS_PREFERENCES_PATH;
-        destination
-            .host
-            .writeBytes("runtime/data/keep", b"keep")
-            .unwrap();
-        destination
-            .secrets
-            .writeSecret(secrets::SECRET_KEYS[0], b"existing-key")
-            .unwrap();
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         zip.start_file("manifest.json", SimpleFileOptions::default())
             .unwrap();
@@ -793,18 +755,6 @@ mod tests {
             .manager()
             .inspectSnapshotSource(source.clone())
             .is_err());
-        assert!(destination.manager().restoreSnapshotSource(source).is_err());
-        assert_eq!(
-            destination.host.readBytes("runtime/data/keep").unwrap(),
-            b"keep"
-        );
-        assert_eq!(
-            destination
-                .secrets
-                .readSecret(secrets::SECRET_KEYS[0])
-                .unwrap()
-                .unwrap(),
-            b"existing-key"
-        );
+        destination.restoreError(destination.manager(), source);
     }
 }

@@ -5,9 +5,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart'
     show MessagePartKind;
-import 'package:operit2/l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import 'package:operit_ui/operit_ui.dart'
     show
+        OperitFontWeight,
         resolveThemeBubbleMaxWidth,
         themeBubbleAvatarGap,
         themeBubbleAvatarSize;
@@ -125,7 +126,7 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     final snapshot = OperitTheme.of(context).themePreferenceSnapshot;
     final backgroundColor = widget.backgroundColor;
     final textColor = widget.textColor;
@@ -183,6 +184,7 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
           child: StreamingStructuredMessageRenderer(
             parts: widget.message.parts,
             contentStream: widget.message.contentStream,
+            isComplete: widget.message.completedAt > 0,
             textColor: textColor,
             backgroundColor: backgroundColor,
             nodeGrouper: nodeGrouper,
@@ -408,7 +410,7 @@ class _WideAiBubbleLayout extends StatelessWidget {
                             softWrap: true,
                             style: Theme.of(context).textTheme.titleSmall
                                 ?.copyWith(
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: OperitFontWeight.bold,
                                   color: Theme.of(
                                     context,
                                   ).colorScheme.onSurface,
@@ -429,27 +431,33 @@ class _WideAiBubbleLayout extends StatelessWidget {
                 wideLayout: true,
               );
               if (imageMarkdown != null) {
-                return _AiImageOnlyBubble(
-                  imageMarkdown: imageMarkdown!,
-                  textColor: textColor,
-                  enablePreview: enableImagePreview,
-                  maxWidth: maxBubbleWidth,
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  child: _AiImageOnlyBubble(
+                    imageMarkdown: imageMarkdown!,
+                    textColor: textColor,
+                    enablePreview: enableImagePreview,
+                    maxWidth: maxBubbleWidth,
+                  ),
                 );
               }
-              return ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: maxBubbleWidth,
-                  minHeight: 44,
-                ),
-                child: _AiBubbleBody(
-                  backgroundColor: backgroundColor,
-                  bubbleShape: bubbleShape,
-                  imageStyle: imageStyle,
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: maxBubbleWidth,
+                    minHeight: 44,
+                  ),
+                  child: _AiBubbleBody(
+                    backgroundColor: backgroundColor,
+                    bubbleShape: bubbleShape,
+                    imageStyle: imageStyle,
 
-                  surfaceStyle: surfaceStyle,
-                  contentPadding: contentPadding,
-                  forceExpandedWidth: forceExpandedWidth,
-                  messageBody: messageBody,
+                    surfaceStyle: surfaceStyle,
+                    contentPadding: contentPadding,
+                    forceExpandedWidth: forceExpandedWidth,
+                    messageBody: messageBody,
+                  ),
                 ),
               );
             },

@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:operit_ui/operit_ui.dart';
@@ -100,7 +101,7 @@ class SoftwareDesignCatalog {
         add(
           route,
           '',
-          '设置 / 分区入口',
+          AppLocalizationContext.current.uiSoftwareDesignCatalogScenarios,
           {},
           'ui/features/settings/screens/SettingsScreen.dart',
           widget: 'SettingsScreen',
@@ -109,7 +110,9 @@ class SoftwareDesignCatalog {
           add(
             route,
             '/${category.name}',
-            '设置 / ${category.name}',
+            AppLocalizationContext.current.uiSoftwareDesignCatalogScenarios2(
+              (category.name).toString(),
+            ),
             {'category': category.name},
             'ui/features/settings/screens/SettingsScreen.dart',
             widget: 'SettingsScreen',
@@ -121,7 +124,9 @@ class SoftwareDesignCatalog {
           add(
             route,
             '/${tab.name}',
-            '包管理 / ${tab.name}',
+            AppLocalizationContext.current.uiSoftwareDesignCatalogScenarios3(
+              (tab.name).toString(),
+            ),
             {'initialTab': tab.name},
             'ui/features/packages/screens/PackageManagerScreen.dart',
             widget: 'PackageManagerScreen',
@@ -132,7 +137,7 @@ class SoftwareDesignCatalog {
         add(
           route,
           '',
-          '市场',
+          AppLocalizationContext.current.market,
           {},
           'ui/features/packages/screens/MarketPane.dart',
           widget: 'MarketPane',
@@ -142,7 +147,7 @@ class SoftwareDesignCatalog {
         add(
           route,
           '',
-          '市场 / 创作者中心',
+          AppLocalizationContext.current.uiSoftwareDesignCatalogScenarios4,
           {},
           'ui/features/packages/screens/MarketCreatorScreen.dart',
           widget: 'MarketCreatorScreen',

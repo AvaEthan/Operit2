@@ -1,10 +1,11 @@
 // ignore_for_file: file_names
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 import '../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../core/logging/ClientLogger.dart';
 import '../../core/proxy/generated/CoreProxyModels.g.dart' as generated;
-import '../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 
 bool spaceJoinIsActive(generated.SpaceJoinStatus status) => switch (status) {
   generated.SpaceJoinStatus.pending ||
@@ -104,7 +105,7 @@ class _SpaceJoinProgressDialogState extends State<SpaceJoinProgressDialog> {
       _busy = true;
       _error = null;
     });
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     try {
       final request = await widget.clients.server.runtimeRemoteLinkService
           .requestDeviceSpaceJoin(deviceId: widget.deviceId!)
@@ -191,10 +192,7 @@ class _SpaceJoinProgressDialogState extends State<SpaceJoinProgressDialog> {
       await _completeIfJoined(request);
     } catch (_) {
       if (mounted && epoch == _responseEpoch) {
-        setState(
-          () =>
-              _error = AppLocalizations.of(context)!.spaceJoinRefreshingFailed,
-        );
+        setState(() => _error = context.l10n.spaceJoinRefreshingFailed);
       }
     } finally {
       _polling = false;
@@ -209,7 +207,7 @@ class _SpaceJoinProgressDialogState extends State<SpaceJoinProgressDialog> {
         !spaceJoinIsActive(previous.status)) {
       return;
     }
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     _responseEpoch++;
     setState(() {
       _cancelling = true;
@@ -255,7 +253,7 @@ class _SpaceJoinProgressDialogState extends State<SpaceJoinProgressDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final request = _request;
     final colors = Theme.of(context).colorScheme;
     final waiting = request != null && spaceJoinIsActive(request.status);
@@ -326,7 +324,7 @@ class _SpaceJoinProgressDialogState extends State<SpaceJoinProgressDialog> {
                                     : spaceJoinStatusText(request, l10n)),
                           style: TextStyle(
                             color: colors.primary,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: OperitFontWeight.bold,
                           ),
                         ),
                       ),
@@ -457,7 +455,7 @@ class _SpaceJoinApprovalDialogState extends State<SpaceJoinApprovalDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final request = widget.request;
     final claimed = request.status == generated.SpaceJoinStatus.approving;
     return AlertDialog(
@@ -650,7 +648,7 @@ class _SpaceJoinRequestsPanelState extends State<SpaceJoinRequestsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return SizedBox(
       width: 440,
       height: (MediaQuery.sizeOf(context).height * .45).clamp(220.0, 380.0),

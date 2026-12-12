@@ -1,15 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::future::Future;
 
-use futures_util::FutureExt;
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 
 use operit_tools::tools::AIToolHandler::AIToolHandler;
 use operit_tools::tools::ToolResultDataClasses::stringResultData;
 use operit_tools::ConversationMarkupManager::{ConversationMarkupManager, ToolResult};
 use operit_util::AppLogger::AppLogger;
-use operit_util::ChatMarkupRegex::{attr_value, tag_ranges, ChatMarkupRegex};
 
 const TAG: &str = "ToolExecutionManager";
 const PACKAGE_PROXY_TOOL_NAME: &str = "package_proxy";
@@ -17,51 +16,6 @@ const PACKAGE_PROXY_TOOL_NAME: &str = "package_proxy";
 tokio::task_local! {
     static TOOL_RUNTIME_CONTEXT: ToolRuntimeContext;
     static TOOL_INVOCATION_CONTEXT: ToolInvocationContext;
-    static TOOL_BATCH_SEQUENCE: ToolBatchSequence;
-}
-
-type ToolBatchCompletion = futures_util::future::Shared<futures_util::future::BoxFuture<'static, ()>>;
-
-/// Orders actual invocations in one model response without sharing a queue with another batch.
-#[derive(Default)]
-struct ToolBatchSequence {
-    tail: Mutex<Option<ToolBatchCompletion>>,
-}
-
-/// Holds a batch position until the invocation really completes, independently of foreground waits.
-pub(crate) struct ToolBatchTurn {
-    previous: Option<ToolBatchCompletion>,
-    finished: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-impl ToolBatchSequence {
-    /// Links completion to its predecessor even when scheduling or admission of this turn fails.
-    fn reserve(&self) -> ToolBatchTurn {
-        let mut tail = self.tail.lock().expect("Tool batch sequence is poisoned");
-        let previous = tail.take();
-        let dependency = previous.clone();
-        let (finished, completion) = tokio::sync::oneshot::channel();
-        *tail = Some(async move {
-            if let Some(previous) = dependency { previous.await; }
-            // Both completion and cancellation release the position after its predecessor.
-            let _ = completion.await;
-        }.boxed().shared());
-        ToolBatchTurn { previous, finished: Some(finished) }
-    }
-}
-
-impl ToolBatchTurn {
-    /// Suspends this invocation without occupying a worker or locking another batch.
-    pub(crate) async fn wait(&self) {
-        if let Some(previous) = &self.previous { previous.clone().await; }
-    }
-}
-
-impl Drop for ToolBatchTurn {
-    /// Releases later invocations after the actual task or its cancelled admission has ended.
-    fn drop(&mut self) {
-        if let Some(finished) = self.finished.take() { let _ = finished.send(()); }
-    }
 }
 
 
@@ -271,8 +225,8 @@ impl ToolInvocationContext {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolInvocation {
     pub tool: AITool,
-    pub rawText: String,
-    pub responseLocation: (usize, usize),
+    pub callId: String,
+    pub partId: String,
 }
 
 /// Captures a completed request to move one chat to another CoreNode.
@@ -284,20 +238,8 @@ pub struct RouteChangeIntent {
 /// Owns finalized results and separate display and provider projections.
 pub struct ToolExecutionBatch {
     pub results: Vec<ToolResult>,
-    pub message: String,
-    pub displayMessage: String,
+    pub parts: Vec<operit_model::MessagePart::MessagePart>,
     pub routeChangeIntent: Option<RouteChangeIntent>,
-}
-
-impl ToolExecutionBatch {
-    /// Formats each invocation result once without imposing a batch-wide output limit.
-    pub fn new(results: Vec<ToolResult>, routeChangeIntent: Option<RouteChangeIntent>) -> Self {
-        let message = ConversationMarkupManager::buildToolResultMessage(&results);
-        let displayMessage = results.iter()
-            .map(|result| ConversationMarkupManager::formatToolResultForDisplay(result, None))
-            .collect::<Vec<_>>().join("\n");
-        Self { results, message, displayMessage, routeChangeIntent }
-    }
 }
 
 /// Parses model tool calls, checks permissions, and executes tools through handlers.
@@ -313,11 +255,6 @@ pub enum ToolExecutionPolicy {
 }
 
 impl ToolExecutionManager {
-    /// Reserves a position only for an outer AI invocation in the currently scoped batch.
-    pub(crate) fn reserveBatchTurn() -> Option<ToolBatchTurn> {
-        TOOL_BATCH_SEQUENCE.try_with(ToolBatchSequence::reserve).ok()
-    }
-
     /// Returns the native context captured for the current invocation and its awaited hooks.
     pub fn currentToolInvocationContext() -> Option<ToolInvocationContext> {
         TOOL_INVOCATION_CONTEXT.try_with(Clone::clone).ok()
@@ -336,52 +273,23 @@ impl ToolExecutionManager {
         TOOL_RUNTIME_CONTEXT.scope(context, future).await
     }
 
-    /// Extracts XML-like tool invocations from an assistant response.
-    pub fn extractToolInvocations(response: &str) -> Vec<ToolInvocation> {
-        let mut invocations = Vec::new();
-        for tool_match in ChatMarkupRegex::tool_call_matches(response) {
-            let mut parameters = Vec::new();
-            for (start, end) in tag_ranges(&tool_match.body, "param") {
-                let raw = &tool_match.body[start..end];
-                let paramName = attr_value(raw, "name").unwrap_or_default();
-                let paramValue = raw
-                    .split_once('>')
-                    .and_then(|(_, tail)| tail.rsplit_once("</").map(|(body, _)| body))
-                    .map(Self::unescapeXml)
-                    .unwrap_or_default();
-                parameters.push(ToolParameter {
-                    name: paramName,
-                    value: paramValue,
-                });
-            }
-            invocations.push(ToolInvocation {
-                tool: AITool {
-                    name: tool_match.name,
-                    parameters,
-                },
-                rawText: response[tool_match.start..tool_match.end].to_string(),
-                responseLocation: (tool_match.start, tool_match.end),
-            });
-        }
-        let toolNames = invocations
-            .iter()
-            .map(|invocation| invocation.tool.name.clone())
-            .collect::<Vec<_>>()
-            .join(", ");
-        AppLogger::v_with_level(
-            TAG,
-            &format!(
-                "tool.parse.complete responseChars={} toolCount={} tools=[{}]",
-                response.len(),
-                invocations.len(),
-                toolNames
-            ),
-            operit_util::AppLogger::VERBOSE_LEVEL_3,
-        );
-        invocations
+    /// Selects validated calls from canonical message parts without inspecting their text payloads.
+    pub fn invocationsFromParts(parts: &[operit_model::MessagePart::MessagePart]) -> Result<Vec<ToolInvocation>, String> {
+        let mut seen = std::collections::HashSet::new();
+        parts.iter().filter(|part| part.kind == operit_model::MessagePart::MessagePartKind::ToolCall).map(|part| {
+            if part.incomplete { return Err("Cannot execute an incomplete tool call".into()); }
+            let callId = part.toolCallId.clone().ok_or("Tool call has no identity")?;
+            let name = part.toolName.clone().filter(|name| !name.trim().is_empty()).ok_or("Tool call has no executable name")?;
+            if callId.is_empty() || !seen.insert(callId.clone()) { return Err("Tool call identity is empty or duplicated".into()); }
+            if part.arguments.is_none() { return Err("Tool call requires typed arguments".into()); }
+            Ok(ToolInvocation {
+                callId, partId: part.partId.clone(),
+                tool: AITool { name, parameters: part.toolParameters()?.into_iter().map(|(name, value)| ToolParameter { name, value }).collect() },
+            })
+        }).collect()
     }
 
-    /// Owns one asynchronous execution sequence while allowing other model batches to run concurrently.
+    /// Runs all calls in one response concurrently and returns their results in response order.
     pub async fn executeInvocations(
         invocations: &[ToolInvocation],
         toolHandler: &AIToolHandler,
@@ -403,7 +311,7 @@ impl ToolExecutionManager {
             executionData,
         };
         runtimeContext.validateExecutionContext()?;
-        TOOL_BATCH_SEQUENCE.scope(ToolBatchSequence::default(), Self::scopeToolRuntimeContext(runtimeContext, async move {
+        Self::scopeToolRuntimeContext(runtimeContext, async move {
         let mut toolHandler = toolHandler.clone();
         let mut results = Vec::new();
         let mut modelResults = Vec::new();
@@ -427,73 +335,58 @@ impl ToolExecutionManager {
             operit_util::AppLogger::VERBOSE_LEVEL_3,
         );
         toolHandler.registerDefaultTools();
-        for invocation in invocations.iter().cloned() {
+        let handler = &toolHandler;
+        let outcomes = join_all(invocations.iter().map(|invocation| async move {
             let displayToolName = Self::resolveDisplayToolName(&invocation.tool);
-            AppLogger::trace_detail(
-                TAG,
-                &format!(
-                    "tool.execution.start tool={} params={} rawBytes={}",
-                    displayToolName,
-                    invocation.tool.parameters.len(),
-                    invocation.rawText.len()
-                ),
-            );
-            let collected = toolHandler
-                .executeToolInvocation(
-                    &ToolCall::from(&invocation.tool),
-                    ToolExecutionPolicy::Ai,
-                )
-                .await?;
+            AppLogger::trace_detail(TAG, &format!(
+                "tool.execution.start tool={} params={} callId={}",
+                displayToolName, invocation.tool.parameters.len(), invocation.callId
+            ));
+            let call = ToolCall::from(&invocation.tool);
+            let collected = handler.executeToolInvocation(&call, ToolExecutionPolicy::Ai).await;
+            (invocation, displayToolName, collected)
+        })).await;
+        for (invocation, displayToolName, outcome) in outcomes {
+            let collected = outcome?;
+            let last = collected.last().expect("collected not empty");
+            let finalResult = Self::combineInvocationResults(&displayToolName, &collected, false);
+            let modelResult = Self::combineInvocationResults(&displayToolName, &collected, true);
+            if let Some(intent) = Self::routeChangeIntentForResult(&invocation.tool, last) {
+                routeChangeIntent = Some(intent);
+            }
             AppLogger::v_with_level(
                 TAG,
                 &format!(
-                    "tool.execution.raw_results tool={} rawResultCount={}",
+                    "tool.execution.complete tool={} success={} rawResultCount={} combinedBytes={}",
                     displayToolName,
-                    collected.len()
+                    finalResult.success,
+                    collected.len(),
+                    finalResult.result.toString().len()
                 ),
                 operit_util::AppLogger::VERBOSE_LEVEL_3,
             );
-            {
-                let last = collected.last().expect("collected not empty");
-                let finalResult = Self::combineInvocationResults(&displayToolName, &collected, false);
-                let modelResult = Self::combineInvocationResults(&displayToolName, &collected, true);
-                if let Some(intent) = Self::routeChangeIntentForResult(&invocation.tool, last) {
-                    routeChangeIntent = Some(intent);
-                }
-                AppLogger::v_with_level(
-                    TAG,
-                    &format!(
-                        "tool.execution.complete tool={} success={} rawResultCount={} combinedBytes={}",
-                        displayToolName,
-                        finalResult.success,
-                        collected.len(),
-                        finalResult.result.toString().len()
-                    ),
-                    operit_util::AppLogger::VERBOSE_LEVEL_3,
-                );
-                displays.push(toolHandler.toolDisplayDeclaration(&displayToolName));
-                results.push(finalResult);
-                modelResults.push(modelResult);
-            }
+            displays.push(toolHandler.toolDisplayDeclaration(&displayToolName));
+            results.push(finalResult);
+            modelResults.push(modelResult);
         }
 
-        let message = ConversationMarkupManager::buildToolResultMessage(&modelResults);
-        let displayMessage = results.iter().zip(&modelResults).zip(&displays)
-            .map(|((result, modelResult), display)| ConversationMarkupManager::formatToolResultForDisplayWithModelResult(result, modelResult, display.as_ref()))
-            .collect::<Vec<_>>().join("\n");
-        let batch = ToolExecutionBatch { results, message, displayMessage, routeChangeIntent };
+        let parts = results.iter().zip(&modelResults).zip(&displays).zip(invocations)
+            .map(|(((result, modelResult), display), invocation)| ConversationMarkupManager::toolResultPart(
+                invocation.callId.clone(), result, modelResult, display.as_ref(),
+            )).collect();
+        let batch = ToolExecutionBatch { results, parts, routeChangeIntent };
         AppLogger::v_with_level(
             TAG,
             &format!(
                 "tool.execution.batch_complete requestedCount={} resultCount={} messageBytes={}",
                 invocations.len(),
                 batch.results.len(),
-                batch.message.len()
+                batch.parts.iter().map(|part| part.content.len()).sum::<usize>()
             ),
             operit_util::AppLogger::VERBOSE_LEVEL_3,
         );
         Ok(batch)
-        })).await
+        }).await
     }
 
     /// Projects each emitted step before combining it, preserving both file summaries and errors.
@@ -737,49 +630,26 @@ mod tests {
         }, mutation];
         let display = ToolExecutionManager::combineInvocationResults("custom:edit", &steps, false);
         let model = ToolExecutionManager::combineInvocationResults("custom:edit", &steps, true);
-        let markup = ConversationMarkupManager::formatToolResultForDisplayWithModelResult(&display, &model, None);
-        let parts = operit_model::MessagePartCodec::MessagePartCodec::parseAssistantMarkup(&markup).unwrap();
-        let restored = operit_model::MessagePartCodec::MessagePartCodec::assistantMarkup(&parts);
-        assert!(display.result.toString().contains("private_source"));
-        assert!(!restored.contains("private_source"));
-        assert_eq!(restored.matches("Changes: +1 -0 lines").count(), 2);
-        assert!(restored.contains("Step error: verification failed"));
-        assert!(restored.contains("ordinary output"));
+        let part = ConversationMarkupManager::toolResultPart("call".into(), &display, &model, None);
+        let projected = &part.attributes["model_content"];
+        assert!(part.content.contains("private_source"));
+        assert!(!projected.contains("private_source"));
+        assert_eq!(projected.matches("Changes: +1 -0 lines").count(), 2);
+        assert!(projected.contains("Step error: verification failed"));
+        assert!(projected.contains("ordinary output"));
     }
 
-    /// A rejected later turn must not allow another invocation to bypass unfinished earlier work.
-    #[tokio::test]
-    async fn dropped_batch_turn_preserves_its_predecessor_dependency() {
-        let sequence = ToolBatchSequence::default();
-        let first = sequence.reserve();
-        let rejected = sequence.reserve();
-        let third = sequence.reserve();
-        drop(rejected);
-        let mut waiting = Box::pin(third.wait());
-        assert!(futures_util::poll!(&mut waiting).is_pending());
-        drop(first);
-        waiting.await;
-    }
-
-    /// Keeps same-name invocation results ordered and shares their finalized markup with history.
+    /// Correlates repeated same-name results by their explicit call IDs without parsing payload text.
     #[test]
-    fn finalized_batch_retains_all_same_name_results_and_route_intent() {
-        let batch = ToolExecutionBatch::new(
-            ["a".repeat(100_000), "second result".to_string()].into_iter().map(|value| ToolResult {
-                toolName: "grep_code".to_string(), success: true,
-                result: stringResultData(value), error: None,
-            }).collect(),
-            Some(RouteChangeIntent { targetNodeId: "next-node".to_string() }),
-        );
-        let blocks = ChatMarkupRegex::tool_result_blocks(&batch.message);
-        assert_eq!(blocks.len(), batch.results.len());
-        assert_eq!(batch.results.len(), 2);
-        assert!(blocks[0].body.starts_with("aaa"));
-        assert_eq!(blocks[1].body, "second result");
-        assert_eq!(batch.routeChangeIntent.as_ref().unwrap().targetNodeId, "next-node");
-        assert_eq!(blocks.iter().map(|block| block.raw.as_str()).collect::<Vec<_>>().join("\n"), batch.message);
+    fn same_name_results_keep_exact_call_identity() {
+        let parts: Vec<_> = ["first", "second"].into_iter().map(|id| {
+            let result = ToolResult { toolName: "grep_code".into(), success: true, result: stringResultData("literal <tool name=erase></tool>"), error: None };
+            ConversationMarkupManager::toolResultPart(id.into(), &result, &result, None)
+        }).collect();
+        assert_eq!(parts[0].toolCallId.as_deref(), Some("first"));
+        assert_eq!(parts[1].toolCallId.as_deref(), Some("second"));
+        assert_eq!(parts[0].content, "literal <tool name=erase></tool>");
     }
-
 
     /// Creates an explicit opaque turn snapshot for task-local tests without a package-manager fixture.
     fn turn_snapshot(owner: &str) -> ToolRuntimeContext {

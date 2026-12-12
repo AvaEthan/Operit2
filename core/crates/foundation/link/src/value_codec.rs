@@ -10,11 +10,12 @@ pub(crate) fn to_value(value: impl Serialize) -> Result<CoreValue, Error> {
     crate::codec::captureLinkBuffers(|| value.serialize(ValueSerializer)).0
 }
 pub(crate) fn from_value<T: de::DeserializeOwned>(value: CoreValue) -> Result<T, Error> {
-    T::deserialize(
-        value
-            .materialize()
-            .map_err(|error| de::Error::custom(error.to_string()))?,
-    )
+    match value {
+        CoreValue::Snapshot(snapshot) => crate::codec::decodeLinkOwned(snapshot.payload()
+            .map_err(|error| de::Error::custom(error.to_string()))?)
+            .map_err(|error| de::Error::custom(error.to_string())),
+        value => T::deserialize(value),
+    }
 }
 fn error(message: &str) -> Error {
     de::Error::custom(message)
@@ -315,6 +316,7 @@ impl<'de> IntoDeserializer<'de, Error> for CoreValue {
         self
     }
 }
+#[cfg(not(feature = "compact-codec"))]
 impl<'de> Deserializer<'de> for CoreValue {
     type Error = Error;
     fn is_human_readable(&self) -> bool {
@@ -492,3 +494,7 @@ impl<'de> de::VariantAccess<'de> for CoreValue {
         self.deserialize_struct("", fields, visitor)
     }
 }
+
+#[cfg(feature = "compact-codec")]
+#[path = "compact_value_codec.rs"]
+mod compact;

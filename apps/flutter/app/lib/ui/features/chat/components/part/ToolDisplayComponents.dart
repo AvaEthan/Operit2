@@ -7,8 +7,11 @@ import 'package:operit2/ui/common/markdown/MarkdownCodeTypeface.dart';
 import 'package:operit_ui/operit_ui.dart'
     show operitDesignBridgeEnabled, OperitDesignSource;
 import 'package:flutter/services.dart';
+import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart'
+    as core_proxy;
+import 'package:operit2/core/proxy/ToolArguments.dart';
 
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../common/interactions/ChainedScrollController.dart';
 import '../../../../common/markdown/StreamMarkdownRenderer.dart';
 import 'ChatActivityDisclosure.dart';
@@ -118,9 +121,7 @@ class CodeContentWithLineNumbers extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: textColor.withValues(alpha: 0.8),
                     fontFamily: operitCodeFontFamilyOf(context),
-                    fontFamilyFallback: operitCodeFontFamilyFallbackOf(
-                      context,
-                    ),
+                    fontFamilyFallback: operitCodeFontFamilyFallbackOf(context),
                   ),
                 ),
               ),
@@ -212,6 +213,7 @@ class ToolPresentation {
     this.callId,
     this.display,
     this.resultData,
+    this.parameters,
   }) : _parameterSummary = parameterSummary;
 
   factory ToolPresentation.fromCall(
@@ -229,6 +231,42 @@ class ToolPresentation {
       callId: callId,
       icon: toolDisplayIcon(display?.icon),
       rawParams: call.params,
+      result: result,
+      isSuccess: isSuccess,
+      display: display,
+      resultData: resultData,
+      fileDiffs: fileDiffsForResult(result, resultData, display: display),
+    );
+  }
+
+  /// Builds a tool row from canonical arguments without interpreting text as XML.
+  factory ToolPresentation.fromStructuredCall(
+    String toolName,
+    core_proxy.ToolCallArguments arguments, {
+    required String callId,
+    String result = '',
+    bool? isSuccess,
+    ToolDisplayDeclaration? display,
+    Map<String, dynamic>? resultData,
+  }) {
+    var name = toolName;
+    var parameters = arguments;
+    if (toolName == 'package_proxy') {
+      final target = arguments.values['tool_name'];
+      final payload = arguments.values['params'];
+      if (target?.tag != 'string' || payload?.tag != 'object') {
+        throw const FormatException(
+          'Package calls require a tool name and parameter object',
+        );
+      }
+      name = target!.text;
+      parameters = payload!.fields!;
+    }
+    return ToolPresentation(
+      toolName: name,
+      callId: callId,
+      icon: toolDisplayIcon(display?.icon),
+      parameters: parameters,
       result: result,
       isSuccess: isSuccess,
       display: display,
@@ -256,6 +294,7 @@ class ToolPresentation {
   final String? callId;
   final IconData icon;
   final String rawParams;
+  final core_proxy.ToolCallArguments? parameters;
   final String? _parameterSummary;
   final String result;
   final bool? isSuccess;
@@ -264,11 +303,16 @@ class ToolPresentation {
   final List<FileDiff> fileDiffs;
 
   /// Formats the full parameter payload only when its details are requested.
-  String get parameterSummary =>
-      _parameterSummary ?? formatToolParameters(rawParams);
+  String get parameterSummary => parameters != null
+      ? parameters!.values.entries
+            .map((entry) => '${entry.key}: ${entry.value.toDisplayText()}')
+            .join('\n')
+      : _parameterSummary ?? formatToolParameters(rawParams);
 
   bool get hasParameters =>
-      _parameterSummary?.isNotEmpty ?? rawParams.isNotEmpty;
+      parameters?.values.isNotEmpty ??
+      _parameterSummary?.isNotEmpty ??
+      rawParams.isNotEmpty;
 
   bool get hasDetails =>
       hasParameters ||
@@ -282,9 +326,13 @@ class ToolPresentation {
 
   String get target {
     final parameter = display?.targetParameter;
-    return parameter == null
-        ? ''
-        : extractToolParamMap(rawParams)[parameter] ?? '';
+    if (parameter == null) return '';
+    if (parameters != null) {
+      return parameters!.values.containsKey(parameter)
+          ? parameters!.values[parameter]!.toDisplayText()
+          : '';
+    }
+    return extractToolParamMap(rawParams)[parameter] ?? '';
   }
 }
 
@@ -412,9 +460,7 @@ class _ToolCallRowState extends State<ToolCallRow> {
   Widget build(BuildContext context) {
     final presentation = widget.presentation;
     final theme = Theme.of(context);
-    final l10n =
-        AppLocalizations.of(context) ??
-        lookupAppLocalizations(Localizations.localeOf(context));
+    final l10n = context.l10n;
     final title =
         presentation.display?.labelFor(
           Localizations.localeOf(context),
@@ -450,10 +496,10 @@ class _ToolCallRowState extends State<ToolCallRow> {
                   color: color,
                 ),
                 const SizedBox(width: ChatActivityRowStyle.iconGap),
-                Text(title, style: ChatActivityRowStyle.textStyle(context)),
                 if (presentation.target.isNotEmpty) ...[
+                  Text(title, style: ChatActivityRowStyle.textStyle(context)),
                   const SizedBox(width: 8),
-                  Expanded(
+                  Flexible(
                     child: Text(
                       presentation.target,
                       maxLines: 1,
@@ -462,7 +508,15 @@ class _ToolCallRowState extends State<ToolCallRow> {
                     ),
                   ),
                 ] else
-                  const Spacer(),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ChatActivityRowStyle.textStyle(context),
+                    ),
+                  ),
+                const SizedBox(width: 6),
                 if (widget.isStreaming)
                   const StreamingCursor()
                 else
@@ -476,13 +530,15 @@ class _ToolCallRowState extends State<ToolCallRow> {
                       color: color,
                     ),
                   ),
-                if (presentation.hasDetails)
+                if (presentation.hasDetails) ...[
+                  const SizedBox(width: 2),
                   AnimatedRotation(
                     turns: _expanded ? 0.25 : 0,
                     duration: ChatActivityDisclosure.duration,
                     curve: ChatActivityDisclosure.curve,
                     child: const Icon(Icons.chevron_right, size: 16),
                   ),
+                ],
               ],
             ),
           ),
@@ -593,11 +649,7 @@ class DirectoryListingDisplay extends StatelessWidget {
                 ),
               if (entries.isEmpty)
                 Text(
-                  (AppLocalizations.of(context) ??
-                          lookupAppLocalizations(
-                            Localizations.localeOf(context),
-                          ))
-                      .emptyFolder,
+                  (context.l10n).emptyFolder,
                   style: style.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -703,32 +755,39 @@ class _ToolInlineDetailSurfaceState extends State<ToolInlineDetailSurface> {
         Row(
           children: [
             Expanded(
-              child: InkWell(
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    children: [
-                      AnimatedRotation(
-                        turns: _expanded ? 0.25 : 0,
-                        duration: ChatActivityDisclosure.duration,
-                        curve: ChatActivityDisclosure.curve,
-                        child: Icon(
-                          Icons.chevron_right,
-                          size: 14,
-                          color: color,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: InkWell(
+                  onTap: () => setState(() => _expanded = !_expanded),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: color,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          widget.title,
-                          style: theme.textTheme.labelSmall?.copyWith(
+                        const SizedBox(width: 4),
+                        AnimatedRotation(
+                          turns: _expanded ? 0.25 : 0,
+                          duration: ChatActivityDisclosure.duration,
+                          curve: ChatActivityDisclosure.curve,
+                          child: Icon(
+                            Icons.chevron_right,
+                            size: 14,
                             color: color,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

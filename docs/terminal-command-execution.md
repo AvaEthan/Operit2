@@ -16,10 +16,10 @@ does not type a literal `c` first. A write copies its writer handle under the
 registry lock, then releases that lock before OS I/O, so a slow write cannot
 retain the registry needed by screen reads or other sessions.
 
-The old SDK `create` + `exec` interfaces retain their existing persistent-shell
-protocol for compatibility. New command launches never invoke those interfaces,
-type `cd` into a shell, or wait for a prompt marker. There is no emulation of the
-new process mode using the legacy command wrapper.
+The legacy SDK `create` + `exec` APIs retain their persistent-shell protocol.
+New process launches bypass it. Managed commands interrupt only on
+timeout. Reader errors retire the session and retain the original error; failed
+timeout cleanup retires the session while retaining the timeout receipt.
 
 ## Process launch and completion
 
@@ -62,6 +62,13 @@ After exit, it drains until 100 ms without output, with a one-second maximum
 drain period. A descendant retaining the PTY cannot hold the parent's receipt
 indefinitely. Termux and the browser relay likewise observe the child separately
 from output EOF. Retained command output is bounded to the latest 1 MiB.
+
+The publishing wrapper registers command presentation before announcing the
+session. Its process observer is the only Host output reader and fans the original
+bytes out to workspace viewers. Each viewer receives the submitted script as a
+presentation header, retained output, then live bytes; the header is independent
+of output replay eviction. This header never enters SDK receipts or AI output.
+Interactive PTYs continue to use the shared asynchronous output reader.
 
 ## Foreground waiting and cleanup
 

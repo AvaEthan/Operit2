@@ -13,7 +13,10 @@ documentation = "https://docs.rs/operit-store"
 default = ["full"]
 # The same node identity, Preferences and network-policy records on embedded hosts.
 node-state = []
-full = ["node-state", "dep:operit-model", "dep:regex", "dep:jieba-rs", "dep:turso_parser", "operit-util/full"]
+# Business replication requires a Host SQLite transaction database. Endpoints
+# keep authority in their bounded node-local projection and need no SQL engine.
+sqlite-journal = []
+full = ["node-state", "sqlite-journal", "dep:operit-model", "dep:regex", "dep:jieba-rs", "dep:turso_parser", "operit-util/full"]
 
 [dependencies]
 base64.workspace = true
@@ -45,6 +48,6 @@ rusqlite.workspace = true
 getrandom = { version = "0.2", features = ["js"] }
 js-sys = "0.3"
 
-# SHA-256's ARM crypto backend is opt-in in sha2 0.10; other targets keep their defaults.
-[target.'cfg(target_arch = "aarch64")'.dependencies]
+# sha2-asm's ARM assembly supports ELF and Mach-O, while Windows requires COFF.
+[target.'cfg(all(target_arch = "aarch64", not(target_os = "windows")))'.dependencies]
 sha2 = { workspace = true, features = ["asm"] }

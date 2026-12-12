@@ -22,7 +22,7 @@ use operit_plugin_sdk::toolpkg::ToolPkgCommonPluginConstants::{
 };
 use operit_util::ChatMarkupRegex::ChatMarkupRegex;
 use operit_util::stream::HotStream::mutable_shared_stream;
-use operit_util::stream::RevisableTextStream::RevisableTextStreamLike;
+use operit_model::AiResponseStream::{AiResponseStream, AiResponseEvent};
 
 #[derive(Clone)]
 pub struct ToolPkgJsAiProviderService {
@@ -49,13 +49,16 @@ struct ToolPkgProviderTokenCounts {
 #[derive(Default)]
 struct ToolPkgToolCallStreamState {
     calls: BTreeMap<i64, ToolPkgToolCallAccumulator>,
+    progress: Vec<AiResponseEvent>,
 }
 
 #[derive(Default)]
 struct ToolPkgToolCallAccumulator {
+    id: String,
     name: String,
     arguments: String,
     complete: bool,
+    published: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -270,14 +273,13 @@ impl ToolPkgJsAiProviderService {
                             *has_intermediate_text_chunk_for_callback
                                 .lock()
                                 .expect("intermediate chunk mutex poisoned") = true;
-                            stream_for_intermediate.emit_chunk(chunk);
+                            stream_for_intermediate.emit(AiResponseEvent::text(chunk));
                         }
                     }
                     if enable_tool_call {
-                        tool_call_state_for_callback
-                            .lock()
-                            .expect("ToolPkg tool-call mutex poisoned")
-                            .record_intermediate(&decoded, on_tool_invocation.as_ref());
+                        let mut state = tool_call_state_for_callback.lock().expect("ToolPkg tool-call mutex poisoned");
+                        state.record_intermediate(&decoded, on_tool_invocation.as_ref());
+                        for event in state.progress.drain(..) { stream_for_intermediate.emit(event); }
                     }
                 })),
             )
@@ -295,7 +297,7 @@ impl ToolPkgJsAiProviderService {
         {
             for chunk in extractMessageChunks(&decoded) {
                 if !chunk.is_empty() {
-                    producer.emit_chunk(chunk);
+                    producer.emit(AiResponseEvent::text(chunk));
                 }
             }
         }
@@ -309,12 +311,7 @@ impl ToolPkgJsAiProviderService {
                 &extractFinalToolCalls(&decoded),
                 request.on_tool_invocation.as_ref(),
             );
-            // Keep sibling calls contiguous at the end of the model round. Both
-            // execution and rendering consume the markup from this text stream.
-            let markup = state.into_markup()?;
-            if !markup.is_empty() {
-                producer.emit_chunk(markup);
-            }
+            for event in state.into_events()? { producer.emit(event); }
         }
         Ok(())
     }
@@ -373,6 +370,8 @@ impl ToolPkgToolCallStreamState {
             .unwrap_or(position);
         let function = raw.get("function");
         let call = self.calls.entry(index).or_default();
+        if let Some(id) = raw.get("id").and_then(Value::as_str) { call.id = id.into(); }
+        if call.id.is_empty() { call.id = format!("plugin-call-{}", uuid::Uuid::new_v4().simple()); }
         if let Some(name) = function
             .and_then(|function| function.get("name"))
             .and_then(Value::as_str)
@@ -387,23 +386,21 @@ impl ToolPkgToolCallStreamState {
                 }
             }
         }
-        if let Some(arguments) = function
-            .and_then(|function| function.get("arguments"))
-            .and_then(Value::as_str)
-        {
-            if !arguments.is_empty() {
-                // A completed array entry carries the full arguments. Earlier
-                // intermediate events can carry fragments or cumulative snapshots.
-                if matches!(update, ToolPkgToolCallUpdate::Complete)
-                    || arguments.starts_with(&call.arguments)
-                {
-                    arguments.clone_into(&mut call.arguments);
-                } else {
-                    call.arguments.push_str(arguments);
-                }
-            }
-        } else if let Some(delta) = raw.get("argumentsDelta").and_then(Value::as_str) {
-            call.arguments.push_str(delta);
+        let snapshot = function.and_then(|function| function.get("arguments"));
+        let delta = raw.get("argumentsDelta").and_then(Value::as_str);
+        if let Some(arguments) = snapshot {
+            call.arguments = match arguments { Value::String(arguments) => arguments.clone(), arguments => arguments.to_string() };
+        } else if let Some(delta) = delta { call.arguments.push_str(delta); }
+        let partId = format!("plugin-tool-{index}");
+        if !call.published || snapshot.is_some() {
+            let mut part = operit_model::MessagePart::MessagePart::new(partId, index as i32, operit_model::MessagePart::MessagePartKind::ToolCall, call.arguments.clone());
+            part.toolCallId = Some(call.id.clone());
+            part.toolName = (!call.name.is_empty()).then(|| call.name.clone());
+            part.incomplete = true;
+            self.progress.push(AiResponseEvent::Part(part));
+            call.published = true;
+        } else if let Some(delta) = delta {
+            self.progress.push(AiResponseEvent::TextDelta { partId, kind: operit_model::MessagePart::MessagePartKind::ToolCall, text: delta.into() });
         }
         call.complete |= matches!(
             update,
@@ -411,39 +408,19 @@ impl ToolPkgToolCallStreamState {
         );
     }
 
-    fn into_markup(self) -> Result<String, AiServiceError> {
-        let mut markup = String::new();
-        for call in self
-            .calls
-            .into_values()
-            .filter(|call| call.complete && !call.name.is_empty())
-        {
-            let tag = ChatMarkupRegex::generate_random_tool_tag_name();
-            markup.push_str(&format!("\n<{tag} name=\"{}\">", escape_xml(&call.name)));
-            if !call.arguments.trim().is_empty() {
-                let parameters: serde_json::Map<String, Value> = serde_json::from_str(&call.arguments)
-                    .map_err(|_| {
-                        AiServiceError::RequestFailed(format!(
-                            "ToolPkg AI provider returned invalid arguments for tool `{}` (expected a JSON object)",
-                            call.name,
-                        ))
-                    })?;
-                for (name, value) in parameters {
-                    let value = match value {
-                        Value::String(text) => text,
-                        value => value.to_string(),
-                    };
-                    markup.push_str(&format!(
-                        "\n  <param name=\"{}\">{}</param>",
-                        escape_xml(&name),
-                        escape_xml(&value),
-                    ));
-                }
+    /// Publishes valid calls or retains incomplete payloads without parsing them as successful calls.
+    fn into_events(self) -> Result<Vec<AiResponseEvent>, AiServiceError> {
+        self.calls.into_iter().map(|(index, call)| {
+            let raw = Value::String(call.arguments.clone());
+            let mut event = super::ProviderResponse::received_tool_call(&call.id, &call.name, Some(&raw));
+            if let AiResponseEvent::Part(part) = &mut event {
+                part.partId = format!("plugin-tool-{index}");
+                if !call.complete { part.incomplete = true; part.content = call.arguments; }
             }
-            markup.push_str(&format!("\n</{tag}>"));
-        }
-        Ok(markup)
+            Ok(event)
+        }).collect()
     }
+
 }
 
 fn extractFinalToolCalls(decoded: &Value) -> Vec<Value> {
@@ -535,10 +512,13 @@ impl AIService for ToolPkgJsAiProviderService {
     }
 
     /// Returns immediately while the Host runs a separately cancellable plugin request.
-    async fn send_message(
+    /// Parses model-authored tool markup only for plugins configured for text tools.
+    fn uses_text_tool_protocol(&self) -> bool { !self.config.capabilities.toolCall }
+
+    async fn send_provider_message(
         &mut self,
         request: SendMessageRequest,
-    ) -> Result<Box<dyn RevisableTextStreamLike>, AiServiceError> {
+    ) -> Result<Box<dyn AiResponseStream>, AiServiceError> {
         let mut payload = self.buildBasePayload();
         if let Value::Object(object) = &mut payload {
             object.insert(
@@ -583,10 +563,7 @@ impl AIService for ToolPkgJsAiProviderService {
             object.insert("enableRetry".to_string(), Value::Bool(request.enable_retry));
         }
         // Background the hook so the service lock frees immediately and cancel_streaming can interrupt it.
-        let output = SharedAiResponseStream::new_ordered(
-            mutable_shared_stream(usize::MAX),
-            mutable_shared_stream(usize::MAX),
-        );
+        let output = SharedAiResponseStream::new();
         let producer = output.clone();
         self.cancellation = MessageCancellationToken::default();
         let provider = self.clone();
@@ -595,12 +572,12 @@ impl AIService for ToolPkgJsAiProviderService {
                 "toolpkg-ai-provider-response-stream",
                 Box::new(move || {
                     Box::pin(async move {
-                        if let Some(Err(error)) = provider.cancellation.runUntilCancelled(
+                        match provider.cancellation.runUntilCancelled(
                             provider.runSendMessageHook(payload, &request, &producer),
                         ).await {
-                            if !matches!(error, AiServiceError::RequestCancelled) {
-                                producer.set_terminal_failure(error.to_string());
-                            }
+                            Some(Ok(())) => {},
+                            Some(Err(error)) => producer.set_terminal_failure(error.to_string()),
+                            None => producer.set_terminal_failure(AiServiceError::RequestCancelled.to_string()),
                         }
                         producer.close();
                     })
@@ -661,6 +638,7 @@ fn serializePromptTurn(turn: &PromptTurn) -> Value {
     serde_json::json!({
         "kind": turn.kind,
         "content": turn.content,
+        "parts": turn.parts,
         "toolName": turn.tool_name,
         "metadata": turn.metadata,
     })
@@ -1000,6 +978,23 @@ fn nonBlankOr(value: &str, text: &str) -> String {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
+
+    /// Hook cancellation cannot discard argument bytes that were already received.
+    #[test]
+    fn plugin_tool_fragments_are_published_before_hook_completion() {
+        let mut state = ToolPkgToolCallStreamState::default();
+        let raw = "{\"text\":\"中文🌙partial";
+        let mut observed = operit_model::AiResponseStream::AiResponseState::default();
+        for ch in raw.chars() {
+            state.record_intermediate(&serde_json::json!({"toolCall":{"index":0,"name":"write_file","argumentsDelta":ch.to_string()}}), None);
+            for event in state.progress.drain(..) { observed.apply(&event).unwrap(); }
+        }
+        assert_eq!(observed.parts().last().unwrap().content, raw);
+        assert!(observed.parts().last().unwrap().incomplete);
+        for event in state.into_events().unwrap() { observed.apply(&event).unwrap(); }
+        assert_eq!(observed.parts().last().unwrap().content, raw);
+        assert!(observed.apply(&AiResponseEvent::RoundCommitted).is_err());
+    }
 
     /// Streaming usage updates preserve omitted counters and release the mutex before text delivery.
     #[test]

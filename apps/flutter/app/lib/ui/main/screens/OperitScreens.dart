@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import '../../features/packages/screens/PackageManagerScreen.dart';
 import '../../features/packages/screens/OfficialExtensionsScreen.dart';
 import '../../features/packages/screens/StoreBrowseScreen.dart';
 import '../../features/packages/screens/ToolPkgUiLauncherScreen.dart';
+import '../../features/settings/components/SettingsLayoutMetrics.dart';
 import '../../features/settings/models/SettingsModels.dart';
 import '../../features/settings/screens/SettingsScreen.dart';
 import '../navigation/AppNavigationModels.dart';
@@ -23,15 +25,27 @@ abstract class OperitScreen {
   /// Creates a route with explicit ownership of its bottom system inset.
   const OperitScreen({
     required this.routeTypeName,
-    this.title,
+    String? title,
     this.participatesInCrossfadeTransition = true,
     this.keepAlive = false,
     this.retainInBackStack = false,
     this.handlesBottomSafeArea = false,
-  });
+  }) : _title = title;
 
   final String routeTypeName;
-  final String? title;
+  final String? _title;
+
+  /// Localizes built-in route identities while preserving custom route titles.
+  String? get title => switch (routeTypeName) {
+    'PackageManager' => AppLocalizationContext.current.packageManager,
+    'Market' || 'MarketBrowse' => AppLocalizationContext.current.market,
+    'ExtensionDetail' => AppLocalizationContext.current.uiOperitScreensTitle,
+    'MarketEntryDetail' => AppLocalizationContext.current.uiOperitScreensTitle2,
+    'OfficialExtensions' => AppLocalizationContext.current.uiMarketPaneTitle,
+    'MarketCreator' => AppLocalizationContext.current.uiMarketPaneTooltip,
+    'Settings' => AppLocalizationContext.current.settings,
+    _ => _title,
+  };
   final bool participatesInCrossfadeTransition;
   final bool keepAlive;
 
@@ -40,6 +54,9 @@ abstract class OperitScreen {
 
   /// Lets a page extend its surfaces while keeping its own controls inset.
   final bool handlesBottomSafeArea;
+
+  /// Whether this screen renders its own split top bar at [availableWidth].
+  bool ownsTopBar(double availableWidth) => false;
 
   Map<String, Object?> routeArgs() {
     return const <String, Object?>{};
@@ -80,7 +97,7 @@ class AiChatScreenRoute extends OperitScreen {
 
 class PackageManagerScreenRoute extends OperitScreen {
   const PackageManagerScreenRoute({this.initialTab = PackageTab.extensions})
-    : super(routeTypeName: 'PackageManager', title: '包管理', keepAlive: true);
+    : super(routeTypeName: 'PackageManager', keepAlive: true);
 
   final PackageTab initialTab;
 
@@ -103,8 +120,7 @@ class PackageManagerScreenRoute extends OperitScreen {
 /// The sidebar market entry; it shows the extension center's market section
 /// and shares that page with the package manager route.
 class MarketScreenRoute extends OperitScreen {
-  const MarketScreenRoute()
-    : super(routeTypeName: 'Market', title: '市场', keepAlive: true);
+  const MarketScreenRoute() : super(routeTypeName: 'Market', keepAlive: true);
 
   @override
   String? stableScreenKey() {
@@ -119,11 +135,7 @@ class MarketScreenRoute extends OperitScreen {
 
 class ExtensionDetailScreenRoute extends OperitScreen {
   const ExtensionDetailScreenRoute({required this.kind, required this.id})
-    : super(
-        routeTypeName: 'ExtensionDetail',
-        title: '扩展详情',
-        retainInBackStack: true,
-      );
+    : super(routeTypeName: 'ExtensionDetail', retainInBackStack: true);
 
   final String kind;
   final String id;
@@ -146,7 +158,7 @@ class ExtensionDetailScreenRoute extends OperitScreen {
 
 class MarketEntryDetailScreenRoute extends OperitScreen {
   const MarketEntryDetailScreenRoute({required this.entryId})
-    : super(routeTypeName: 'MarketEntryDetail', title: '市场详情');
+    : super(routeTypeName: 'MarketEntryDetail');
 
   final String entryId;
 
@@ -173,7 +185,7 @@ class MarketBrowseScreenRoute extends OperitScreen {
     this.type,
     this.categoryId,
     this.sort = MarketSortOption.updated,
-  }) : super(routeTypeName: 'MarketBrowse', title: '市场', keepAlive: true);
+  }) : super(routeTypeName: 'MarketBrowse', keepAlive: true);
 
   final String heading;
   final String? type;
@@ -210,11 +222,7 @@ class MarketBrowseScreenRoute extends OperitScreen {
 class OfficialExtensionsScreenRoute extends OperitScreen {
   /// Preserves the list while details cover it and releases it when popped.
   const OfficialExtensionsScreenRoute()
-    : super(
-        routeTypeName: 'OfficialExtensions',
-        title: '官方扩展',
-        retainInBackStack: true,
-      );
+    : super(routeTypeName: 'OfficialExtensions', retainInBackStack: true);
 
   @override
   String? stableScreenKey() => 'OfficialExtensions';
@@ -224,8 +232,7 @@ class OfficialExtensionsScreenRoute extends OperitScreen {
 }
 
 class MarketCreatorScreenRoute extends OperitScreen {
-  const MarketCreatorScreenRoute()
-    : super(routeTypeName: 'MarketCreator', title: '创作者中心');
+  const MarketCreatorScreenRoute() : super(routeTypeName: 'MarketCreator');
 
   @override
   String? stableScreenKey() {
@@ -240,9 +247,13 @@ class MarketCreatorScreenRoute extends OperitScreen {
 
 class SettingsScreenRoute extends OperitScreen {
   const SettingsScreenRoute({this.category})
-    : super(routeTypeName: 'Settings', title: '设置', keepAlive: true);
+    : super(routeTypeName: 'Settings', keepAlive: true);
 
   final SettingsCategory? category;
+
+  @override
+  bool ownsTopBar(double availableWidth) =>
+      settingsUseWideLayout(availableWidth);
 
   @override
   Map<String, Object?> routeArgs() {

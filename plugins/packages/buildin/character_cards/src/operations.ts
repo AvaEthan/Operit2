@@ -4,7 +4,7 @@ import type { DomainInput, DomainOperation, DomainOutput } from "./api";
 import { parseDomainPayload } from "./domain";
 import { combineCharacterPrompt } from "./character-prompt";
 import { listBindableChats } from "./chat-binding-catalog";
-import { parseChatSelection } from "./chat-bindings";
+import { parseChatSelection, selectionForActive } from "./chat-bindings";
 import { enqueueCandidate, startMemoryRebuild } from "./memory-jobs/scheduler";
 import { memoryJobProducer } from "./memory-jobs/producer";
 import { listMemoryChats, pruneMissingMemoryChats, requireChat } from "./memory-jobs/chat";
@@ -15,6 +15,7 @@ import { decodeCharacterImport, decodeGroupImport, encodeCharacterExport } from 
 import { readThemeChoices } from "./selection-application";
 import { independentConfigurations } from "./selection-settings";
 import { uuid } from "./identity";
+import { readAvatarImport, saveAvatar } from "./image-source";
 import { autoCategorizeMemory, updateChatMemory } from "./memory-jobs/analysis";
 import { rebuildMemoryEmbeddings } from "./memory-jobs/embeddings";
 import { MEMORY_SEARCH_THRESHOLD } from "./memory-search";
@@ -774,9 +775,7 @@ export async function dispatch(
         host,
       );
     case "importCharacter": {
-      const tags = await host.listTags();
-      const plan = decodeCharacterImport(request.content, request.format, tags);
-      await saveCharacter(plan.card, true, plan.tagChanges, host);
+      await importCharacter(request, host);
       return snapshot(host);
     }
     case "exportCharacter": {
@@ -935,6 +934,11 @@ const handlers: DomainHandlers = {
   "chat.configuration.binding.read": (input, repository) => repository.chatBindings.readChatBinding(input.chatId),
   /** Stages a genuine selector submission in the shared publication. */
   "chat.configuration.binding.write": async (input, repository) => { await requireChat(input.chatId); return repository.chatBindings.writeChatBinding(input); },
+  /** Applies the persisted active selection as one chat's binding, matching creation-time defaults. */
+  "chat.configuration.binding.applyActive": async (input, repository) => {
+    await requireChat(input.chatId);
+    return repository.chatBindings.writeChatBinding({ chatId: input.chatId, selection: selectionForActive(await repository.readActive()) });
+  },
   /** Deletes the requested existing binding through the same file operation. */
   "chat.configuration.binding.delete": (input, repository) => repository.chatBindings.deleteChatBinding(input.chatId),
   /** Reads the complete real editor directories. */
@@ -960,7 +964,7 @@ const handlers: DomainHandlers = {
   /** Serializes the plugin-owned character interchange representation. */
   "character.export": async (input, host) => { const card = await host.getCharacter(input.id), tags = await host.listTags(); return { id: input.id, format: input.format, content: encodeCharacterExport(card, input.format, tags) }; },
   /** Parses and stages interchange imports in the plugin before full canonical persistence. */
-  "character.import": async (input, host) => { const plan = decodeCharacterImport(input.content, input.format, await host.listTags()); return saveCharacter(plan.card, true, plan.tagChanges, host); },
+  "character.import": importCharacter,
   /** Exports the actual canonical records using the original manager backup format. */
   "character.exportBackup": async (_input, host) => ({ content: await exportCharacterBackup(host) }),
   /** Validates the backup in the plugin before invoking canonical identity-preserving restore. */
@@ -1126,4 +1130,16 @@ export function executeDomain<K extends DomainOperation>(operation: K & Reposito
 /** Preserves the handler's input and output correlation for repository-owned operations. */
 export function executeDomain<K extends RepositoryDomainOperation>(operation: K, input: DomainInput<K>, host: CharacterRepository): Promise<DomainOutput<K>> {
   return handlers[operation](parseDomainPayload(operation, input), host);
+}
+
+/** Imports through one canonical path and copies PNG bytes before publishing the avatar reference. */
+async function importCharacter(input: DomainInput<"character.import">, host: CharacterRepository): Promise<Card> {
+  const plan = decodeCharacterImport(input.content, input.format, await host.listTags());
+  const card = await saveCharacter(plan.card, true, plan.tagChanges, host);
+  if (input.avatarBase64 !== undefined) {
+    const contentBase64 = input.avatarBase64, padding = contentBase64.endsWith("==") ? 2 : contentBase64.endsWith("=") ? 1 : 0;
+    const avatarUri = await saveAvatar(readAvatarImport({ contentBase64, size: contentBase64.length / 4 * 3 - padding }));
+    return host.updateCharacter({ ...card, avatarUri });
+  }
+  return card;
 }

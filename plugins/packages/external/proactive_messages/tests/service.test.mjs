@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { composeContextScript, wrapComposeScript } from '../../../../../tools/runtime/compose_scripts.mjs';
+import { composeContextScript, wrapComposeScript } from '../../../../tools/compose_scripts.mjs';
 import { composeStreamFixture } from '../../../../../tools/tests/support/compose_stream_fixture.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const require = createRequire(new URL('../../../buildin/workflow/package.json', import.meta.url));
@@ -121,7 +121,7 @@ function descendants(node) {
 }
 
 /** Renders the actual settings page with main-runtime calls crossing the production context bridge. */
-async function screenDriver(h) {
+async function screenDriver(h, lang = 'zh-CN') {
   const main = h.boot(), channels = new Map();
   /** Installs the real runner serialization with an explicit in-process IPC transport. */
   function bridge(context) {
@@ -139,7 +139,7 @@ async function screenDriver(h) {
   }
   bridge(main.context);
   main.load(path.join(root, 'src/main.ts'));
-  const context = vm.createContext({ console, Date: main.context.Date, ToolPkg: {}, module: { exports: {} } });
+  const context = vm.createContext({ getLang: () => lang, console, Date: main.context.Date, ToolPkg: {}, module: { exports: {} } });
   bridge(context);
   vm.runInContext(composeContextScript() + wrapComposeScript(), context);
   context.module.exports = sourceLoader(context)(path.join(root, 'src/ui.ts'));
@@ -320,4 +320,12 @@ test('settings reopen persisted rules, save edits and cancel appointments when d
   await ui.invoke(ui.find(node => node.type === 'AlertDialog').props.onConfirm);
   assert.equal(h.state().rules.length, 0); assert.ok(h.state().jobs.every(job => job.status === 'cancelled'));
   assert.ok(ui.find(node => node.props.text === '还没有规则。返回首页添加第一个对话。'));
+});
+
+test('non-Chinese locales render English proactive message settings instead of Chinese', async () => {
+  const h = host(), ui = await screenDriver(h, 'en');
+  assert.ok(ui.find(node => node.props.text === 'Proactive messages'));
+  assert.ok(ui.find(node => node.props.text === 'Add your first chat'));
+  assert.ok(!ui.find(node => node.props.text === '主动消息'));
+  assert.ok(!ui.find(node => node.props.text === '添加第一个对话'));
 });

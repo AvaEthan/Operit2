@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tarfile
+import zipfile
 import tempfile
 import urllib.request
 
@@ -35,10 +35,10 @@ def build(source: Path | None = None) -> None:
     if not source.exists():
         source.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='operit-usearch-') as temporary:
-            archive = Path(temporary) / 'source.tar.gz'
-            urllib.request.urlretrieve('https://codeload.github.com/unum-cloud/USearch/tar.gz/' + REVISION, archive)
-            with tarfile.open(archive) as package:
-                package.extractall(source.parent, filter='data')
+            archive = Path(temporary) / 'source.zip'
+            urllib.request.urlretrieve('https://codeload.github.com/unum-cloud/USearch/zip/' + REVISION, archive)
+            with zipfile.ZipFile(archive) as package:
+                package.extractall(source.parent)
     if (source / '.git').exists():
         actual = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
         if actual != REVISION:

@@ -1,4 +1,6 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
+
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -109,14 +111,14 @@ class _MediaStageState extends State<MediaStage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
+
     final camera = widget.camera;
     final preview = camera?.preview;
     final texture = preview == null
         ? null
         : _cameraTexture ??= camera!.platform.buildPreview(preview.cameraId);
     final cameraIsMain = preview != null && !_avatarIsMain;
-    final swapLabel = zh ? '交换大小窗' : 'Swap main view and inset';
+    final swapLabel = context.l10n.uiMediaStageBuild;
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.fullscreen ? 0 : 28),
       child: ColoredBox(
@@ -274,7 +276,7 @@ class _MediaStageState extends State<MediaStage> {
                                   if (camera != null)
                                     SizedBox(
                                       height: cameraButtonHeight,
-                                      child: _buildCameraControl(camera, zh),
+                                      child: _buildCameraControl(camera),
                                     ),
                                 ],
                               ),
@@ -444,18 +446,16 @@ class _MediaStageState extends State<MediaStage> {
     );
   }
 
-  Widget _buildCameraControl(RuntimeWindowCamera camera, bool zh) {
+  Widget _buildCameraControl(RuntimeWindowCamera camera) {
     final label = camera.enabled
-        ? (zh ? '关闭摄像头' : 'Turn camera off')
-        : (zh ? '开启摄像头' : 'Turn camera on');
+        ? context.l10n.uiMediaStageBuildCameraControl
+        : context.l10n.uiMediaStageBuildCameraControl2;
     final message = camera.error != null
-        ? (zh
-              ? '摄像头不可用，请检查设备和权限'
-              : 'Camera unavailable. Check the device and permissions.')
+        ? context.l10n.uiMediaStageBuildCameraControl3
         : camera.preview != null
         ? widget.cameraReadyText
         : camera.enabled
-        ? (zh ? '正在打开摄像头…' : 'Opening camera…')
+        ? context.l10n.uiMediaStageBuildCameraControl4
         : null;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,

@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/update/AppUpdateController.dart';
-import '../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../core/update/AppUpdateModels.dart';
 import 'AppUpdateDialog.dart';
 
@@ -40,7 +40,6 @@ class AppUpdateBadge extends StatefulWidget {
 }
 
 class _AppUpdateBadgeState extends State<AppUpdateBadge> {
-  late final AppLifecycleListener _lifecycle;
   AppUpdateController? _scopedController;
   AppUpdateController? _listenedController;
   bool _promptScheduled = false;
@@ -48,24 +47,10 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
       widget.controller ?? _scopedController ?? AppUpdateController.instance;
 
   @override
-  void initState() {
-    super.initState();
-    _lifecycle = AppLifecycleListener(
-      onResume: () {
-        unawaited(_controller.check());
-        _scheduleUpdatePrompt();
-      },
-    );
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _scopedController = AppUpdateScope.maybeOf(context);
     _bindController();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_controller.check());
-    });
   }
 
   @override
@@ -101,7 +86,6 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
   @override
   void dispose() {
     _listenedController?.removeListener(_scheduleUpdatePrompt);
-    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -119,7 +103,7 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
         child: child,
       );
       if (!widget.showIndicator) return updateEntry;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = context.l10n;
       final colors = Theme.of(context).colorScheme;
       final busy = _controller.busy;
       final failed = _controller.phase == AppUpdatePhase.failed;
@@ -142,7 +126,9 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
                     ? l10n.appUpdateViewProgress
                     : failed
                     ? l10n.appUpdateFailedRetry
-                    : l10n.appUpdateBadgeAvailable(_controller.release!.version),
+                    : l10n.appUpdateBadgeAvailable(
+                        _controller.release!.version,
+                      ),
                 padding: const EdgeInsets.all(4),
                 style: IconButton.styleFrom(
                   foregroundColor: failed ? colors.error : colors.primary,

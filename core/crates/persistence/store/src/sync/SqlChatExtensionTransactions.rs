@@ -38,7 +38,7 @@ pub(crate) fn extensionStatements(
     })
 }
 
-/// Reads complete records from the same transaction that performed their mutation.
+/// Reads mutated records, representing old empty revisions in the current sync format.
 pub(super) fn payloadInTransaction(
     transaction: &mut SqliteTransaction<'_>,
     chatId: &str,
@@ -47,6 +47,21 @@ pub(super) fn payloadInTransaction(
     let chat = transaction
         .queryOne("SELECT * FROM chats WHERE id = ?1", sqliteParams![chatId])?
         .ok_or_else(|| SqliteStoreError::Message(format!("Chat does not exist: {chatId}")))?;
+    transaction.execute(
+        "WITH revisions(timestamp, variantIndex) AS (
+            SELECT timestamp, 0 FROM messages WHERE chatId = ?1 AND (?2 IS NULL OR timestamp = ?2)
+            UNION ALL
+            SELECT messageTimestamp, variantIndex FROM message_variants
+            WHERE chatId = ?1 AND (?2 IS NULL OR messageTimestamp = ?2)
+        )
+        INSERT INTO message_parts (chatId, messageTimestamp, variantIndex, partId, sequence, kind, content, attributesJson)
+        SELECT ?1, revisions.timestamp, revisions.variantIndex, 'part-0', 0, 'markdown', '', '{}'
+        FROM revisions WHERE NOT EXISTS (
+            SELECT 1 FROM message_parts WHERE chatId = ?1 AND messageTimestamp = revisions.timestamp
+                AND variantIndex = revisions.variantIndex
+        )",
+        sqliteParams![chatId, timestamp],
+    )?;
     Ok(ChatSyncPayload {
         chatRows: vec![mapChatEntity(&chat)?],
         messageRows: transaction.queryRows("SELECT * FROM messages WHERE chatId = ?1 AND (?2 IS NULL OR timestamp = ?2) ORDER BY orderIndex, timestamp", sqliteParams![chatId, timestamp])?.iter().map(mapMessageEntity).collect::<Result<_, _>>()?,
@@ -193,7 +208,7 @@ impl SqlChatSyncStore {
                 }
                 transaction.execute("INSERT INTO messages (chatId, sender, timestamp, orderIndex, roleName, selectedVariantIndex, provider, modelName, inputTokens, outputTokens, cachedInputTokens, sentAt, outputDurationMs, waitDurationMs, completedAt, completedExecutionGeneration, displayMode, isFavorite, pluginExtensions) SELECT ?2, sender, timestamp, orderIndex, roleName, selectedVariantIndex, provider, modelName, inputTokens, outputTokens, cachedInputTokens, sentAt, outputDurationMs, waitDurationMs, completedAt, completedExecutionGeneration, displayMode, isFavorite, pluginExtensions FROM messages WHERE chatId = ?1 AND (?3 IS NULL OR timestamp <= ?3)", sqliteParams![sourceChatId, draft.id, throughTimestamp])?;
                 transaction.execute("INSERT INTO message_variants (chatId, messageTimestamp, variantIndex, roleName, provider, modelName, inputTokens, outputTokens, cachedInputTokens, sentAt, outputDurationMs, waitDurationMs, completedAt, pluginExtensions) SELECT ?2, messageTimestamp, variantIndex, roleName, provider, modelName, inputTokens, outputTokens, cachedInputTokens, sentAt, outputDurationMs, waitDurationMs, completedAt, pluginExtensions FROM message_variants WHERE chatId = ?1 AND (?3 IS NULL OR messageTimestamp <= ?3)", sqliteParams![sourceChatId, draft.id, throughTimestamp])?;
-                transaction.execute("INSERT INTO message_parts (chatId, messageTimestamp, variantIndex, partId, sequence, kind, content, toolCallId, toolName, attributesJson) SELECT ?2, messageTimestamp, variantIndex, partId, sequence, kind, content, toolCallId, toolName, attributesJson FROM message_parts WHERE chatId = ?1 AND (?3 IS NULL OR messageTimestamp <= ?3)", sqliteParams![sourceChatId, draft.id, throughTimestamp])?;
+                transaction.execute("INSERT INTO message_parts (chatId, messageTimestamp, variantIndex, partId, sequence, kind, content, toolCallId, toolName, attributesJson, argumentsJson, providerDataJson, incomplete) SELECT ?2, messageTimestamp, variantIndex, partId, sequence, kind, content, toolCallId, toolName, attributesJson, argumentsJson, providerDataJson, incomplete FROM message_parts WHERE chatId = ?1 AND (?3 IS NULL OR messageTimestamp <= ?3)", sqliteParams![sourceChatId, draft.id, throughTimestamp])?;
             }
             for (index, message) in draft.messages.iter().enumerate() {
                 if message.selectedVariantIndex != 0 {
@@ -203,7 +218,7 @@ impl SqlChatSyncStore {
                 transaction.execute(insertMessageSql(false), insertMessageParams(&entity, false)?)?;
                 for part in &message.parts {
                     let part = MessagePartEntity::fromMessagePart(draft.id.clone(), message.timestamp, 0, part.clone());
-                    transaction.execute("INSERT INTO message_parts (chatId, messageTimestamp, variantIndex, partId, sequence, kind, content, toolCallId, toolName, attributesJson) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)", partParams(&part)?)?;
+                    transaction.execute("INSERT INTO message_parts (chatId, messageTimestamp, variantIndex, partId, sequence, kind, content, toolCallId, toolName, attributesJson, argumentsJson, providerDataJson, incomplete) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)", partParams(&part)?)?;
                 }
             }
             let payload = payloadInTransaction(transaction, &draft.id, None)?;

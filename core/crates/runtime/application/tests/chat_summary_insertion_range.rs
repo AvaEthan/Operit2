@@ -25,284 +25,123 @@ use operit_store::RuntimeStorePaths::RuntimeStorePaths;
 struct SummaryRangeScheduler(Mutex<Vec<HostRuntimeAsyncTask>>);
 
 impl HostRuntimeTaskSchedulerHost for SummaryRangeScheduler {
-    fn monotonicTimeMillis(&self) -> HostResult<u64> {
-        Ok(0)
-    }
+    /// Uses a fixed clock for synchronous history operations.
+    fn monotonicTimeMillis(&self) -> HostResult<u64> { Ok(0) }
+    /// Delivers preference notifications immediately.
     fn scheduleHostRuntimeTask(&self, _: &str, task: HostRuntimeTask) -> HostResult<()> {
         task();
         Ok(())
     }
+    /// Retains asynchronous hooks without running a provider.
     fn scheduleHostRuntimeAsyncTask(&self, _: &str, task: HostRuntimeAsyncTask) -> HostResult<()> {
         self.0.lock().unwrap().push(task);
         Ok(())
     }
-    fn scheduleHostRuntimeCooperativeAsyncTask(
-        &self,
-        name: &str,
-        task: HostRuntimeAsyncTask,
-    ) -> HostResult<()> {
+    /// Retains cooperative work through the same scheduler.
+    fn scheduleHostRuntimeCooperativeAsyncTask(&self, name: &str, task: HostRuntimeAsyncTask) -> HostResult<()> {
         self.scheduleHostRuntimeAsyncTask(name, task)
     }
-    fn scheduleDelayedHostRuntimeTask(
-        &self,
-        _: &str,
-        _: u64,
-        _: HostRuntimeTask,
-    ) -> HostResult<()> {
+    /// Rejects unexpected timers during synchronous range loading.
+    fn scheduleDelayedHostRuntimeTask(&self, _: &str, _: u64, _: HostRuntimeTask) -> HostResult<()> {
         panic!("summary range loading must not schedule timers")
     }
+    /// Rejects unexpected waits during synchronous range loading.
     fn waitForHostRuntimeDelay(&self, _: u64) -> HostRuntimeTurnFuture {
         panic!("summary range loading must not wait for timers")
     }
 }
 
-/// Verifies Kotlin's distinct summary-source and model-context boundaries against persisted history.
+/// Projects timestamps for assertions shared by range, compaction and display-window cases.
+fn timestamps(messages: &[ChatMessage]) -> Vec<i64> {
+    messages.iter().map(|message| message.timestamp).collect()
+}
+
+/// Exercises persisted summary ranges, provider requests and guarded writes with one storage fixture.
 #[test]
 fn summary_history_matches_kotlin_for_insertion_and_runtime_requests() {
     let root = std::env::temp_dir().join(format!("operit-summary-range-{}", uuid::Uuid::new_v4()));
-    let runtime = root.join("runtime");
-    let workspaces = root.join("workspaces");
-    std::fs::create_dir_all(&runtime).unwrap();
-
-    let host = Arc::new(NativeRuntimeStorageHost::new(
-        runtime.clone(),
-        workspaces.clone(),
-    ));
+    let host = Arc::new(NativeRuntimeStorageHost::new(root.join("runtime"), root.join("workspaces")));
+    std::fs::create_dir_all(root.join("runtime")).unwrap();
     setDefaultRuntimeStorageHost(host.clone());
-    setDefaultRuntimeSqliteHost(host);
+    setDefaultRuntimeSqliteHost(host.clone());
     setDefaultHostRuntimeTaskSchedulerHost(Arc::new(SummaryRangeScheduler::default()));
-    let database = AppDatabase::getDatabaseWithStorage(operit_store::RuntimeStorageHost::defaultRuntimeSqliteHost(), RuntimeStorePaths::default()).unwrap();
-    database
-        .chatDao()
-        .insertChat(ChatEntity::new("chat".into(), "Summary range".into(), 1))
-        .unwrap();
-    database
-        .chatDao()
-        .insertChat(ChatEntity::new("other-chat".into(), "Other".into(), 2))
-        .unwrap();
-    let mut delegate = ChatHistoryDelegate::withManager(ChatSelectionMode::LOCAL_ONLY, operit_store::repository::ChatHistoryManager::ChatHistoryManager::getInstanceWithStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost(), operit_store::RuntimeStorageHost::defaultRuntimeSqliteHost(), operit_store::RuntimeStorePaths::RuntimeStorePaths::default()).unwrap());
-    for (timestamp, sender) in [
-        (10, "user"),
-        (20, "ai"),
-        (30, "summary"),
-        (40, "user"),
-        (45, "ai"),
-        (50, "ai"),
-        (60, "summary"),
-        (70, "user"),
-        (80, "ai"),
-    ] {
-        let mut message = ChatMessage::new_with_markdown_timestamp(
-            sender.into(),
-            format!("{sender} at {timestamp}"),
-            timestamp,
-        );
-        if timestamp == 45 {
-            message.displayMode = ChatMessageDisplayMode::HIDDEN_PLACEHOLDER;
-        }
-        delegate
-            .chatHistoryManager
-            .addMessage("chat".into(), message)
-            .unwrap();
+    let database = AppDatabase::getDatabaseWithStorage(host.clone(), RuntimeStorePaths::default()).unwrap();
+    let manager = operit_store::repository::ChatHistoryManager::ChatHistoryManager::getInstanceWithStorage(
+        host.clone(), host, RuntimeStorePaths::default(),
+    ).unwrap();
+    let mut delegate = ChatHistoryDelegate::withManager(ChatSelectionMode::LOCAL_ONLY, manager);
+    for id in ["chat", "other-chat", "long-chat", "source"] {
+        database.chatDao().insertChat(ChatEntity::new(id.into(), id.into(), 1)).unwrap();
     }
-    delegate
-        .chatHistoryManager
-        .addMessage(
-            "other-chat".into(),
-            ChatMessage::new_with_markdown_timestamp("summary".into(), "Other chat".into(), 75),
-        )
-        .unwrap();
-    let original_history = serde_json::to_value(delegate.chatHistoryManager.loadChatMessagesRange("chat".into(), "asc".into(), 0, 79).unwrap()).unwrap();
-
-    for (case, before_exclusive, up_to_inclusive, expected) in [
-        ("AI before any summary", None, Some(20), vec![10, 20]),
-        ("user before any summary", Some(10), None, vec![]),
-        (
-            "historical AI after first summary",
-            None,
-            Some(50),
-            vec![40, 50],
-        ),
-        (
-            "historical user after first summary",
-            Some(40),
-            None,
-            vec![],
-        ),
-        ("exclusive boundary", Some(50), None, vec![40]),
-        (
-            "latest AI after second summary",
-            None,
-            Some(80),
-            vec![70, 80],
-        ),
-        (
-            "user immediately after second summary",
-            Some(70),
-            None,
-            vec![],
-        ),
-        ("inclusive summary boundary", None, Some(60), vec![]),
-        ("exclusive summary boundary", Some(60), None, vec![40, 50]),
-        ("unbounded latest range", None, None, vec![70, 80]),
-    ] {
-        let loaded = delegate.loadMessagesForSummaryInsertion(
-            "chat".into(),
-            before_exclusive,
-            up_to_inclusive,
-        );
-        assert_eq!(
-            loaded
-                .iter()
-                .map(|message| message.timestamp)
-                .collect::<Vec<_>>(),
-            expected,
-            "{case}",
-        );
+    for (timestamp, sender) in [(10,"user"), (20,"ai"), (30,"summary"), (40,"user"),
+        (45,"ai"), (50,"ai"), (60,"summary"), (70,"user"), (80,"ai")] {
+        let mut message = ChatMessage::new_with_markdown_timestamp(sender.into(), format!("{sender} at {timestamp}"), timestamp);
+        if timestamp == 45 { message.displayMode = ChatMessageDisplayMode::HIDDEN_PLACEHOLDER; }
+        delegate.chatHistoryManager.addMessage("chat".into(), message).unwrap();
     }
-    assert_eq!(
-        serde_json::to_value(delegate.chatHistoryManager.loadChatMessagesRange("chat".into(), "asc".into(), 0, 79).unwrap()).unwrap(),
-        original_history,
-        "summary range loading must leave all persisted messages unchanged",
-    );
-
-    for (through, expected) in [
-        (20, vec![10, 20]),
-        (30, vec![30]),
-        (50, vec![30, 40, 50]),
-        (60, vec![60]),
-        (80, vec![60, 70, 80]),
+    delegate.chatHistoryManager.addMessage("other-chat".into(),
+        ChatMessage::new_with_markdown_timestamp("summary".into(), "Other chat".into(), 75)).unwrap();
+    let original = delegate.chatHistoryManager.loadChatMessagesRange("chat".into(), "asc".into(), 0, 79).unwrap();
+    for (before, through, expected) in [
+        (None,Some(20),vec![10,20]), (Some(10),None,vec![]),
+        (None,Some(50),vec![40,50]), (Some(40),None,vec![]), (Some(50),None,vec![40]),
+        (None,Some(80),vec![70,80]), (Some(70),None,vec![]),
+        (None,Some(60),vec![]), (Some(60),None,vec![40,50]), (None,None,vec![70,80]),
     ] {
-        let history = delegate.getRuntimeChatHistoryUpTo("chat".into(), through);
-        assert_eq!(
-            history
-                .iter()
-                .map(|message| message.timestamp)
-                .collect::<Vec<_>>(),
-            expected,
-            "regeneration must include the summary that existed at {through}",
-        );
+        assert_eq!(timestamps(&delegate.loadMessagesForSummaryInsertion("chat".into(), before, through)),
+            expected, "insertion range {before:?}..{through:?}");
     }
-    assert_eq!(
-        delegate
-            .getRuntimeChatHistory("chat".into())
-            .iter()
-            .map(|message| message.timestamp)
-            .collect::<Vec<_>>(),
-        vec![60, 70, 80],
-        "normal sends must load the same compacted context as Kotlin",
-    );
+    assert_eq!(delegate.chatHistoryManager.loadChatMessagesRange("chat".into(), "asc".into(), 0, 79).unwrap(), original);
+    for (through, expected) in [(20,vec![10,20]), (30,vec![30]), (50,vec![30,40,50]),
+        (60,vec![60]), (80,vec![60,70,80])] {
+        assert_eq!(timestamps(&delegate.getRuntimeChatHistoryUpTo("chat".into(), through)), expected);
+    }
+    assert_eq!(timestamps(&delegate.getRuntimeChatHistory("chat".into())), vec![60,70,80]);
     assert!(!delegate.hasUserMessage("other-chat".into()));
-    assert_compaction_request_boundaries(&mut delegate, &database);
+    assert_compaction_request_boundaries(&mut delegate);
+    assert_guarded_summary_write(&mut delegate);
 }
 
 /// Exercises the reported 400-message case through persistence, runtime loading and provider JSON.
-fn assert_compaction_request_boundaries(
-    delegate: &mut ChatHistoryDelegate,
-    database: &AppDatabase,
-) {
-    database
-        .chatDao()
-        .insertChat(ChatEntity::new(
-            "long-chat".into(),
-            "Long history".into(),
-            3,
-        ))
-        .unwrap();
+fn assert_compaction_request_boundaries(delegate: &mut ChatHistoryDelegate) {
     for index in 1..=400 {
         let sender = if index % 2 == 1 { "user" } else { "ai" };
-        delegate
-            .chatHistoryManager
-            .addMessage(
-                "long-chat".into(),
-                ChatMessage::new_with_markdown_timestamp(
-                    sender.into(),
-                    format!("original-message-{index:03}"),
-                    index * 10,
-                ),
-            )
-            .unwrap();
+        delegate.chatHistoryManager.addMessage("long-chat".into(), ChatMessage::new_with_markdown_timestamp(
+            sender.into(), format!("original-message-{index:03}"), index * 10,
+        )).unwrap();
     }
-    let first = delegate
-        .addSummaryMessage(
-            ChatMessage::new_with_markdown_timestamp(
-                "summary".into(),
-                "checkpoint-one".into(),
-                99_999,
-            ),
-            Some(3900),
-            Some(3910),
-            Some("long-chat".into()),
-        )
-        .unwrap();
-    assert!(first.timestamp > 3900 && first.timestamp < 3910);
-
-    let context = delegate.getRuntimeChatHistory("long-chat".into());
-    assert_eq!(
-        context.len(),
-        11,
-        "400 originals must become a summary plus the latest ten messages"
-    );
-    let request = provider_request(context);
-    let encoded = request.to_string();
-    assert!(encoded.contains("checkpoint-one"));
-    for index in 1..=400 {
-        assert_eq!(
-            encoded.contains(&format!("original-message-{index:03}")),
-            index > 390
-        );
+    for (text, before, after) in [("checkpoint-one",3900,Some(3910)), ("checkpoint-two",4000,None)] {
+        let summary = delegate.addSummaryMessage(ChatMessage::new_with_markdown_timestamp(
+            "summary".into(), text.into(), 99_999,
+        ), Some(before), after, "long-chat".into(), None).unwrap().unwrap();
+        assert!(summary.timestamp > before);
+        if let Some(after) = after { assert!(summary.timestamp < after); }
+        let context = delegate.getRuntimeChatHistory("long-chat".into());
+        assert_eq!(context.len(), if before == 3900 { 11 } else { 1 });
+        let encoded = provider_request(context).to_string();
+        assert!(encoded.contains(text));
+        for index in 1..=400 {
+            assert_eq!(encoded.contains(&format!("original-message-{index:03}")), index > before / 10);
+        }
     }
-
-    // A later summary must not change regeneration of a reply before its boundary.
-    delegate
-        .addSummaryMessage(
-            ChatMessage::new_with_markdown_timestamp(
-                "summary".into(),
-                "checkpoint-two".into(),
-                99_999,
-            ),
-            Some(4000),
-            None,
-            Some("long-chat".into()),
-        )
-        .unwrap();
-    assert_eq!(delegate.getRuntimeChatHistory("long-chat".into()).len(), 1);
-    assert!(
-        delegate.hasUserMessage("long-chat".into()),
-        "first-turn detection must see older users even when only a summary remains in context"
-    );
-    delegate
-        .chatHistoryManager
-        .addMessage(
-            "long-chat".into(),
-            ChatMessage::new_with_markdown_timestamp("user".into(), "next-question".into(), 4010),
-        )
-        .unwrap();
+    assert!(delegate.hasUserMessage("long-chat".into()));
+    delegate.chatHistoryManager.addMessage("long-chat".into(),
+        ChatMessage::new_with_markdown_timestamp("user".into(), "next-question".into(), 4010)).unwrap();
     let current = delegate.getRuntimeChatHistory("long-chat".into());
     assert_eq!(current.len(), 2);
-    let encoded = provider_request(current).to_string();
-    assert!(encoded.contains("checkpoint-two"));
-    assert!(encoded.contains("next-question"));
-    assert!(!encoded.contains("checkpoint-one"));
-    assert!(!encoded.contains("original-message-"));
-
+    assert_eq!(current[0].sender, "summary");
+    assert_eq!(current[0].displayText(), "checkpoint-two");
     let historical = delegate.getRuntimeChatHistoryUpTo("long-chat".into(), 4000);
     assert_eq!(historical.len(), 11);
-    let encoded = provider_request(historical).to_string();
-    assert!(encoded.contains("checkpoint-one"));
-    assert!(!encoded.contains("checkpoint-two"));
-    assert!(!encoded.contains("next-question"));
-    assert!(!encoded.contains("original-message-390"));
-    assert!(encoded.contains("original-message-391"));
-
-    let next_summary_source = delegate.getRuntimeChatHistory("long-chat".into());
-    assert_eq!(next_summary_source[0].sender, "summary");
-    assert_eq!(next_summary_source[0].displayText(), "checkpoint-two");
-    assert_eq!(
-        delegate.chatHistoryManager.getMessageCountsForChats(&["long-chat".into()]).unwrap()["long-chat"],
-        403,
-        "compaction must retain all original messages for display and editing"
-    );
+    for (history, present, absent) in [
+        (current, vec!["checkpoint-two","next-question"], vec!["checkpoint-one","original-message-"]),
+        (historical, vec!["checkpoint-one","original-message-391"], vec!["checkpoint-two","next-question","original-message-390"]),
+    ] {
+        let encoded = provider_request(history).to_string();
+        for text in present { assert!(encoded.contains(text), "missing {text}"); }
+        for text in absent { assert!(!encoded.contains(text), "unexpected {text}"); }
+    }
+    assert_eq!(delegate.chatHistoryManager.getMessageCountsForChats(&["long-chat".into()]).unwrap()["long-chat"], 403);
     assert_display_window_boundaries(delegate);
 }
 
@@ -312,44 +151,51 @@ fn assert_display_window_boundaries(delegate: &mut ChatHistoryDelegate) {
     let latest = delegate.loadLatestCurrentChatDisplayWindow();
     assert_eq!(latest.len(), 20);
     assert_eq!(latest.last().unwrap().timestamp, 4010);
-    assert!(delegate.hasOlderDisplayHistory);
-    assert!(!delegate.hasNewerDisplayHistory);
-
+    assert!(delegate.hasOlderDisplayHistory && !delegate.hasNewerDisplayHistory);
     assert!(delegate.revealMessageForCurrentChat(1000));
     let window = delegate.currentChatMessagesSnapshot();
-    assert_eq!(window.len(), 20);
-    assert_eq!(window.first().unwrap().timestamp, 910);
-    assert_eq!(window[9].timestamp, 1000);
-    assert_eq!(window.last().unwrap().timestamp, 1100);
-    assert!(delegate.hasOlderDisplayHistory);
-    assert!(delegate.hasNewerDisplayHistory);
+    assert_eq!((window.len(), window[0].timestamp, window[9].timestamp, window.last().unwrap().timestamp), (20,910,1000,1100));
+    assert!(delegate.hasOlderDisplayHistory && delegate.hasNewerDisplayHistory);
     assert!(!delegate.revealMessageForCurrentChat(1005));
     assert_eq!(delegate.currentChatMessagesSnapshot(), window);
     assert!(!delegate.isLoadingDisplayWindow);
+    for (older, count, first, last) in [(true,40,710,1100), (false,60,710,1300)] {
+        assert!(if older { delegate.loadOlderMessagesForCurrentChat() } else { delegate.loadNewerMessagesForCurrentChat() });
+        let window = delegate.currentChatMessagesSnapshot();
+        assert_eq!((window.len(), window[0].timestamp, window.last().unwrap().timestamp), (count,first,last));
+    }
+    for (target, count, older, newer) in [(10,11,false,true), (4010,10,true,false)] {
+        assert!(delegate.revealMessageForCurrentChat(target));
+        let window = delegate.currentChatMessagesSnapshot();
+        assert_eq!(window.len(), count);
+        assert_eq!((delegate.hasOlderDisplayHistory, delegate.hasNewerDisplayHistory), (older,newer));
+        if target == 10 { assert_eq!(window[0].timestamp, 10); }
+    }
+}
 
-    assert!(delegate.loadOlderMessagesForCurrentChat());
-    let older = delegate.currentChatMessagesSnapshot();
-    assert_eq!(older.len(), 40);
-    assert_eq!(older.first().unwrap().timestamp, 710);
-    assert_eq!(older.last().unwrap().timestamp, 1100);
-
-    assert!(delegate.loadNewerMessagesForCurrentChat());
-    let newer = delegate.currentChatMessagesSnapshot();
-    assert_eq!(newer.len(), 60);
-    assert_eq!(newer.first().unwrap().timestamp, 710);
-    assert_eq!(newer.last().unwrap().timestamp, 1300);
-
-    assert!(delegate.revealMessageForCurrentChat(10));
-    let first = delegate.currentChatMessagesSnapshot();
-    assert_eq!(first.len(), 11);
-    assert_eq!(first.first().unwrap().timestamp, 10);
-    assert!(!delegate.hasOlderDisplayHistory);
-    assert!(delegate.hasNewerDisplayHistory);
-
-    assert!(delegate.revealMessageForCurrentChat(4010));
-    assert_eq!(delegate.currentChatMessagesSnapshot().len(), 10);
-    assert!(delegate.hasOlderDisplayHistory);
-    assert!(!delegate.hasNewerDisplayHistory);
+/// Rejects an edited source without consuming a sync sequence, while permitting later appends.
+fn assert_guarded_summary_write(delegate: &mut ChatHistoryDelegate) {
+    let manager = delegate.chatHistoryManager.clone();
+    for (sender, timestamp) in [("user",10), ("ai",20)] {
+        manager.addMessage("source".into(), ChatMessage::new_with_markdown_timestamp(sender.into(), sender.into(), timestamp)).unwrap();
+    }
+    let source = manager.loadRuntimeChatMessages("source".into()).unwrap();
+    let writer = manager.clone();
+    std::thread::spawn(move || writer.updateMessage("source".into(),
+        ChatMessage::new_with_markdown_timestamp("ai".into(), "edited".into(), 20)).unwrap()).join().unwrap();
+    let summary = || ChatMessage::new_with_markdown_timestamp("summary".into(), "generated".into(), 99);
+    let clock = manager.syncClock().unwrap();
+    assert!(manager.addSummaryMessageBetweenSliceNeighbors("source".into(), summary(), Some(20), None, Some(&source)).unwrap().is_none());
+    assert_eq!(manager.syncClock().unwrap(), clock);
+    assert!(manager.loadRuntimeChatMessages("source".into()).unwrap().iter().all(|message| message.sender != "summary"));
+    let edited = manager.loadRuntimeChatMessages("source".into()).unwrap();
+    manager.addMessage("source".into(), ChatMessage::new_with_markdown_timestamp("user".into(), "next".into(), 40)).unwrap();
+    let active = delegate.currentChatMessagesSnapshot();
+    let saved = delegate.addSummaryMessage(summary(), Some(20), None, "source".into(), Some(&edited)).unwrap().unwrap();
+    assert!(saved.timestamp > 20 && saved.timestamp < 40);
+    assert_eq!(manager.loadRuntimeChatMessages("source".into()).unwrap().last().unwrap().displayText(), "next");
+    assert_eq!(delegate.currentChatIdFlow.value().as_deref(), Some("long-chat"));
+    assert_eq!(delegate.currentChatMessagesSnapshot(), active);
 }
 
 /// Encodes the real outgoing provider body from the same runtime projection used by chat sends.

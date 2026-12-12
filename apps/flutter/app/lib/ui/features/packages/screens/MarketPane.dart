@@ -23,7 +23,8 @@ import '../market/MarketFilters.dart';
 import '../model/ExtensionCatalogController.dart';
 import '../model/GitHubAccountState.dart';
 import 'StoreBrowseScreen.dart';
-import 'package:operit2/l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 /// Market section: featured entries, official offline extensions, community
 /// shelves, categories, search and the way into the creator center.
@@ -284,7 +285,9 @@ class _MarketPaneState extends State<MarketPane> {
                   child: Row(
                     children: <Widget>[
                       StoreFilterChip(
-                        label: searching ? '全部' : '推荐',
+                        label: searching
+                            ? context.l10n.messageLocatorAll
+                            : context.l10n.uiMarketPaneLabel,
                         icon: searching
                             ? Icons.apps_rounded
                             : Icons.local_fire_department_outlined,
@@ -357,8 +360,8 @@ class _MarketPaneState extends State<MarketPane> {
               if (_official.isNotEmpty)
                 _section(
                   padding: padding,
-                  title: '官方扩展',
-                  subtitle: '随 Operit2 一起提供，不联网也能安装',
+                  title: context.l10n.uiMarketPaneTitle,
+                  subtitle: context.l10n.uiMarketPaneSubtitle,
                   onSeeAll: openOfficialExtensions,
                   child: _rowShelf<core_proxy.ExtensionCatalogCandidate>(
                     items: _official,
@@ -378,11 +381,11 @@ class _MarketPaneState extends State<MarketPane> {
                     child: StoreNoticeCard(
                       icon: Icons.cloud_off_rounded,
                       tone: StoreNoticeTone.error,
-                      title: '市场暂时无法连接',
+                      title: context.l10n.uiMarketPaneTitle2,
                       message: _homeError,
                       action: TextButton(
                         onPressed: _loadHome,
-                        child: const Text('重试'),
+                        child: Text(context.l10n.retry),
                       ),
                     ),
                   ),
@@ -391,17 +394,19 @@ class _MarketPaneState extends State<MarketPane> {
                 if (_recent.isNotEmpty)
                   _section(
                     padding: padding,
-                    title: '最近更新',
-                    subtitle: '社区刚刚发布或更新的扩展',
-                    onSeeAll: () => openMarketBrowse(heading: '最近更新'),
+                    title: context.l10n.marketSortUpdated,
+                    subtitle: context.l10n.uiMarketPaneSubtitle2,
+                    onSeeAll: () => openMarketBrowse(
+                      heading: context.l10n.marketSortUpdated,
+                    ),
                     child: _cardShelf(_recent),
                   ),
                 if (_popular.isNotEmpty)
                   _section(
                     padding: padding,
-                    title: '下载排行',
+                    title: context.l10n.uiMarketPaneTitle3,
                     onSeeAll: () => openMarketBrowse(
-                      heading: '下载排行',
+                      heading: context.l10n.uiMarketPaneTitle3,
                       sort: MarketSortOption.downloads,
                     ),
                     child: _rowShelf<core_proxy.MarketEntrySummary>(
@@ -417,10 +422,10 @@ class _MarketPaneState extends State<MarketPane> {
                 if (_loved.isNotEmpty)
                   _section(
                     padding: padding,
-                    title: '大家都喜欢',
-                    subtitle: '获得点赞最多的扩展',
+                    title: context.l10n.uiMarketPaneTitle4,
+                    subtitle: context.l10n.uiMarketPaneSubtitle3,
                     onSeeAll: () => openMarketBrowse(
-                      heading: '大家都喜欢',
+                      heading: context.l10n.uiMarketPaneTitle4,
                       sort: MarketSortOption.likes,
                     ),
                     child: _cardShelf(_loved),
@@ -428,13 +433,13 @@ class _MarketPaneState extends State<MarketPane> {
                 if (_categories.isNotEmpty)
                   _section(
                     padding: padding,
-                    title: '按分类浏览',
+                    title: context.l10n.uiMarketPaneTitle5,
                     child: _CategoryGrid(
                       categories: _categories,
                       onTap: (category) => openMarketBrowse(
                         heading: marketCategoryText(
                           category,
-                          AppLocalizations.of(context)!,
+                          context.l10n,
                         ).name,
                         categoryId: category.id,
                       ),
@@ -568,7 +573,11 @@ class _MarketPaneState extends State<MarketPane> {
         return CustomScrollView(
           slivers: <Widget>[
             if (official.isNotEmpty) ...<Widget>[
-              _searchHeader(padding, '官方扩展', official.length),
+              _searchHeader(
+                padding,
+                context.l10n.uiMarketPaneTitle,
+                official.length,
+              ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(padding.left, 0, padding.right, 0),
                 sliver: SliverGrid(
@@ -582,7 +591,7 @@ class _MarketPaneState extends State<MarketPane> {
             ],
             _searchHeader(
               padding,
-              '社区市场',
+              context.l10n.uiStoreCardsChildren,
               _searchLoading ? null : market.length,
             ),
             if (_searchLoading)
@@ -599,11 +608,11 @@ class _MarketPaneState extends State<MarketPane> {
                   child: StoreNoticeCard(
                     icon: Icons.cloud_off_rounded,
                     tone: StoreNoticeTone.error,
-                    title: '市场暂时无法连接',
+                    title: context.l10n.uiMarketPaneTitle2,
                     message: _searchError,
                     action: TextButton(
                       onPressed: _loadAllEntries,
-                      child: const Text('重试'),
+                      child: Text(context.l10n.retry),
                     ),
                   ),
                 ),
@@ -613,7 +622,9 @@ class _MarketPaneState extends State<MarketPane> {
                 padding: EdgeInsets.fromLTRB(padding.left, 8, padding.right, 0),
                 sliver: SliverToBoxAdapter(
                   child: Text(
-                    '市场里没有找到「${widget.query.trim()}」',
+                    context.l10n.uiMarketPaneChild(
+                      (widget.query.trim()).toString(),
+                    ),
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -882,10 +893,7 @@ class _CategoryTile extends StatelessWidget {
       'category:${category.id}',
     );
     final ink = palette.onContainer;
-    final text = marketCategoryText(
-      category,
-      AppLocalizations.of(context)!,
-    );
+    final text = marketCategoryText(category, context.l10n);
     final description = text.description;
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: 80 * storeTextScale(context)),
@@ -921,7 +929,7 @@ class _CategoryTile extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 72,
                         height: 1,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: OperitFontWeight.bold,
                         color: ink.withValues(alpha: 0.08),
                       ),
                     ),
@@ -938,7 +946,7 @@ class _CategoryTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleSmall?.copyWith(
                             color: ink,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: OperitFontWeight.bold,
                           ),
                         ),
                         if (description.isNotEmpty) ...<Widget>[
@@ -1011,7 +1019,7 @@ class _CreatorEntry extends StatelessWidget {
         : const Icon(Icons.badge_outlined, size: 18);
     if (compact) {
       return IconButton(
-        tooltip: '创作者中心',
+        tooltip: context.l10n.uiMarketPaneTooltip,
         onPressed: openMarketCreator,
         color: Theme.of(context).colorScheme.primary,
         icon: icon,
@@ -1022,7 +1030,11 @@ class _CreatorEntry extends StatelessWidget {
       style: SettingsControlStyles.sectionTextButton(),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        children: <Widget>[icon, const SizedBox(width: 6), const Text('创作者中心')],
+        children: <Widget>[
+          icon,
+          const SizedBox(width: 6),
+          Text(context.l10n.uiMarketPaneTooltip),
+        ],
       ),
     );
   }

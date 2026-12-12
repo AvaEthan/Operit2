@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
@@ -87,8 +88,10 @@ class _DeviceSessionPickerState extends State<_DeviceSessionPicker> {
   /// Presents one device group with its own progress and route errors.
   @override
   Widget build(BuildContext context) => WorkspaceArtifactPicker(
-    title: widget.terminal ? '添加终端' : '添加浏览器页面',
-    closeLabel: '关闭',
+    title: widget.terminal
+        ? context.l10n.uiWorkspaceDeviceSessionPickerTitle
+        : context.l10n.uiWorkspaceDeviceSessionPickerTitle2,
+    closeLabel: context.l10n.close,
     onRefresh: () => setState(_reload),
     child: FutureBuilder<RuntimeDeviceSpaceTopology>(
       key: ObjectKey(_topology),
@@ -96,13 +99,15 @@ class _DeviceSessionPickerState extends State<_DeviceSessionPicker> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return WorkspaceArtifactPickerStatus(
-            '无法读取设备列表',
+            context.l10n.uiWorkspaceDeviceSurfacePickerBuilder,
             error: snapshot.error,
           );
         }
         final topology = snapshot.data;
         if (topology == null) {
-          return const WorkspaceArtifactPickerStatus('正在查找在线设备…');
+          return WorkspaceArtifactPickerStatus(
+            context.l10n.uiWorkspaceDeviceSurfacePickerBuilder2,
+          );
         }
         final devices = topology.devices
             .where(
@@ -120,7 +125,9 @@ class _DeviceSessionPickerState extends State<_DeviceSessionPicker> {
               : localOrder;
         });
         if (devices.isEmpty) {
-          return const WorkspaceArtifactPickerStatus('设备空间暂无在线设备');
+          return WorkspaceArtifactPickerStatus(
+            context.l10n.uiWorkspaceDeviceSurfacePickerBuilder3,
+          );
         }
         final owners = devices.map(
           (device) => WorkspaceArtifactOwner.fromDevice(
@@ -177,7 +184,9 @@ class _DeviceSessions extends StatelessWidget {
     children: [
       WorkspaceArtifactPrimaryAction(
         icon: Icons.add,
-        label: terminal ? '新建终端' : '新建页面',
+        label: terminal
+            ? context.l10n.uiWorkspaceDeviceSessionPickerLabel
+            : context.l10n.uiWorkspaceDeviceSessionPickerLabel2,
         onTap: () => _select(context),
       ),
       FutureBuilder<List<Object>>(
@@ -185,13 +194,15 @@ class _DeviceSessions extends StatelessWidget {
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return WorkspaceArtifactPickerStatus(
-              '无法读取已有会话',
+              context.l10n.uiWorkspaceDeviceSessionPickerBuilder,
               error: snapshot.error,
             );
           }
           final available = snapshot.data;
           if (available == null) {
-            return const WorkspaceArtifactPickerStatus('正在读取已有会话…');
+            return WorkspaceArtifactPickerStatus(
+              context.l10n.uiWorkspaceDeviceSessionPickerBuilder2,
+            );
           }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -223,7 +234,7 @@ class _DeviceSessions extends StatelessWidget {
                   ),
                   onTap: () => _select(context, session: session),
                   trailing: PopupMenuButton<bool>(
-                    tooltip: '会话操作',
+                    tooltip: context.l10n.uiWorkspaceDeviceSessionPickerTooltip,
                     child: const SizedBox.square(
                       dimension: kMinInteractiveDimension,
                       child: Align(
@@ -236,7 +247,13 @@ class _DeviceSessions extends StatelessWidget {
                     itemBuilder: (context) => [
                       PopupMenuItem(
                         value: true,
-                        child: Text(terminal ? '结束进程' : '关闭页面'),
+                        child: Text(
+                          terminal
+                              ? context.l10n.uiWorkspaceDeviceSessionPickerChild
+                              : context
+                                    .l10n
+                                    .uiWorkspaceDeviceSessionPickerChild2,
+                        ),
                       ),
                     ],
                   ),

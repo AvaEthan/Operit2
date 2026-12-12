@@ -1,7 +1,7 @@
 use operit_host_api::{HostResult, RuntimeStorageEntry, RuntimeStorageHost};
 use operit_host_native_storage::NativeRuntimeStorageHost;
 use operit_store::RuntimeFileSyncStore::{RuntimeFileSyncStore, RUNTIME_FILE_SYNC_DOMAIN};
-use operit_store::SyncOperationStore::{SyncClock, SyncOperation, SyncOperationStore};
+use operit_store::SyncOperationStore::{SyncClock, SyncOperation, SyncOperationKnowledge, SyncOperationStore};
 use operit_store::WorkspaceFileSyncStore::WorkspaceFileSyncStore;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1118,7 +1118,7 @@ fn pending_excluded_originals_are_retired_and_cannot_be_requeued() {
         envelope.payload = serde_json::json!({"transactionBlob": reference});
         // The receiver intentionally never downloads the envelope blob.
         target.log().receiveOperations(&[envelope.clone(), normal.clone()]).unwrap();
-        assert_eq!(target.log().pendingOperationCount().unwrap(), 2);
+        assert_eq!(target.log().pendingOperationIds().unwrap(), vec![normal.opId.clone()]);
         target.workspace().scan().unwrap();
         assert_eq!(target.log().pendingOperationIds().unwrap(), vec![normal.opId.clone()]);
         assert_eq!(target.log().applicationOperations().unwrap(), vec![normal.clone()]);
@@ -1213,6 +1213,55 @@ fn local_file_operation(node: &Node, path: &str) -> SyncOperation {
         .into_iter()
         .find(|op| op.originDeviceId == device && op.entityId == path)
         .expect("local file operation was published")
+}
+
+/// An externally authored replacement supersedes a missing deferred body across restarts.
+#[test]
+fn external_replacement_clears_the_superseded_body_request() {
+    let source = Node::new();
+    let target = Node::new();
+    let path = "workspaces/project/report.txt";
+    let roots = vec!["workspaces/project".to_string()];
+    source.write(path, b"remote body not downloaded");
+    source.workspace().scan().unwrap();
+    let operation = source.ops().into_iter().find(|operation| operation.entityId == path).unwrap();
+    target.workspace().subscribe(&roots).unwrap();
+    target.workspace().applyOperation(&operation, false).unwrap();
+    assert_eq!(target.workspace().deferredBlobs().unwrap().len(), 1);
+
+    // A shell write has no application dirty intent and must still author a new complete state.
+    target.write(path, b"new locally authored replacement");
+    target.workspace().scan().unwrap();
+    assert!(target.workspace().deferredBlobs().unwrap().is_empty());
+    assert_eq!(target.workspace().pendingFileCount(&roots).unwrap(), 0);
+    let fresh = Arc::new(NativeRuntimeStorageHost::new(target.root.join("runtime"), target.root.join("workspaces")));
+    let reopened = WorkspaceFileSyncStore::new(fresh, SYNC);
+    assert!(reopened.deferredBlobs().unwrap().is_empty());
+    target.workspace().scan().unwrap();
+    assert_eq!(target.host.readBytes(path).unwrap(), b"new locally authored replacement");
+}
+
+/// Receiving a body from another member changes the advertised source availability boundary.
+#[test]
+fn materialized_body_reopens_peer_gates_without_authoring_a_file_edit() {
+    let source = Node::new();
+    let target = Node::new();
+    let path = "workspaces/project/report.txt";
+    source.write(path, b"body held by a third member");
+    source.workspace().scan().unwrap();
+    let operation = source.ops().into_iter().find(|operation| operation.entityId == path).unwrap();
+    target.workspace().subscribe(&["workspaces/project".into()]).unwrap();
+    target.workspace().applyOperation(&operation, false).unwrap();
+    let clock = target.log().localClock().unwrap();
+    let before = target.log().synchronizationSummary(Ok(Default::default())).unwrap();
+    let reference = RuntimeFileSyncStore::requiredBlob(&operation).unwrap().unwrap();
+    let files = RuntimeFileSyncStore::new(target.host.clone(), SYNC);
+    files.writeBlob(&reference, b"body held by a third member").unwrap();
+    target.workspace().scan().unwrap();
+    assert_eq!(target.host.readBytes(path).unwrap(), b"body held by a third member");
+    assert_eq!(target.log().localClock().unwrap(), clock);
+    assert_ne!(target.log().synchronizationSummary(Ok(Default::default())).unwrap(), before);
+    assert_eq!(target.workspace().scan().unwrap(), 0);
 }
 
 /// A peer ten minutes ahead must not outrank every later local edit forever:
@@ -1328,6 +1377,70 @@ fn batch_missing_blob_does_not_block_other_files_or_future_scans() {
     assert!(!target.log().shouldApplyOperation(operations.iter().find(|op|op.entityId.ends_with("a.txt")).unwrap()).unwrap());
     assert_eq!(target.workspace().deferredBlobs().unwrap().len(), 1);
     assert!(!target.log().shouldApplyOperation(operations.iter().find(|op|op.entityId.ends_with("b.txt")).unwrap()).unwrap());
+}
+
+/// Deleted source directories supersede undownloaded metadata without needing their old bytes.
+#[test]
+fn deleted_managed_directories_clear_deferred_bodies_without_downloading_them() {
+    for root in ["workspaces/project", "runtime/data/chat_outputs/2026-11-28_22-14-31-544"] {
+        let source = Node::new();
+        let target = Node::new();
+        let path = format!("{root}/.operit/Target-craft-anything.md");
+        source.write(&path, b"created before the directory was deleted");
+        source.workspace().scan().unwrap();
+        let original = source.ops().into_iter().find(|op| op.entityId == path).unwrap();
+        let reference = RuntimeFileSyncStore::requiredBlob(&original).unwrap().unwrap();
+        target.workspace().subscribe(&[root.into()]).unwrap();
+        target.log().receiveOperations(std::slice::from_ref(&original)).unwrap();
+        target.workspace().materializeOperation(&original, false).unwrap();
+        target.log().completeOperations(std::slice::from_ref(&original)).unwrap();
+        assert!(target.workspace().downloadPending(&path).unwrap());
+        assert_eq!(target.workspace().deferredBlobs().unwrap(), vec![reference.clone()]);
+
+        source.workspace().trackPaths(&[root], || source.host.delete(root, true).map_err(|e|e.to_string())).unwrap();
+        source.workspace().scan().unwrap();
+        let deletion = source.ops().into_iter().find(|op| op.entityId == path).unwrap();
+        assert_eq!(deletion.operation, "delete");
+        assert!(!RuntimeFileSyncStore::new(source.host.clone(), SYNC).hasBlob(&reference).unwrap());
+        target.log().receiveOperations(std::slice::from_ref(&deletion)).unwrap();
+        target.workspace().materializeOperation(&deletion, false).unwrap();
+        target.log().completeOperations(std::slice::from_ref(&deletion)).unwrap();
+        assert!(!target.workspace().downloadPending(&path).unwrap());
+        assert!(target.workspace().deferredBlobs().unwrap().is_empty());
+        assert_eq!(target.log().pendingOperationCount().unwrap(), 0);
+        assert!(!target.host.exists(&path).unwrap());
+        assert_eq!(target.workspace().scan().unwrap(), 0);
+    }
+}
+
+/// Explicit journal recovery republishes intentional deletions even after scan inventory was lost.
+#[test]
+fn resetting_transactions_replaces_stranded_output_upserts_with_tombstones() {
+    let source = Node::new();
+    let path = "runtime/data/chat_outputs/2026-11-28_22-14-31-544/.operit/Target-craft-anything.md";
+    source.write(path, b"removed output");
+    source.workspace().scan().unwrap();
+    let original = source.ops().into_iter().find(|op| op.entityId == path).unwrap();
+    let reference = RuntimeFileSyncStore::requiredBlob(&original).unwrap().unwrap();
+    source.host.delete("runtime/data/chat_outputs/2026-11-28_22-14-31-544", true).unwrap();
+    // Model a lost inventory checkpoint independently from the durable operation journal.
+    source.write("runtime/sync/workspace_inventory.json", br#"{"files":{},"references":{},"deferred":{},"pending":null}"#);
+    assert_eq!(source.workspace().scan().unwrap(), 0);
+    let files = RuntimeFileSyncStore::new(source.host.clone(), SYNC);
+    assert!(files.readBlob(&reference).is_err());
+    assert_eq!(source.ops(), vec![original.clone()]);
+
+    assert_eq!(files.resetTransactions().unwrap(), 1);
+    let repaired = source.ops();
+    assert_eq!(repaired.len(), 1);
+    assert_eq!(repaired[0].entityId, path);
+    assert_eq!(repaired[0].operation, "delete");
+    assert!(RuntimeFileSyncStore::requiredBlob(&repaired[0]).unwrap().is_none());
+    assert!(source.log().receipt().unwrap().containsSequence(&original.originDeviceId, original.sequence));
+    let target = Node::new();
+    source.send(&target);
+    assert!(!target.host.exists(path).unwrap());
+    assert!(target.workspace().deferredBlobs().unwrap().is_empty());
 }
 
 /// Remote metadata is durable before consent, without a body or an automatic download.

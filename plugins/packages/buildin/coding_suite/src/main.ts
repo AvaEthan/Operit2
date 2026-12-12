@@ -1,9 +1,9 @@
 import screen from "./settings.ui.js";
 import { config } from "./config";
-import { composeContext, recordBinding, onCodingPrompt, onCodingBinding } from "./prompt";
+import { composeContext, recordBinding, onCodingPrompt, onCodingInput, onCodingBinding } from "./prompt";
 import { enqueueMemory, runMemoryJob, retryMemoryJobs } from "./memory";
 
-export { onCodingPrompt, onCodingBinding } from "./prompt";
+export { onCodingPrompt, onCodingInput, onCodingBinding } from "./prompt";
 
 ToolPkg.ipc.on("coding.context", composeContext);
 ToolPkg.ipc.on("coding.binding", recordBinding);
@@ -39,11 +39,12 @@ export async function onCodingClock(): Promise<void> {
 /** Registers a coding environment whose activation suspends the character dependency graph. */
 export function registerToolPkg(): boolean {
     ToolPkg.registerSystemPromptComposeHook({ id: "coding-prompt", function: onCodingPrompt });
+    ToolPkg.registerPromptInputHook({ id: "coding-time", function: onCodingInput });
     ToolPkg.registerPromptFinalizeHook({ id: "coding-binding", function: onCodingBinding });
     ToolPkg.registerChatMessageHook({ id: "coding-memory-enqueue", function: onCodingMessage });
     ToolPkg.registerHostEventHook({ id: "coding-memory-worker", source: "interval", trigger: { kind: "interval", intervalMs: 60000 }, function: onCodingClock });
     const route = "toolpkg:com.operit.coding_suite:ui:settings";
-    const title = { zh: "编程套装", en: "Coding Suite" };
+    const title = { zh: "编程套装", en: "Coding Suite", ru: "Инструменты разработки" };
     ToolPkg.registerUiRoute({ id: "settings", route, title, runtime: "compose_dsl", screen });
     ToolPkg.registerNavigationEntry({ id: "coding-settings", route, title, surface: "toolbox", icon: "Code", order: 160 });
     ToolPkg.registerNavigationEntry({ id: "coding-settings-sidebar", route, title, surface: "main_sidebar_plugins", icon: "Code", order: 160 });

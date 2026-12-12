@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:async';
@@ -196,9 +197,13 @@ class _ChatInputMenuHostState extends State<ChatInputMenuHost> {
       await widget.onPresent(matches.single, raw['input']);
     } catch (error) {
       if (mounted && generation == _generation) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('插件操作失败：$error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.uiChatInputMenuHostContent((error).toString()),
+            ),
+          ),
+        );
       }
     }
   }
@@ -222,7 +227,9 @@ class _ChatInputMenuHostState extends State<ChatInputMenuHost> {
       if (snapshot.hasError) {
         return Padding(
           padding: const EdgeInsets.all(12),
-          child: Text('会话插件加载失败：${snapshot.error}'),
+          child: Text(
+            context.l10n.uiChatInputMenuHostChild((snapshot.error).toString()),
+          ),
         );
       }
       final generation = _generation;

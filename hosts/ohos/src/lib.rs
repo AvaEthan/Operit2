@@ -17,8 +17,11 @@ mod http;
 mod local_inference;
 mod managed_runtime;
 mod storage;
+#[cfg(any(target_env = "ohos", test))]
+mod secrets;
 mod system_operation;
 mod terminal;
+mod linux_terminal;
 mod tts_playback;
 
 pub use audio_playback::{OhosAudioPlaybackHost, OhosMusicCommand};
@@ -27,12 +30,14 @@ pub use filesystem::{OhosFileOpener, OhosFileSharer, OhosFileSystemHost};
 pub use http::OhosHttpHost;
 pub use local_inference::OhosLocalInferenceHost;
 pub use managed_runtime::OhosManagedRuntimeHost;
-pub use operit_host_native_common::NativeHostJavaScriptRuntimeHost as OhosHostJavaScriptRuntimeHost;
-pub use operit_host_native_common::NativeHostRuntimeEventSchedulerHost as OhosHostRuntimeEventSchedulerHost;
+pub use operit_host_ohos_javascript::createJavaScriptRuntimeHost;
+pub use operit_host_native_scheduler::NativeHostRuntimeEventSchedulerHost as OhosHostRuntimeEventSchedulerHost;
 pub use operit_host_native_common::NativeHostRuntimeTaskSchedulerHost as OhosHostRuntimeTaskSchedulerHost;
 pub use storage::OhosRuntimeStorageHost;
+#[cfg(any(target_env = "ohos", test))]
+pub use secrets::OhosSecretStore;
 pub use system_operation::{
-    OhosLanguageReader, OhosScreenshotCapturer, OhosSystemController, OhosSystemOperationHost,
+    OhosLanguageReader, OhosNotificationSender, OhosScreenshotCapturer, OhosSystemController, OhosSystemOperationHost,
     OhosTextRecognizer,
 };
 pub use terminal::OhosTerminalHost;
@@ -54,6 +59,7 @@ pub fn createRuntimeHostManager(
     screenshotCapturer: OhosScreenshotCapturer,
     textRecognizer: OhosTextRecognizer,
     systemController: OhosSystemController,
+    notificationSender: OhosNotificationSender,
     managedRuntimeHost: Arc<dyn operit_host_api::ManagedRuntimeHost>,
 ) -> HostManager {
     let archiveStagingHost = Arc::new(operit_host_native_common::NativeArchiveStagingHost::new(
@@ -71,6 +77,7 @@ pub fn createRuntimeHostManager(
         screenshotCapturer,
         textRecognizer,
         systemController,
+        notificationSender,
     ));
     let mut context = HostManager::withFileSystemWebVisitAndSystemOperationHosts(
         Arc::new(OhosFileSystemHost::fromPlatformActions(
@@ -93,7 +100,7 @@ pub fn createRuntimeHostManager(
     context = context.withLocalInferenceHost(Arc::new(operit_host_local_inference::NativeLocalInferenceHost::withSpeech(Arc::new(OhosLocalInferenceHost::new()))));
     context = context
         .withHostRuntimeEventSchedulerHost(Arc::new(OhosHostRuntimeEventSchedulerHost::new()));
-    context = context.withHostJavaScriptRuntimeHost(Arc::new(OhosHostJavaScriptRuntimeHost::new()));
+    context = context.withHostJavaScriptRuntimeHost(Arc::new(createJavaScriptRuntimeHost()));
     context =
         context.withServiceDiscoveryHost(Arc::new(operit_host_native_common::ServiceDiscovery::ServiceDiscoveryProvider::default()))
     .withHostRuntimeTaskSchedulerHost(Arc::new(OhosHostRuntimeTaskSchedulerHost::new()));

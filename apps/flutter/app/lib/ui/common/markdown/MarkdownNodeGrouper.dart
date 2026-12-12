@@ -158,6 +158,24 @@ enum MarkdownNodeType {
   footnoteDefinition,
 }
 
+/// Exposes changes to one open XML block and caches its on-demand snapshot.
+class LiveXmlSource extends ChangeNotifier {
+  /// Reads from the same buffer used by the Markdown event builder.
+  LiveXmlSource(this._content);
+
+  final StringBuffer _content;
+  String? _snapshot;
+
+  /// Reads the accumulated XML only when a consumer needs a string.
+  String readXml() => _snapshot ??= _content.toString();
+
+  /// Invalidates the cached text and wakes only this block's consumers.
+  void contentChanged() {
+    _snapshot = null;
+    notifyListeners();
+  }
+}
+
 class MarkdownNodeStable {
   const MarkdownNodeStable({
     required this.type,
@@ -173,6 +191,9 @@ class MarkdownNodeStable {
     this.xmlBody,
     this.xmlChildren = const <MarkdownXmlChildStable>[],
     this.xmlIsClosed,
+    this.liveXmlSource,
+    this.activityStartedAtMs,
+    this.activityCompletedAtMs,
   });
 
   final MarkdownNodeType type;
@@ -188,6 +209,11 @@ class MarkdownNodeStable {
   final String? xmlBody;
   final List<MarkdownXmlChildStable> xmlChildren;
   final bool? xmlIsClosed;
+  final LiveXmlSource? liveXmlSource;
+
+  /// Transient presentation timing; never part of the stored message model.
+  final int? activityStartedAtMs;
+  final int? activityCompletedAtMs;
 
   @override
   bool operator ==(Object other) {
@@ -197,6 +223,8 @@ class MarkdownNodeStable {
             other.content == content &&
             other.isStreaming == isStreaming &&
             other.stableKey == stableKey &&
+            other.activityStartedAtMs == activityStartedAtMs &&
+            other.activityCompletedAtMs == activityCompletedAtMs &&
             other.headerLevel == headerLevel &&
             other.sourcePrefix == sourcePrefix &&
             other.linkUrl == linkUrl &&
@@ -205,6 +233,7 @@ class MarkdownNodeStable {
             other.xmlBody == xmlBody &&
             _xmlChildListEquals(other.xmlChildren, xmlChildren) &&
             other.xmlIsClosed == xmlIsClosed &&
+            identical(other.liveXmlSource, liveXmlSource) &&
             _listEquals(other.children, children);
   }
 
@@ -215,6 +244,8 @@ class MarkdownNodeStable {
       content,
       isStreaming,
       stableKey,
+      activityStartedAtMs,
+      activityCompletedAtMs,
       headerLevel,
       sourcePrefix,
       linkUrl,
@@ -235,6 +266,7 @@ class MarkdownNodeStable {
         ),
       ),
       xmlIsClosed,
+      liveXmlSource,
       Object.hashAll(children),
     );
   }

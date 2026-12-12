@@ -1,4 +1,4 @@
-import type { ComposeDslContext, ComposeNode, ComposeThemeSnapshot } from "../../../../types/compose-dsl";
+import type { ComposeDslContext, ComposeNode, ComposeThemeSnapshot } from "../../../../types/v201/compose-dsl";
 
 export interface Definition { id: string; title: string; icon: string; order: number }
 
@@ -303,7 +303,7 @@ export type Request =
   | { action: "writeMemorySearchConfig"; ownerKey: string; config: MemorySearchConfig }
   | { action: "writeMemoryOwnerSettings"; ownerKey: string; settings: MemorySettings; config: MemorySearchConfig }
   | { action: "combinePrompts"; characterId: string; additionalTagIds: string[]; promptFunctionType: "CHAT" | "VOICE" }
-  | { action: "importCharacter"; format: "operit" | "tavern"; content: string }
+  | ({ action: "importCharacter" } & import("./api").DomainInput<"character.import">)
   | { action: "exportCharacter"; id: string; format: "operit" | "tavern" }
   | { action: "importGroup"; content: string }
   | { action: "exportGroup"; id: string }

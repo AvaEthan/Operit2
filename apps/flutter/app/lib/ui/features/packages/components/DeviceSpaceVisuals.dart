@@ -1,6 +1,8 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../../../common/device/DeviceSphere.dart';
@@ -57,7 +59,7 @@ class DeviceSphereStack extends StatelessWidget {
             '+$hidden',
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
+              fontWeight: OperitFontWeight.bold,
             ),
           ),
         ],
@@ -74,7 +76,12 @@ String _deviceTooltip(
       ? device.platform
       : device.deviceName;
   if (device.deviceId == currentDeviceId) {
-    return '$name · 本机';
+    return AppLocalizationContext.current.uiDeviceSpaceVisualsMessage(
+      (name).toString(),
+    );
   }
-  return '$name · ${device.online ? '在线' : '离线'}';
+  return AppLocalizationContext.current.uiDeviceSpaceVisualsMessage2(
+    (name).toString(),
+    (device.online).toString(),
+  );
 }

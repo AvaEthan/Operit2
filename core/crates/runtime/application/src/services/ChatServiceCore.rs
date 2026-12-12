@@ -258,7 +258,6 @@ pub struct ChatServiceCore {
     pub chatHistoryDelegate: ChatHistoryDelegate,
     pub messageCoordinationDelegate: Option<MessageCoordinationDelegate>,
     pub initialized: bool,
-    chatConfigurationInitialization: Option<Result<(), String>>,
     pub onEnhancedAiServiceReady: Option<fn(&EnhancedAIService)>,
     pub additionalOnTurnComplete: Option<fn(Option<String>, i32, i32, i32)>,
     pub uiBridge: EmptyChatServiceUiBridge,
@@ -428,7 +427,6 @@ impl ChatServiceCore {
             chatHistoryDelegate: ChatHistoryDelegate::withStorage(selectionMode, storageHost, sqliteHost),
             messageCoordinationDelegate: None,
             initialized: false,
-            chatConfigurationInitialization: None,
             onEnhancedAiServiceReady: None,
             additionalOnTurnComplete: None,
             uiBridge: EmptyChatServiceUiBridge,
@@ -496,9 +494,13 @@ impl ChatServiceCore {
     /// Fetches gateway models from the same device that owns its inference requests.
     #[operit_route_macros::operit_core_route(binding = bindingKey, permission = "target:runtime.execute")]
     pub fn listLocalGatewayModels(&self, bindingKey: String)
-        -> Result<Vec<operit_model::ModelConfigData::AvailableProviderModel>, String> {
-        super::LocalGatewayService::requireOwner(&self.runtimeToolHandler().getContext(), &bindingKey)?;
-        ModelConfigManager::withStorage(self.storageHost.clone()).availableProviderModelsLocal(&bindingKey).map_err(|error| error.to_string())
+        -> impl std::future::Future<Output = Result<Vec<operit_model::ModelConfigData::AvailableProviderModel>, String>> + 'static {
+        let context = self.runtimeToolHandler().getContext();
+        let models = ModelConfigManager::withStorage(self.storageHost.clone());
+        async move {
+            super::LocalGatewayService::requireOwner(&context, &bindingKey)?;
+            models.availableProviderModelsLocal(&bindingKey).await.map_err(|error| error.to_string())
+        }
     }
 
     /// Clones the plugin execution host before releasing the borrowed chat core.
@@ -580,18 +582,15 @@ impl ChatServiceCore {
         std::future::ready(self.initializeChatHistory())
     }
 
-    /// Initializes shared history synchronously before capturing an independent operation.
+    /// Initializes history once after success and leaves storage failures retryable.
     fn initializeChatHistory(&mut self) -> Result<(), String> {
-        if let Some(result) = &self.chatConfigurationInitialization {
-            return result.clone();
+        if self.initialized {
+            return Ok(());
         }
-        let result = self.chatHistoryDelegate.initialize();
-        self.chatConfigurationInitialization = Some(result.clone());
-        if result.is_ok() {
-            self.initialized = true;
-            self.syncTokenStatisticsForCurrentChat();
-        }
-        result
+        self.chatHistoryDelegate.initialize()?;
+        self.initialized = true;
+        self.syncTokenStatisticsForCurrentChat();
+        Ok(())
     }
 
     #[allow(non_snake_case)]
@@ -817,11 +816,8 @@ impl ChatServiceCore {
         if chatIdOverride.is_none() { self.initializeChatHistory()?; }
         let chatId = self.inputChatId(chatIdOverride)?;
         let service = self.newEnhancedAiServiceForChat(&chatId);
-        let mut delegate = MessageCoordinationDelegate::forBackgroundWork(
+        let delegate = MessageCoordinationDelegate::forBackgroundWork(
             self.chatHistoryDelegate.clone_for_core(), self.messageProcessingDelegate.clone_for_core());
-        if let Some(coordinator) = &self.messageCoordinationDelegate {
-            delegate.tokenStatisticsDelegate = coordinator.tokenStatisticsDelegate.clone();
-        }
         Ok(ChatUserMessageStarter {
             chatId, runtime: self.chatInputRuntime.clone(), service, delegate,
             coordinationAvailable: self.messageCoordinationDelegate.is_some(),
@@ -1585,6 +1581,7 @@ impl ChatServiceCore {
             .loadChatMessageDepths(&chatId, &[messageTimestamp])
             .expect("message depth query must succeed")[0];
         let transformHandler = self.runtimeToolHandler();
+        self.chatHistoryDelegate.prepareChatForDestructiveMutation(chatId.clone());
         let editedMessage = match ToolPkgMessageTransformBridge::transform(
             &transformHandler, &chatId, editedMessage, "before_persist", depth, true,
         ).await {
@@ -1755,13 +1752,16 @@ impl ChatServiceCore {
             }
         };
 
-        if self.chatHistoryDelegate.addSummaryMessage(
+        match self.chatHistoryDelegate.addSummaryMessage(
             summaryMessage,
             beforeTimestamp,
             afterTimestamp,
-            Some(currentChatId.clone()),
-        ).is_none() {
-            return self.summaryInsertionFailed(Some(currentChatId), "所选位置无法插入总结，请检查相邻位置是否已有总结".to_string());
+            currentChatId.clone(),
+            None,
+        ) {
+            Ok(Some(_)) => {},
+            Ok(None) => return self.summaryInsertionFailed(Some(currentChatId), "所选位置无法插入总结，请检查相邻位置是否已有总结".to_string()),
+            Err(error) => return self.summaryInsertionFailed(Some(currentChatId), error),
         }
         if let Some(delegate) = self.messageCoordinationDelegate.as_mut() {
             delegate.chatHistoryDelegate = self.chatHistoryDelegate.clone_for_core();
@@ -1916,6 +1916,18 @@ impl ChatServiceCore {
             .map(|_| ())
     }
 
+    /// Removes the selected folder from the chat's shared workspace.
+    #[allow(non_snake_case)]
+    pub fn unmountChatWorkspaceFolder(
+        &mut self,
+        chatId: String,
+        folderName: String,
+        folderPath: String,
+    ) -> Result<(), String> {
+        self.chatHistoryDelegate
+            .unmountWorkspaceFolder(chatId, folderName, folderPath)
+    }
+
     /// Moves a chat to an existing workspace without changing mounted folders.
     #[allow(non_snake_case)]
     pub fn moveChatToWorkspace(
@@ -1956,30 +1968,33 @@ impl ChatServiceCore {
             .expect("WorkspaceUtils.createAndGetDefaultWorkspace must succeed")
     }
 
-    /// Creates a named workspace for a chat and stores the workspace binding.
+    /// Registers one named workspace with a shared area and an identity-local project area.
     #[allow(non_snake_case)]
     pub fn createAndBindWorkspace(
         &mut self,
         chatId: String,
         name: String,
     ) -> Result<String, String> {
-        VfsPath::workspacePath(&name)?;
-        let workspacePath =
-            WorkspaceUtils::createAndGetDefaultWorkspace(
-                self.runtimeStorageHost(),
-                name.clone(),
-                Some("blank".to_string()),
-            )?;
-        let folderName = operit_model::Workspace::Workspace::folderNameFromPath(&workspacePath)?;
+        let name = name.trim().to_owned();
+        let manager = &self.chatHistoryDelegate.chatHistoryManager;
+        manager.loadChatHistory(chatId.clone()).map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("Chat does not exist: {chatId}"))?;
+        if manager.listWorkspaces().map_err(|error| error.to_string())?
+            .iter().any(|workspace| workspace.name.eq_ignore_ascii_case(&name)) {
+            return Err(format!("Workspace already exists: {name}"));
+        }
+        for shared in [true, false] { self.requireMissingWorkspaceDirectory(&name, shared)?; }
+        let workspacePath = self.createWorkspaceDirectory(&name, true)?;
+        let localPath = self.createWorkspaceDirectory(&name, false)?;
         let workspace = self
             .chatHistoryDelegate
             .chatHistoryManager
             .createWorkspace(
                 name.clone(),
-                vec![operit_model::Workspace::WorkspaceFolder {
-                    name: folderName,
-                    path: workspacePath.clone(),
-                }],
+                vec![
+                    operit_model::Workspace::WorkspaceFolder { name: name.clone(), path: workspacePath.clone() },
+                    operit_model::Workspace::WorkspaceFolder { name: format!("{name}（非共享）"), path: localPath },
+                ],
             )
             .map_err(|error| error.to_string())?;
         self.chatHistoryDelegate
@@ -1988,6 +2003,82 @@ impl ChatServiceCore {
             .map_err(|error| error.to_string())?;
         self.chatHistoryDelegate.notifyChatWorkspaceChanged(&chatId);
         Ok(workspacePath)
+    }
+
+    /// Restores only the missing internal area, always using the registered workspace name.
+    pub fn createAndMountWorkspaceFolder(
+        &mut self,
+        chatId: String,
+        shared: bool,
+    ) -> Result<(), String> {
+        let workspace = self.chatHistoryDelegate.chatHistoryManager.getWorkspaceForChat(&chatId)
+            .map_err(|error| error.to_string())?.ok_or("No workspace is bound")?;
+        if !self.missingInternalWorkspaceFolders(chatId.clone())?.contains(&shared) {
+            return Err("This workspace already has this internal folder type".into());
+        }
+        let alias = if shared { workspace.name.clone() } else { format!("{}（非共享）", workspace.name) };
+        if workspace.folders.iter().any(|folder| folder.name == alias) {
+            return Err(format!("Workspace folder name is already mounted: {alias}"));
+        }
+        let path = self.workspaceDirectoryPath(&workspace.name, shared)?;
+        let localPath = if shared { path.clone() } else {
+            let node = operit_store::CoreNodeIdentityStore::CoreNodeIdentityStore::new(self.runtimeStorageHost()).initialize()?;
+            VfsPath::nodePath(&node.nodeId, &path)
+        };
+        let existing = self.filesystem.fileExists(&path)?;
+        if existing.exists && !existing.isDirectory {
+            return Err(format!("Internal workspace path is not a directory: {path}"));
+        }
+        if existing.exists {
+            // Reattaching an explicitly requested existing internal area preserves its files.
+            let claimed = self.chatHistoryDelegate.chatHistoryManager.listWorkspaces().map_err(|error| error.to_string())?
+                .iter().any(|other| other.id != workspace.id && other.folders.iter().any(|folder| folder.path == localPath));
+            if claimed { return Err("Internal folder belongs to another workspace".into()); }
+        } else { self.createWorkspaceDirectory(&workspace.name, shared)?; }
+        self.chatHistoryDelegate.bindChatToNamedFolderPath(chatId, localPath, Some(alias)).map(|_| ())
+    }
+
+    /// Offers only the internal storage scopes absent from the registered workspace.
+    pub fn missingInternalWorkspaceFolders(&self, chatId: String) -> Result<Vec<bool>, String> {
+        let workspace = self.chatHistoryDelegate.chatHistoryManager.getWorkspaceForChat(&chatId)
+            .map_err(|error| error.to_string())?.ok_or("No workspace is bound")?;
+        Ok([true, false].into_iter().filter(|shared| !workspace.folders.iter()
+            .any(|folder| VfsPath::workspaceFolderSharing(&folder.path) == Some(*shared))).collect())
+    }
+
+    /// Derives the single named location in the selected internal storage scope.
+    fn workspaceDirectoryPath(&self, name: &str, shared: bool) -> Result<String, String> {
+        let name = name.trim();
+        VfsPath::workspacePath(name)?;
+        if !operit_host_api::PortableFilePath::isPortableFileName(name) {
+            return Err(format!("Invalid workspace directory name: {name}"));
+        }
+        Ok(if shared {
+            VfsPath::workspacePath(name)?
+        } else {
+            format!("{}/{name}", operit_util::RuntimeStorageLayout::VFS_LOCAL_WORKSPACES_ROOT)
+        })
+    }
+
+    /// Refuses a duplicate storage name before creating either workspace area.
+    fn requireMissingWorkspaceDirectory(&self, name: &str, shared: bool) -> Result<String, String> {
+        let path = self.workspaceDirectoryPath(name, shared)?;
+        if self.filesystem.fileExists(&path)?.exists {
+            return Err(format!("Workspace folder already exists: {name}"));
+        }
+        Ok(path)
+    }
+
+    /// Creates a named internal directory after checking its storage namespace.
+    fn createWorkspaceDirectory(&self, name: &str, shared: bool) -> Result<String, String> {
+        let path = self.requireMissingWorkspaceDirectory(name, shared)?;
+        let storage = self.runtimeStorageHost();
+        if shared {
+            return WorkspaceUtils::createAndGetDefaultWorkspace(storage, name.into(), Some("blank".into()));
+        }
+        let node = operit_store::CoreNodeIdentityStore::CoreNodeIdentityStore::new(storage.clone()).initialize()?;
+        self.filesystem.makeDirectory(&path, true)?;
+        Ok(VfsPath::nodePath(&node.nodeId, &path))
     }
 
     /// Deletes a workspace's shared default area and bindings while preserving chats and mounted files.
@@ -2010,7 +2101,7 @@ impl ChatServiceCore {
                 .into_iter()
                 .filter(|other| other.id != workspaceId)
                 .collect::<Vec<_>>();
-            WorkspaceUtils::deleteWorkspaceFiles(self.runtimeStorageHost(), &workspace, &others)?;
+            WorkspaceUtils::deleteWorkspaceFiles(self.runtimeStorageHost(), &self.filesystem, &workspace, &others)?;
         } else if chats.is_empty() {
             return Err(format!("workspace does not exist: {workspaceId}"));
         }
@@ -2438,7 +2529,7 @@ impl ChatServiceCore {
         };
 
         let ocrText =
-            OCRUtils::recognizeText(&toolHandler.getContext(), &screenshotPath, OCRQuality::HIGH);
+            OCRUtils::recognizeText(&toolHandler.getContext(), &screenshotPath, OCRQuality::HIGH).await;
         let ocrText = ocrText.trim().to_string();
         if ocrText.is_empty() {
             self.messageProcessingDelegate
@@ -3935,7 +4026,7 @@ mod chat_deletion_tests {
         let mut streams = Vec::new();
         let observer = core.messageProcessingDelegate.clone_for_core();
         for id in ["deleted-chat", "live-chat"] {
-            let stream = SharedAiResponseStream::new_ordered(mutable_shared_stream(usize::MAX), mutable_shared_stream(usize::MAX));
+            let stream = SharedAiResponseStream::new();
             let mut runtime = ChatRuntime::new();
             runtime.activeTurnId = 7;
             runtime.responseStream = Some(stream.clone());
@@ -3970,8 +4061,8 @@ mod chat_deletion_tests {
         assert_eq!(runtimes["deleted-chat"].activeTurnId, 8);
         assert!(runtimes["deleted-chat"].responseStream.is_none());
         assert_eq!(runtimes["live-chat"].activeTurnId, 7);
-        assert!(streams[1].upstream.try_emit("still live".into()));
-        assert!(!streams[0].upstream.try_emit("must be closed".into()));
+        assert!(streams[1].try_emit(operit_model::AiResponseStream::AiResponseEvent::text("still live")));
+        assert!(!streams[0].try_emit(operit_model::AiResponseStream::AiResponseEvent::text("must be closed")));
         assert!(deletedFlow.value().is_empty());
         assert_eq!(core.chatHistoryDelegate.currentChatIdFlow.value().as_deref(), Some("live-chat"));
         assert_eq!(core.chatHistoryDelegate.chatHistoryManager.currentChatIdFlow().unwrap().as_deref(), Some("live-chat"));
@@ -4097,7 +4188,7 @@ mod chat_deletion_tests {
         // through partial persistence, including a persistence failure.
         for failSettlement in [false, true] {
             let lease = database.store().beginChatExecution("route-chat").unwrap();
-            let response = SharedAiResponseStream::new_ordered(mutable_shared_stream(usize::MAX), mutable_shared_stream(usize::MAX));
+            let response = SharedAiResponseStream::new();
             let mut turn = ChatRuntime::new();
             turn.activeTurnId = 20;
             turn.executionLease = Some(lease);
@@ -4121,7 +4212,7 @@ mod chat_deletion_tests {
                 assert_eq!(processing.currentTurnToolInvocationCountByChatIdFlow().value()["route-chat"], 1);
                 processing.setChatExecutionStateForTest("observer-chat".into(), ChatExecutionState::idle());
                 assert!(cancellationDatabase.store().beginChatExecution("route-chat").is_err());
-                assert!(!response.upstream.try_emit("late output".into()));
+                assert!(!response.try_emit(operit_model::AiResponseStream::AiResponseEvent::text("late output")));
                 observedSettlement.store(true, std::sync::atomic::Ordering::SeqCst);
                 if failSettlement { Err("partial persistence failed".into()) } else { result }
             });
@@ -4283,11 +4374,12 @@ mod chat_input_menu_summary_tests {
         assert_eq!(summary.currentWindowSize, 1000);
         assert_eq!(summary.breakdown, None);
 
-        // Production sends run on a deep-cloned worker delegate; its updates must reach the Core.
-        let mut workerDelegate = core.getMessageCoordinationDelegate().unwrap().tokenStatisticsDelegate.clone();
-        workerDelegate.setTokenCounts(Some("summary-stale".into()), 111, 22, 6000);
+        // Tool-limit compaction constructs a fresh coordinator from the shared processing delegate.
+        let mut worker = MessageCoordinationDelegate::forBackgroundWork(
+            core.chatHistoryDelegate.clone_for_core(), core.messageProcessingDelegate.clone_for_core());
+        worker.tokenStatisticsDelegate.setTokenCounts(Some("summary-stale".into()), 111, 22, 800);
         let summary = core.chatInputMenuSummary(Some("summary-stale".into())).await.unwrap();
-        assert_eq!(summary.currentWindowSize, 6000);
+        assert_eq!(summary.currentWindowSize, 800);
 
         // A row stuck at zero after failed completion estimates still shows the live estimate.
         core.getMessageCoordinationDelegate().unwrap().tokenStatisticsDelegate.setTokenCounts(

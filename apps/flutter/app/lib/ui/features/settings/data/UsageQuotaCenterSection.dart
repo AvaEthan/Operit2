@@ -2,10 +2,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core;
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../model/ProviderLogo.dart';
 import 'UsageBentoComponents.dart';
 import 'UsageFormatters.dart';
@@ -53,8 +54,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
       final state = await widget.clients.servicesProviderCheckinService
           .checkinProvider(providerId: providerId, targetNodeId: null);
       await widget.onStateUpdated();
-      if (mounted)
-        _showSnack(_checkinSummary(AppLocalizations.of(context)!, state));
+      if (mounted) _showSnack(_checkinSummary(context.l10n, state));
     } catch (error) {
       if (mounted) _showSnack('$error');
     } finally {
@@ -70,7 +70,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
           .checkinAll();
       await widget.onStateUpdated();
       if (!mounted) return;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = context.l10n;
       final pressed = states.where((state) => state.last != null).length;
       _showSnack(l10n.settingsQuotaCheckinAllDone(pressed));
     } catch (error) {
@@ -244,7 +244,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final snapshots = widget.quotaState.snapshots;
@@ -430,7 +430,9 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                         snapshots.length,
                       ),
                       style: tabularTextStyle(
-                        text.labelMedium?.copyWith(fontWeight: FontWeight.w700),
+                        text.labelMedium?.copyWith(
+                          fontWeight: OperitFontWeight.bold,
+                        ),
                       ),
                     ),
                     if (alertCount > 0)
@@ -456,7 +458,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                       vertical: 5,
                     ),
                     textStyle: text.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: OperitFontWeight.bold,
                     ),
                   ),
                   icon: _checkingAll
@@ -482,7 +484,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                     vertical: 5,
                   ),
                   textStyle: text.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: OperitFontWeight.bold,
                   ),
                 ),
                 icon: _probingAll
@@ -580,7 +582,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
             overflow: TextOverflow.ellipsis,
             style: tabularTextStyle(
               text.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
+                fontWeight: OperitFontWeight.bold,
                 color: accent ?? colors.onSurface,
               ),
             ),
@@ -646,7 +648,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                     Text(
@@ -733,7 +735,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                       style: tabularTextStyle(
                         text.labelMedium?.copyWith(
                           color: colors.primary,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
@@ -909,7 +911,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                 : '—',
             style: tabularTextStyle(
               text.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
+                fontWeight: OperitFontWeight.bold,
                 letterSpacing: -0.4,
               ),
             ),
@@ -981,7 +983,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
     TextTheme text,
     core.QuotaWindow window,
   ) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final pctUsed = (window.usedPercent ?? 0.0).clamp(0.0, 100.0);
     // A window set aside doesn't stop the account when it's used up, so its bar
     // stays neutral however full it is.
@@ -1027,7 +1029,9 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                 window.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                style: text.bodySmall?.copyWith(
+                  fontWeight: OperitFontWeight.bold,
+                ),
               ),
             ),
             if (resetText.isNotEmpty) ...[
@@ -1042,7 +1046,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                     color: hasShare || window.unlimited
                         ? barColor
                         : colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: OperitFontWeight.bold,
                   ),
                 ),
               ),
@@ -1097,14 +1101,14 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
             l10n.settingsQuotaLocalZeroCost,
             style: text.labelSmall?.copyWith(
               color: const Color(0xFF10B981),
-              fontWeight: FontWeight.w700,
+              fontWeight: OperitFontWeight.bold,
             ),
           ),
           if (speed != null)
             Text(
               '${speed.toStringAsFixed(1)} tok/s',
               style: tabularTextStyle(
-                text.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+                text.labelSmall?.copyWith(fontWeight: OperitFontWeight.bold),
               ),
             ),
         ],
@@ -1151,7 +1155,9 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                     ),
                   ),
                   style: tabularTextStyle(
-                    text.labelSmall?.copyWith(fontWeight: FontWeight.w600),
+                    text.labelSmall?.copyWith(
+                      fontWeight: OperitFontWeight.bold,
+                    ),
                   ),
                 ),
               ),
@@ -1160,7 +1166,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
                 style: tabularTextStyle(
                   text.labelSmall?.copyWith(
                     color: barColor,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: OperitFontWeight.bold,
                   ),
                 ),
               ),
@@ -1242,7 +1248,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
           ),
           Text(
             balText,
-            style: text.labelSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: text.labelSmall?.copyWith(fontWeight: OperitFontWeight.bold),
           ),
         ],
       ),
@@ -1282,7 +1288,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
             _statusText(l10n, status),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: color,
-              fontWeight: FontWeight.w700,
+              fontWeight: OperitFontWeight.bold,
             ),
           ),
         ],
@@ -1315,7 +1321,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
     core.ProviderQuotaSnapshot snapshot,
     core.ProviderLocalBudget? existing,
   ) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final limitCtrl = TextEditingController(
       text: existing != null
           ? existing.monthlyBudget.toStringAsFixed(2)
@@ -1435,7 +1441,7 @@ class _UsageQuotaCenterSectionState extends State<UsageQuotaCenterSection> {
     core.ProviderQuotaProbeConfig? existing,
     List<core.RuntimeDeviceSpaceDevice> peers,
   ) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     var protocol = existing?.protocol ?? core.ProviderBalanceProtocol.auto;
     String? preferredNodeId = existing?.preferredProbeNodeId;
     final pathCtrl = TextEditingController(text: existing?.customPath ?? '');

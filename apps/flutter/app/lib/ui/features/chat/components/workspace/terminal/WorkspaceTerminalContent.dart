@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:async';
@@ -132,9 +133,9 @@ class _WorkspaceTerminalContentState extends State<WorkspaceTerminalContent> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    '终端启动失败',
+                    context.l10n.uiWorkspaceTerminalContentChildren,
                     style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: OperitFontWeight.bold,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -149,7 +150,7 @@ class _WorkspaceTerminalContentState extends State<WorkspaceTerminalContent> {
                   FilledButton.icon(
                     onPressed: _restartSession,
                     icon: const Icon(Icons.refresh),
-                    label: const Text('重试'),
+                    label: Text(context.l10n.retry),
                   ),
                 ],
               ),
@@ -257,7 +258,11 @@ class _WorkspaceTerminalContentState extends State<WorkspaceTerminalContent> {
             _terminal.write,
             onError: (Object error, StackTrace stackTrace) {
               if (!mounted) return;
-              _terminal.write('\r\n[终端连接已结束：$error]\r\n');
+              _terminal.write(
+                context.l10n.uiWorkspaceTerminalContentOnError(
+                  (error).toString(),
+                ),
+              );
               _exited = true;
             },
           );
@@ -566,7 +571,7 @@ class _TerminalShortcutButtonState extends State<_TerminalShortcutButton> {
                         maxLines: 1,
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: foreground,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: OperitFontWeight.bold,
                           letterSpacing: 0,
                         ),
                       ),
@@ -592,7 +597,7 @@ class _TerminalShortcutButtonState extends State<_TerminalShortcutButton> {
                       widget.popupLabel!,
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: foreground,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: OperitFontWeight.bold,
                         letterSpacing: 0,
                       ),
                     ),

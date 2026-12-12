@@ -1,6 +1,8 @@
-import type { ComposeDslContext, ComposeNode } from "../../../../../types/compose-dsl";
+import type { ComposeDslContext, ComposeNode } from "../../../../../types/v200/compose-dsl";
 import { fileIcon } from "../icons";
+import { format, text } from "../lang.js";
 import { fileIdentity, reviewForMessage, type ReviewFile, type ReviewMessage } from "../model";
+import { useUndo } from "./undo";
 
 const ROUTE = "toolpkg:com.operit.change_review:ui:workspace";
 
@@ -11,13 +13,14 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
   const [locale] = ctx.useState("locale", "zh");
   const [streaming] = ctx.useState("isStreaming", false);
   const [expanded, setExpanded] = ctx.useState("files-expanded", true);
+  const [workspace] = ctx.useState<string | null>("workspacePath", null);
   const { UI, Modifier: M } = ctx;
   const c = ctx.MaterialTheme.colorScheme;
-  const en = locale.startsWith("en");
   const dark = ctx.Theme.getCurrent().brightness === "dark";
   const addedColor = dark ? "#FF8DD3A8" : "#FF267344";
   const removedColor = dark ? "#FFF0A5A0" : "#FFB23D38";
   const files = ctx.useMemo("review", () => message === null || message.sender !== 'ai' || streaming ? [] : reviewForMessage(message), [message, streaming]);
+  const undo = useUndo(ctx, files, workspace);
   if (message === null || message.sender !== "ai" || streaming || files.length === 0) return UI.Spacer({ width: 0, height: 0 });
   const totals = files.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 });
 
@@ -40,7 +43,7 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
   function fileRow(file: ReviewFile): ComposeNode {
     const { name, directory } = fileIdentity(file.path);
     return UI.InkWell({ shape: { cornerRadius: 6 }, onClick: () => open(file) },
-      UI.Tooltip({ message: `${en ? "View changes" : "查看变更"} · ${file.path}`, waitMillis: 400 },
+      UI.Tooltip({ message: `${text("viewChanges")} · ${file.path}`, waitMillis: 400 },
         UI.Row({ modifier: M.padding(12, 10), verticalAlignment: "center" }, [
           UI.Svg({ source: fileIcon(name), width: 16, height: 16 }),
           UI.Spacer({ width: 10 }),
@@ -65,22 +68,22 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
     UI.Icon({ name: "difference_outlined", size: 15, tint: c.onSurfaceVariant }),
     UI.Spacer({ width: 8 }),
     UI.FlowRow({ weight: 1, spacing: 8, runSpacing: 4, itemVerticalAlignment: "center" }, [
-      UI.Text({ maxLines: 1, overflow: "ellipsis", text: en ? `Edited ${files.length} ${files.length === 1 ? "file" : "files"}` : `已编辑 ${files.length} 个文件`, style: "labelMedium", color: c.onSurface, fontWeight: "600" }),
+      UI.Text({ maxLines: 1, overflow: "ellipsis", text: files.length === 1 ? format("editedFile", files.length) : format("editedFiles", files.length), style: "labelMedium", color: c.onSurface, fontWeight: "600" }),
       count(totals.additions, true),
       count(totals.deletions, false),
     ]),
     UI.Spacer({ width: 8 }),
-    UI.Tooltip({ message: en ? "Undo" : "撤销", waitMillis: 400 },
-      UI.TextButton({ compact: true, contentColor: c.onSurfaceVariant, contentPadding: { horizontal: 6, vertical: 5 },
-        onClick: () => ({ type: "toolpkg.message.rollback" }) }, [
+    UI.Tooltip({ message: text("undo"), waitMillis: 400 },
+      UI.TextButton({ compact: true, enabled: !undo.busy, contentColor: c.onSurfaceVariant, contentPadding: { horizontal: 6, vertical: 5 },
+        onClick: undo.open }, [
         UI.Icon({ name: "undo_rounded", size: 15 }),
         UI.Spacer({ width: 6 }),
-        UI.Text({ inheritStyle: true, text: en ? "Undo" : "撤销", fontSize: 11.5 }),
+        UI.Text({ inheritStyle: true, text: text("undo"), fontSize: 11.5 }),
       ])),
     UI.Spacer({ width: 4 }),
     UI.InkWell({ shape: { cornerRadius: 6 }, onClick: () => open() },
       UI.Box({ modifier: M.padding(6, 5) },
-        UI.Text({ inheritStyle: true, text: en ? "Review" : "查看变更", fontSize: 12, fontWeight: "500", color: c.onSurface }))),
+        UI.Text({ inheritStyle: true, text: text("review"), fontSize: 12, fontWeight: "500", color: c.onSurface }))),
     UI.Spacer({ width: 6 }),
     UI.Icon({ name: "keyboard_arrow_down", size: 16, tint: c.onSurfaceVariant, turns: expanded ? 0.5 : 0, durationMillis: 200 }),
   ]));
@@ -91,8 +94,9 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
         UI.ScrollArea({ thumbVisibility: files.length > 5 },
           UI.Column({ modifier: M.padding(4, 2), fillMaxWidth: true }, files.map(fileRow)))),
     ]) : UI.Spacer({ height: 0 }));
-  return UI.Box({ modifier: M.fillMaxWidth().padding(12, 6, 12, 4) },
+  const card = UI.Box({ modifier: M.fillMaxWidth().padding(12, 6, 12, 4) },
     UI.Card({ themeSurface: "card", material: false, containerColor: c.surfaceContainer,
       shape: { cornerRadius: 10 }, border: { color: c.outlineVariant, alpha: 0.65, width: 0.8 } },
       UI.Column({ fillMaxWidth: true }, [header, body])));
+  return UI.Box({}, [card, undo.dialog]);
 }

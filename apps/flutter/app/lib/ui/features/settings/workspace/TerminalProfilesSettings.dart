@@ -4,14 +4,16 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 import 'package:flutter/services.dart';
 
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart';
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../common/TerminalLabels.dart';
 import '../../../common/components/M3LoadingIndicator.dart';
 import '../components/SettingsControlStyles.dart';
+import '../components/SettingsSatinControls.dart';
 import 'WorkspaceSettingsSection.dart';
 
 const _wslDistributionField = 'wslDistribution';
@@ -111,7 +113,7 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
 
   /// Explains permanent file removal and requires another default before uninstalling its filesystem.
   Future<void> _uninstall(TerminalDistributionInstance instance) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final profiles = _instanceProfiles(instance);
     final isDefault = instance.profileIds.contains(_settings?.defaultProfileId);
     final confirmed = await showDialog<bool>(
@@ -168,7 +170,7 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
 
   /// Clears resumable download files only after explaining that future downloads start again.
   Future<void> _clearCache() async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -306,7 +308,7 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
 
   /// Names a fresh instance so the same distribution can be installed more than once.
   Future<void> _download(TerminalDistribution distribution) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final form = GlobalKey<FormState>();
     var instanceName = distribution.name;
     final name = await showDialog<String>(
@@ -484,7 +486,7 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
 
   /// Deletes a non-default profile after explaining that its running sessions stay open.
   Future<void> _delete(TerminalProfile profile) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -543,18 +545,24 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
         : 'WSL · $distribution';
   }
 
-  /// Shows saved profiles with explicit default, edit, and delete actions.
+  /// Shows saved profiles with satin selection cards, header add action, and inline edit/delete.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final settings = _settings;
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         WorkspaceSettingsSection(
+          icon: Icons.terminal_rounded,
           title: l10n.terminalProfilesTitle,
           description: l10n.terminalProfilesDescription,
+          action: _SatinAddProfileButton(
+            label: l10n.terminalProfileAdd,
+            enabled: settings != null && !_busy && _support.isNotEmpty,
+            onPressed: _edit,
+          ),
           children: [
             if (_error != null) ...[
               SelectableText('$_error', style: TextStyle(color: colors.error)),
@@ -564,71 +572,39 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
               ),
             ],
             if (settings == null && _error == null)
-              const Center(child: M3LoadingIndicator()),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: M3LoadingIndicator()),
+              ),
             if (settings != null) ...[
-              RadioGroup<String>(
-                groupValue: settings.defaultProfileId,
-                onChanged: (id) => _selectDefault(settings, id),
-                child: _TerminalSettingsRows(
-                  rows: [
-                    for (final profile in settings.profiles)
-                      ListTile(
-                        contentPadding: const EdgeInsetsDirectional.only(
-                          end: 8,
-                        ),
-                        minLeadingWidth: 44,
-                        horizontalTitleGap: 0,
-                        leading: Radio<String>(
-                          value: profile.id,
-                          enabled: !_busy,
-                        ),
-                        title: Text(TerminalLabels.profileName(l10n, profile)),
-                        subtitle: Text(_profileDescription(l10n, profile)),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              style: SettingsControlStyles.entityIconButton(),
-                              tooltip: l10n.edit,
-                              onPressed: _busy ? null : () => _edit(profile),
-                              icon: const Icon(Icons.edit_outlined),
-                            ),
-                            IconButton(
-                              style: SettingsControlStyles.entityIconButton(),
-                              tooltip: l10n.delete,
-                              onPressed:
-                                  _busy ||
-                                      settings.defaultProfileId == profile.id
-                                  ? null
-                                  : () => _delete(profile),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
-                          ],
-                        ),
-                        onTap: _busy
-                            ? null
-                            : () => _selectDefault(settings, profile.id),
-                      ),
-                  ],
-                ),
+              _TerminalProfileGrid(
+                profiles: settings.profiles,
+                defaultProfileId: settings.defaultProfileId,
+                busy: _busy,
+                labelBuilder: (profile) =>
+                    TerminalLabels.profileName(l10n, profile),
+                descriptionBuilder: (profile) =>
+                    _profileDescription(l10n, profile),
+                onSelect: (profile) => _selectDefault(settings, profile.id),
+                onEdit: _edit,
+                onDelete: _delete,
+                editTooltip: l10n.edit,
+                deleteTooltip: l10n.delete,
               ),
-              if (_saving) const LinearProgressIndicator(),
-              const SizedBox(height: 10),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FilledButton.tonalIcon(
-                  style: SettingsControlStyles.sectionFilledButton(),
-                  onPressed: _busy || _support.isEmpty ? null : _edit,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: Text(l10n.terminalProfileAdd),
+              if (_saving) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: const LinearProgressIndicator(minHeight: 2.5),
                 ),
-              ),
+              ],
             ],
           ],
         ),
         if (_storage != null || _storageError != null) _storageSection(l10n),
         if (_distributions.isNotEmpty)
           WorkspaceSettingsSection(
+            icon: Icons.downloading_rounded,
             title: l10n.terminalDistributionsTitle,
             children: [
               if (_progressError != null)
@@ -656,8 +632,15 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
     final storage = _storage;
     final theme = Theme.of(context);
     return WorkspaceSettingsSection(
+      icon: Icons.inventory_2_outlined,
       title: l10n.terminalDistributionStorageTitle,
       description: l10n.terminalDistributionStorageDescription,
+      action: _SatinRefreshIconButton(
+        tooltip: l10n.settingsWorkspaceRefresh,
+        label: l10n.settingsWorkspaceRefresh,
+        enabled: !_busy && !_storageLoading,
+        onPressed: _loadStorage,
+      ),
       children: [
         if (_storageError != null)
           Padding(
@@ -668,7 +651,14 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
             ),
           ),
         if (storage != null) ...[
-          SelectableText(storage.directory, style: theme.textTheme.bodySmall),
+          SelectableText(
+            storage.directory,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
+              fontFamily: 'monospace',
+              fontSize: 11.5,
+            ),
+          ),
           const SizedBox(height: 10),
           _TerminalSettingsRows(
             rows: [
@@ -693,17 +683,11 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
         ],
         if (_storageBusy || _storageLoading) ...[
           const SizedBox(height: 8),
-          const LinearProgressIndicator(),
-        ],
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: TextButton.icon(
-            style: SettingsControlStyles.sectionTextButton(),
-            onPressed: _busy || _storageLoading ? null : _loadStorage,
-            icon: const Icon(Icons.refresh, size: 18),
-            label: Text(l10n.settingsWorkspaceRefresh),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: const LinearProgressIndicator(minHeight: 2.5),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -947,29 +931,657 @@ class _TerminalProfilesSettingsState extends State<TerminalProfilesSettings> {
   }
 }
 
-/// Groups related terminal controls inside a workspace settings section.
+/// Compact satin header action to add a new terminal profile without a heavy bottom pill.
+class _SatinAddProfileButton extends StatefulWidget {
+  const _SatinAddProfileButton({
+    required this.label,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  State<_SatinAddProfileButton> createState() => _SatinAddProfileButtonState();
+}
+
+class _SatinAddProfileButtonState extends State<_SatinAddProfileButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final satin = SettingsSatinPalette.of(theme);
+
+    return MouseRegion(
+      cursor: widget.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered) setState(() => _hovered = false);
+      },
+      child: Opacity(
+        opacity: widget.enabled ? 1.0 : 0.45,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            color: _hovered && widget.enabled
+                ? scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10)
+                : satin.trackFill.withValues(alpha: isDark ? 0.78 : 0.90),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: _hovered && widget.enabled
+                  ? scheme.primary.withValues(alpha: isDark ? 0.46 : 0.36)
+                  : satin.trackBorder.withValues(alpha: 0.72),
+              width: 0.85,
+            ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(9),
+              onTap: widget.enabled ? widget.onPressed : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add_rounded, size: 14.5, color: scheme.primary),
+                    const SizedBox(width: 5),
+                    Text(
+                      widget.label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: OperitFontWeight.medium,
+                        color: _hovered && widget.enabled
+                            ? scheme.onSurface
+                            : scheme.onSurface.withValues(alpha: 0.9),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact satin header refresh action for installed filesystem storage.
+class _SatinRefreshIconButton extends StatelessWidget {
+  const _SatinRefreshIconButton({
+    required this.tooltip,
+    required this.label,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final String label;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final satin = SettingsSatinPalette.of(theme);
+    return Tooltip(
+      message: tooltip,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.45,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: satin.trackFill.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: satin.trackBorder.withValues(alpha: 0.65),
+              width: 0.8,
+            ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(9),
+              onTap: enabled ? onPressed : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 14,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: OperitFontWeight.medium,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Arranges saved terminal profiles as a balanced 2-column Bento grid on desktop and 1-column on mobile.
+class _TerminalProfileGrid extends StatelessWidget {
+  const _TerminalProfileGrid({
+    required this.profiles,
+    required this.defaultProfileId,
+    required this.busy,
+    required this.labelBuilder,
+    required this.descriptionBuilder,
+    required this.onSelect,
+    required this.onEdit,
+    required this.onDelete,
+    required this.editTooltip,
+    required this.deleteTooltip,
+  });
+
+  final List<TerminalProfile> profiles;
+  final String defaultProfileId;
+  final bool busy;
+  final String Function(TerminalProfile profile) labelBuilder;
+  final String Function(TerminalProfile profile) descriptionBuilder;
+  final ValueChanged<TerminalProfile> onSelect;
+  final ValueChanged<TerminalProfile> onEdit;
+  final ValueChanged<TerminalProfile> onDelete;
+  final String editTooltip;
+  final String deleteTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final twoColumns = constraints.maxWidth >= 560 && profiles.length >= 2;
+        final itemWidth = twoColumns
+            ? (constraints.maxWidth - 10) / 2
+            : constraints.maxWidth;
+        return Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            for (final profile in profiles)
+              SizedBox(
+                width: itemWidth,
+                child: _TerminalProfileTile(
+                  key: ValueKey('terminal-profile-${profile.id}'),
+                  profile: profile,
+                  label: labelBuilder(profile),
+                  description: descriptionBuilder(profile),
+                  isDefault: defaultProfileId == profile.id,
+                  busy: busy,
+                  onTap: () => onSelect(profile),
+                  onEdit: () => onEdit(profile),
+                  onDelete: () => onDelete(profile),
+                  editTooltip: editTooltip,
+                  deleteTooltip: deleteTooltip,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Interactive satin tile representing one selectable terminal launch profile.
+class _TerminalProfileTile extends StatefulWidget {
+  const _TerminalProfileTile({
+    super.key,
+    required this.profile,
+    required this.label,
+    required this.description,
+    required this.isDefault,
+    required this.busy,
+    required this.onTap,
+    required this.onEdit,
+    required this.onDelete,
+    required this.editTooltip,
+    required this.deleteTooltip,
+  });
+
+  final TerminalProfile profile;
+  final String label;
+  final String description;
+  final bool isDefault;
+  final bool busy;
+  final VoidCallback onTap;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final String editTooltip;
+  final String deleteTooltip;
+
+  @override
+  State<_TerminalProfileTile> createState() => _TerminalProfileTileState();
+}
+
+class _TerminalProfileTileState extends State<_TerminalProfileTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final satin = SettingsSatinPalette.of(theme);
+    final active = widget.isDefault;
+
+    final fillColor = active
+        ? Color.alphaBlend(
+            scheme.primary.withValues(alpha: isDark ? 0.14 : 0.08),
+            satin.trackFill,
+          )
+        : _hovered && !widget.busy
+        ? Color.alphaBlend(
+            scheme.primary.withValues(alpha: isDark ? 0.05 : 0.04),
+            satin.trackFill.withValues(alpha: isDark ? 0.62 : 0.78),
+          )
+        : satin.trackFill.withValues(alpha: isDark ? 0.50 : 0.68);
+
+    final borderColor = active
+        ? scheme.primary.withValues(alpha: isDark ? 0.44 : 0.34)
+        : _hovered && !widget.busy
+        ? satin.trackBorder.withValues(alpha: 0.90)
+        : satin.trackBorder.withValues(alpha: 0.46);
+
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: active,
+      selected: active,
+      child: MouseRegion(
+        cursor: widget.busy
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        onEnter: (_) {
+          if (!_hovered) setState(() => _hovered = true);
+        },
+        onExit: (_) {
+          if (_hovered) setState(() => _hovered = false);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 190),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            color: fillColor,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: borderColor, width: active ? 1.0 : 0.8),
+            boxShadow: active
+                ? [
+                    BoxShadow(
+                      color: scheme.primary.withValues(
+                        alpha: isDark ? 0.12 : 0.06,
+                      ),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : const [],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(11),
+              onTap: widget.busy ? null : widget.onTap,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                child: Row(
+                  children: [
+                    _TerminalGlyphBadge(
+                      terminal: widget.profile.terminal,
+                      terminalType: widget.profile.terminalType,
+                      isWsl: widget.profile.options.containsKey(
+                        _wslDistributionField,
+                      ),
+                      active: active,
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  widget.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: active
+                                        ? OperitFontWeight.medium
+                                        : OperitFontWeight.medium,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              _ActiveProfileIndicator(active: active),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.description,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: active
+                                  ? scheme.primary.withValues(
+                                      alpha: isDark ? 0.88 : 0.85,
+                                    )
+                                  : scheme.onSurfaceVariant.withValues(
+                                      alpha: 0.78,
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(30, 30),
+                            fixedSize: const Size(30, 30),
+                            padding: EdgeInsets.zero,
+                            iconSize: 16,
+                            foregroundColor: scheme.onSurfaceVariant.withValues(
+                              alpha: _hovered || active ? 0.90 : 0.68,
+                            ),
+                          ),
+                          tooltip: widget.editTooltip,
+                          onPressed: widget.busy ? null : widget.onEdit,
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                        IconButton(
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(30, 30),
+                            fixedSize: const Size(30, 30),
+                            padding: EdgeInsets.zero,
+                            iconSize: 16,
+                            foregroundColor: scheme.onSurfaceVariant.withValues(
+                              alpha: _hovered ? 0.86 : 0.60,
+                            ),
+                            disabledForegroundColor: scheme.onSurfaceVariant
+                                .withValues(alpha: 0.22),
+                          ),
+                          tooltip: widget.deleteTooltip,
+                          onPressed: widget.busy || active
+                              ? null
+                              : widget.onDelete,
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Soft active status dot that animates when a profile becomes default.
+class _ActiveProfileIndicator extends StatelessWidget {
+  const _ActiveProfileIndicator({required this.active});
+
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedScale(
+      scale: active ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutBack,
+      child: AnimatedOpacity(
+        opacity: active ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 160),
+        child: Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: scheme.primary,
+            boxShadow: [
+              BoxShadow(
+                color: scheme.primary.withValues(alpha: 0.55),
+                blurRadius: 6,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Custom-drawn 34x34 shell/interpreter vector emblem for terminal profiles.
+class _TerminalGlyphBadge extends StatelessWidget {
+  const _TerminalGlyphBadge({
+    required this.terminal,
+    required this.terminalType,
+    required this.isWsl,
+    required this.active,
+  });
+
+  final String terminal;
+  final String terminalType;
+  final bool isWsl;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final fg = active
+        ? scheme.primary
+        : scheme.onSurfaceVariant.withValues(alpha: 0.82);
+
+    return AnimatedScale(
+      scale: active ? 1.0 : 0.96,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(9.5),
+          color: active
+              ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
+              : scheme.onSurface.withValues(alpha: isDark ? 0.055 : 0.05),
+        ),
+        child: CustomPaint(
+          painter: _TerminalBadgePainter(
+            terminal: terminal,
+            terminalType: terminalType,
+            isWsl: isWsl,
+            color: fg,
+            active: active,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TerminalBadgePainter extends CustomPainter {
+  const _TerminalBadgePainter({
+    required this.terminal,
+    required this.terminalType,
+    required this.isWsl,
+    required this.color,
+    required this.active,
+  });
+
+  final String terminal;
+  final String terminalType;
+  final bool isWsl;
+  final Color color;
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final framePaint = Paint()
+      ..color = color.withValues(alpha: active ? 0.45 : 0.30)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25;
+
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(size.width / 2, size.height / 2),
+        width: 19,
+        height: 15.5,
+      ),
+      const Radius.circular(3.8),
+    );
+    canvas.drawRRect(rect, framePaint);
+
+    final glyphPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.55
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (terminalType == 'powershell') {
+      // Crisp PowerShell angled chevron + cursor bar
+      final chevron = Path()
+        ..moveTo(size.width * 0.34, size.height * 0.40)
+        ..lineTo(size.width * 0.47, size.height * 0.51)
+        ..lineTo(size.width * 0.34, size.height * 0.62);
+      canvas.drawPath(chevron, glyphPaint);
+
+      canvas.drawLine(
+        Offset(size.width * 0.51, size.height * 0.61),
+        Offset(size.width * 0.66, size.height * 0.61),
+        glyphPaint,
+      );
+      return;
+    }
+
+    if (isWsl || terminal == 'proot' || terminal == 'chroot') {
+      // Nested Linux container prompt inside frame (~_)
+      final tilde = Path()
+        ..moveTo(size.width * 0.32, size.height * 0.51)
+        ..quadraticBezierTo(
+          size.width * 0.38,
+          size.height * 0.42,
+          size.width * 0.43,
+          size.height * 0.50,
+        )
+        ..quadraticBezierTo(
+          size.width * 0.48,
+          size.height * 0.58,
+          size.width * 0.54,
+          size.height * 0.49,
+        );
+      canvas.drawPath(tilde, glyphPaint);
+      canvas.drawLine(
+        Offset(size.width * 0.57, size.height * 0.60),
+        Offset(size.width * 0.68, size.height * 0.60),
+        glyphPaint,
+      );
+      return;
+    }
+
+    // Standard POSIX/Bash chevron + cursor bar (>_ )
+    final prompt = Path()
+      ..moveTo(size.width * 0.34, size.height * 0.41)
+      ..lineTo(size.width * 0.45, size.height * 0.50)
+      ..lineTo(size.width * 0.34, size.height * 0.59);
+    canvas.drawPath(prompt, glyphPaint);
+    canvas.drawLine(
+      Offset(size.width * 0.50, size.height * 0.59),
+      Offset(size.width * 0.64, size.height * 0.59),
+      glyphPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TerminalBadgePainter oldDelegate) =>
+      oldDelegate.terminal != terminal ||
+      oldDelegate.terminalType != terminalType ||
+      oldDelegate.isWsl != isWsl ||
+      oldDelegate.color != color ||
+      oldDelegate.active != active;
+}
+
+/// Groups related terminal storage/distribution rows inside a satin container.
 class _TerminalSettingsRows extends StatelessWidget {
   /// Creates a compact group of settings rows.
   const _TerminalSettingsRows({required this.rows});
 
   final List<Widget> rows;
 
-  /// Applies the settings inset surface and separators to the supplied rows.
+  /// Applies the satin inset track surface and hairline separators to the supplied rows.
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: colors.surfaceContainerHighest.withValues(alpha: 0.30),
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (final (index, row) in rows.indexed) ...[
-            if (index != 0)
-              Divider(height: 1, color: colors.surface.withValues(alpha: 0.75)),
-            row,
-          ],
-        ],
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final satin = SettingsSatinPalette.of(theme);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: satin.trackFill.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: satin.trackBorder.withValues(alpha: 0.52),
+          width: 0.8,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            children: [
+              for (final (index, row) in rows.indexed) ...[
+                if (index != 0)
+                  Divider(
+                    height: 0.8,
+                    thickness: 0.8,
+                    color: colors.outlineVariant.withValues(alpha: 0.14),
+                  ),
+                row,
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1058,7 +1670,7 @@ class _TerminalProfileDialogState extends State<_TerminalProfileDialog> {
     final profile = widget.profile;
     _initialDisplayName = profile == null
         ? ''
-        : TerminalLabels.profileName(AppLocalizations.of(context)!, profile);
+        : TerminalLabels.profileName(context.l10n, profile);
     _name.text = _initialDisplayName!;
   }
 
@@ -1122,7 +1734,7 @@ class _TerminalProfileDialogState extends State<_TerminalProfileDialog> {
     if (field == 'rootfs' &&
         _implementation.terminal == 'chroot' &&
         (text == null || text.trim().isEmpty)) {
-      return AppLocalizations.of(context)!.terminalProfileRootfsRequired;
+      return context.l10n.terminalProfileRootfsRequired;
     }
     if (field != 'arguments' || text == null || text.trim().isEmpty) {
       return null;
@@ -1138,13 +1750,13 @@ class _TerminalProfileDialogState extends State<_TerminalProfileDialog> {
     } on FormatException {
       /* Report malformed structured arguments below. */
     }
-    return AppLocalizations.of(context)!.terminalProfileArgumentsError;
+    return context.l10n.terminalProfileArgumentsError;
   }
 
   /// Builds a responsive form from the host's supported configuration fields.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final distributions =
         _implementation.fieldChoices?[_wslDistributionField] ??
         const <String>[];
@@ -1383,7 +1995,7 @@ class _TerminalProfileDialogState extends State<_TerminalProfileDialog> {
   /// Leaves platform-specific path checks to the terminal host.
   String? _validateMountPath(String? value) =>
       value == null || value.trim().isEmpty
-      ? AppLocalizations.of(context)!.terminalProfileMountPathRequired
+      ? context.l10n.terminalProfileMountPathRequired
       : null;
 }
 

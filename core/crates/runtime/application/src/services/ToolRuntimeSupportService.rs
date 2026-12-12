@@ -283,50 +283,56 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
     }
 
     /// Executes one Compose DSL WebView controller command through the attached UI owner.
-    fn composeWebViewControllerCommand(&self, payload: serde_json::Value) -> Result<serde_json::Value, String> {
-        use crate::services::RuntimeHostInteractionService::{
-            requestOwnerComposeWebViewControllerScoped, RuntimeHostInteractionComposeWebViewControllerPayload,
-        };
-        let response = requestOwnerComposeWebViewControllerScoped(&self.hostManager.ownerInteractionScope,
-            RuntimeHostInteractionComposeWebViewControllerPayload {
-                commandJson: payload.to_string(),
-            },
-            std::time::Duration::from_secs(60),
-        )?;
-        serde_json::from_str(&response.result)
-            .map_err(|error| format!("Invalid Compose controller owner response: {error}"))
+    fn composeWebViewControllerCommand(&self, payload: serde_json::Value) -> operit_tools::runtime_support::ToolRuntimeSupportFuture<'_, Result<serde_json::Value, String>> {
+        Box::pin(async move {
+            use crate::services::RuntimeHostInteractionService::{
+                requestOwnerComposeWebViewControllerScoped, RuntimeHostInteractionComposeWebViewControllerPayload,
+            };
+            let response = requestOwnerComposeWebViewControllerScoped(&self.hostManager.ownerInteractionScope,
+                RuntimeHostInteractionComposeWebViewControllerPayload {
+                    commandJson: payload.to_string(),
+                },
+                std::time::Duration::from_secs(60),
+            ).await?;
+            serde_json::from_str(&response.result)
+                .map_err(|error| format!("Invalid Compose controller owner response: {error}"))
+        })
     }
 
     /// Opens one Compose DSL file picker through the attached UI owner.
-    fn composeFilePickerCommand(&self, request: operit_host_api::ComposeDslFilePickerRequest) -> Result<serde_json::Value, String> {
-        use crate::services::RuntimeHostInteractionService::{
-            requestOwnerComposeFilePickerScoped, RuntimeHostInteractionComposeFilePickerPayload,
-        };
-        let directory = request.picker == operit_host_api::ComposeDslFilePickerMode::Directory;
-        let requestJson = serde_json::to_string(&request)
-            .map_err(|error| format!("Compose DSL file picker request encode failed: {error}"))?;
-        let response = requestOwnerComposeFilePickerScoped(&self.hostManager.ownerInteractionScope,
-            RuntimeHostInteractionComposeFilePickerPayload { requestJson },
-            std::time::Duration::from_secs(600),
-        )?;
-        let result: serde_json::Value = serde_json::from_str(&response.resultJson)
-            .map_err(|error| format!("Invalid Compose file-picker owner response: {error}"))?;
-        self.validateComposeFilePickerResult(result, directory)
+    fn composeFilePickerCommand(&self, request: operit_host_api::ComposeDslFilePickerRequest) -> operit_tools::runtime_support::ToolRuntimeSupportFuture<'_, Result<serde_json::Value, String>> {
+        Box::pin(async move {
+            use crate::services::RuntimeHostInteractionService::{
+                requestOwnerComposeFilePickerScoped, RuntimeHostInteractionComposeFilePickerPayload,
+            };
+            let directory = request.picker == operit_host_api::ComposeDslFilePickerMode::Directory;
+            let requestJson = serde_json::to_string(&request)
+                .map_err(|error| format!("Compose DSL file picker request encode failed: {error}"))?;
+            let response = requestOwnerComposeFilePickerScoped(&self.hostManager.ownerInteractionScope,
+                RuntimeHostInteractionComposeFilePickerPayload { requestJson },
+                std::time::Duration::from_secs(600),
+            ).await?;
+            let result: serde_json::Value = serde_json::from_str(&response.resultJson)
+                .map_err(|error| format!("Invalid Compose file-picker owner response: {error}"))?;
+            self.validateComposeFilePickerResult(result, directory)
+        })
     }
 
     /// Saves a Compose DSL export through the attached UI owner.
-    fn composeFileSaveCommand(&self, request: operit_host_api::ComposeDslFileSaveRequest) -> Result<serde_json::Value, String> {
-        use crate::services::RuntimeHostInteractionService::{
-            requestOwnerComposeFileSaveScoped, RuntimeHostInteractionComposeFileSavePayload,
-        };
-        let requestJson = serde_json::to_string(&request)
-            .map_err(|error| format!("Compose DSL file save request encode failed: {error}"))?;
-        let response = requestOwnerComposeFileSaveScoped(&self.hostManager.ownerInteractionScope,
-            RuntimeHostInteractionComposeFileSavePayload { requestJson },
-            std::time::Duration::from_secs(600),
-        )?;
-        serde_json::from_str(&response.resultJson)
-            .map_err(|error| format!("Invalid Compose file-save owner response: {error}"))
+    fn composeFileSaveCommand(&self, request: operit_host_api::ComposeDslFileSaveRequest) -> operit_tools::runtime_support::ToolRuntimeSupportFuture<'_, Result<serde_json::Value, String>> {
+        Box::pin(async move {
+            use crate::services::RuntimeHostInteractionService::{
+                requestOwnerComposeFileSaveScoped, RuntimeHostInteractionComposeFileSavePayload,
+            };
+            let requestJson = serde_json::to_string(&request)
+                .map_err(|error| format!("Compose DSL file save request encode failed: {error}"))?;
+            let response = requestOwnerComposeFileSaveScoped(&self.hostManager.ownerInteractionScope,
+                RuntimeHostInteractionComposeFileSavePayload { requestJson },
+                std::time::Duration::from_secs(600),
+            ).await?;
+            serde_json::from_str(&response.resultJson)
+                .map_err(|error| format!("Invalid Compose file-save owner response: {error}"))
+        })
     }
 
     fn bindDeviceToolRuntime(&self, runtime: Arc<dyn operit_tools::tools::DeviceTools::DeviceToolRuntime>) -> Result<(), String> {
@@ -414,14 +420,17 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
             .map_err(|error| error.to_string())
     }
 
+    /// Synthesizes speech with the selected provider and waits for its audio.
     fn synthesizeSpeech(&self, request: operit_plugin_sdk::js_sdk::tts::TtsSynthesizeRequest)
-        -> Result<operit_plugin_sdk::js_sdk::results::TtsSynthesizeResultData, String> {
-        let id = match request.configId {
-            Some(id) => id,
-            None => self.getCurrentTtsConfigId()?,
-        };
-        crate::services::TtsSynthesisService::TtsSynthesisService::getInstance(&self.hostManager)
-            .synthesizeAudioWithConfig(&id, &request.text)
+        -> futures_util::future::BoxFuture<'_, Result<operit_plugin_sdk::js_sdk::results::TtsSynthesizeResultData, String>> {
+        Box::pin(async move {
+            let id = match request.configId {
+                Some(id) => id,
+                None => self.getCurrentTtsConfigId()?,
+            };
+            crate::services::TtsSynthesisService::TtsSynthesisService::getInstance(&self.hostManager)
+                .synthesizeAudioWithConfig(&id, &request.text).await
+        })
     }
 
     /// Resolves the selected voice and starts configured speech with utterance-only overrides.
@@ -476,18 +485,23 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
     }
 
     /// Cancels a queued or playing utterance owned by this plugin.
-    fn cancelSpeech(&self, owner: &str, id: &str) -> Result<bool, String> {
-        TtsPlaybackService::getInstance(&self.hostManager)?.cancelConfigured(owner, id)
+    fn cancelSpeech<'a>(&'a self, owner: &'a str, id: &'a str)
+        -> futures_util::future::BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            TtsPlaybackService::getInstance(&self.hostManager)?.cancelConfigured(owner, id).await
+        })
     }
 
     fn transcribeSpeech(&self, request: operit_plugin_sdk::js_sdk::stt::SttTranscribeRequest)
-        -> Result<operit_plugin_sdk::js_sdk::results::SttTranscribeResultData, String> {
-        let service = crate::services::SttRecognitionService::SttRecognitionService::getInstance(&self.hostManager);
-        let result = match request.configId {
-            Some(id) => service.transcribeWithConfigId(id, request.audio, request.fileName, request.contentType, request.language)?,
-            None => service.transcribeCurrent(request.audio, request.fileName, request.contentType, request.language)?,
-        };
-        Ok(operit_plugin_sdk::js_sdk::results::SttTranscribeResultData { text: result.text })
+        -> futures_util::future::BoxFuture<'_, Result<operit_plugin_sdk::js_sdk::results::SttTranscribeResultData, String>> {
+        Box::pin(async move {
+            let service = crate::services::SttRecognitionService::SttRecognitionService::getInstance(&self.hostManager);
+            let result = match request.configId {
+                Some(id) => service.transcribeWithConfigId(id, request.audio, request.fileName, request.contentType, request.language).await?,
+                None => service.transcribeCurrent(request.audio, request.fileName, request.contentType, request.language).await?,
+            };
+            Ok(operit_plugin_sdk::js_sdk::results::SttTranscribeResultData { text: result.text })
+        })
     }
 
     /// Reads complete real configured speech records without consulting character preferences.
@@ -735,14 +749,14 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                 .callChatModel(RuntimeChatCallRequest {
                     functionType: FunctionType::CHAT,
                     turns: vec![
-                        PromptTurn {
+                        PromptTurn { parts: Vec::new(),
                             kind: PromptTurnKind::SYSTEM,
                             content: FunctionalPrompts::packageDescriptionSystemPrompt(true)
                                 .to_string(),
                             tool_name: None,
                             metadata: HashMap::new(),
                         },
-                        PromptTurn {
+                        PromptTurn { parts: Vec::new(),
                             kind: PromptTurnKind::USER,
                             content: FunctionalPrompts::packageDescriptionUserPrompt(
                                 pluginName,
@@ -1122,15 +1136,14 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                         message
                     })?
             };
-            let mut output = String::new();
-            response
-                .collect(&mut |chunk| {
-                    if !chunk.is_empty() && firstOutputAtMs.is_none() {
-                        firstOutputAtMs = Some(operit_host_api::TimeUtils::currentTimeMillis());
-                    }
-                    output.push_str(&chunk);
-                })
-                .await;
+            let mut state = operit_model::AiResponseStream::AiResponseState::default();
+            let mut eventError = None;
+            response.collect(&mut |event| {
+                if event.has_model_output() && firstOutputAtMs.is_none() { firstOutputAtMs = Some(operit_host_api::TimeUtils::currentTimeMillis()); }
+                if eventError.is_none() { eventError = state.apply(&event).err(); }
+            }).await;
+            if let Some(error) = eventError { return Err(error); }
+            let output = operit_model::MessagePartCodec::MessagePartCodec::assistantMarkup(state.parts());
             ensure_response_completed(response.as_ref()).map_err(|error| {
                 let message = error.to_string();
                 modelErrors.set_value(Some(message.clone()));
@@ -1271,7 +1284,7 @@ async fn runAdmittedChatTurn(
     };
     if admitted.cancelled.load(Ordering::Acquire) { return Ok(cancelledBeforeNativeTurn(admitted)); }
     let chatId = &admitted.handle.chatId;
-    let (participantId, message, attachments, replyTimestamp, continuation) = match &admitted.work {
+    let (participantId, message, attachments, replyTimestamp, continuation, hideUserMessage) = match &admitted.work {
         AdmittedChatTurnWork::Submit { input, turn } => {
             let attachments = input.attachments.iter().map(|attachment| operit_model::AttachmentInfo::AttachmentInfo {
                 vfsPath: attachment.vfsPath.as_value().cloned(),
@@ -1321,11 +1334,11 @@ async fn runAdmittedChatTurn(
                     runtime.observeStats();
                     return result;
                 }
-                ChatInitialTurn::Execute { participantId } => (participantId.clone(), text, attachments, input.replyToMessageTimestamp.as_value().copied(), None),
+                ChatInitialTurn::Execute { participantId, hideUserMessage } => (participantId.clone(), text, attachments, input.replyToMessageTimestamp.as_value().copied(), None, *hideUserMessage == Some(true)),
             }
         }
         AdmittedChatTurnWork::Continue { userMessageTimestamp, participantId, .. } =>
-            (Some(participantId.clone()), String::new(), Vec::new(), None, Some(ChatTurnContinuation { userMessageTimestamp: *userMessageTimestamp })),
+            (Some(participantId.clone()), String::new(), Vec::new(), None, Some(ChatTurnContinuation { userMessageTimestamp: *userMessageTimestamp }), false),
     };
     let submission = {
         let mut runtime = holder.lock().await;
@@ -1337,7 +1350,7 @@ async fn runAdmittedChatTurn(
             continuation, nativeExecutionId: Some(admitted.handle.executionId.clone()), outputObserver: admitted.outputObserver.clone(), deferSequenceCompletion: true,
             deferSummary: matches!(admitted.work, AdmittedChatTurnWork::Continue { .. }),
             chatInputSubmitRequestedHandled: true, chatInputSubmittedHandled: true,
-            notifyReply: Some(false), ..ChatTurnOptions::default()
+            notifyReply: Some(false), hideUserMessage, ..ChatTurnOptions::default()
         };
         core.startUserMessage(PromptFunctionType::CHAT, participantId, Some(chatId.clone()),
             message, None, None, None, attachments, reply, options, Some(admitted.lease.clone()))

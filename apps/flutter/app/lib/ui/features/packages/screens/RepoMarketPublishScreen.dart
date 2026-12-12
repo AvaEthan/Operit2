@@ -11,7 +11,7 @@ import '../../../common/components/M3LoadingIndicator.dart';
 import '../../../theme/OperitFormStyles.dart';
 import '../components/EmptyState.dart';
 import '../market/ArtifactMarketSupport.dart';
-import 'package:operit2/l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 
 class RepoMarketPublishContext {
   const RepoMarketPublishContext({
@@ -181,20 +181,27 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
     final formatVer = _formatVerController.text.trim();
     final changelog = _emptyToNull(_changelogController.text);
     final missing = <String>[
-      if (_canEditEntry && title.isEmpty) '名称',
-      if (_canEditEntry && description.isEmpty) '简介',
-      if (_canEditEntry && detail.isEmpty) '详情',
-      if (_canEditEntry && categoryId.isEmpty) '分类',
-      if (!_isContinuationMode && sourceUrl.isEmpty) 'GitHub 地址',
-      if (refName.isEmpty) '引用名称',
-      if (installConfig.isEmpty) '安装配置',
-      if (version.isEmpty) '版本号',
-      if (formatVer.isEmpty) '格式版本',
+      if (_canEditEntry && title.isEmpty) context.l10n.workspaceFileName,
+      if (_canEditEntry && description.isEmpty)
+        context.l10n.uiMCPConfigDialogsLabelText,
+      if (_canEditEntry && detail.isEmpty)
+        context.l10n.uiArtifactPublishScreenLabelText6,
+      if (_canEditEntry && categoryId.isEmpty) context.l10n.category,
+      if (!_isContinuationMode && sourceUrl.isEmpty)
+        context.l10n.uiRepoMarketPublishScreenPublish,
+      if (refName.isEmpty) context.l10n.uiRepoMarketPublishScreenPublish2,
+      if (installConfig.isEmpty) context.l10n.uiRepoMarketPublishScreenPublish3,
+      if (version.isEmpty) context.l10n.uiRepoMarketPublishScreenPublish4,
+      if (formatVer.isEmpty) context.l10n.uiRepoMarketPublishScreenPublish5,
     ];
     if (missing.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('请填写：${missing.join('、')}'),
+          content: Text(
+            context.l10n.uiRepoMarketPublishScreenContent(
+              (missing.join('、')).toString(),
+            ),
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -246,16 +253,20 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(_isContinuationMode ? '新版本已提交' : '发布已提交'),
+          title: Text(
+            _isContinuationMode
+                ? context.l10n.uiRepoMarketPublishScreenTitle
+                : context.l10n.uiRepoMarketPublishScreenTitle2,
+          ),
           content: SelectableText(
             'Entry ID: ${response.entryId}\n'
             'Version ID: ${response.versionId}\n\n'
-            '审核通过后会进入公开市场。',
+            '+expr+',
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('知道了'),
+              child: Text(context.l10n.settingsRuntimePairingRevokedConfirm),
             ),
           ],
         ),
@@ -294,8 +305,12 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
         backgroundColor: Colors.transparent,
         title: Text(
           _isContinuationMode
-              ? '发布 ${_typeLabel(widget.type)} 新版本'
-              : '发布 ${_typeLabel(widget.type)}',
+              ? context.l10n.uiRepoMarketPublishScreenTitle3(
+                  (_typeLabel(widget.type)).toString(),
+                )
+              : context.l10n.uiRepoMarketPublishScreenTitle4(
+                  (_typeLabel(widget.type)).toString(),
+                ),
         ),
       ),
       body: Builder(
@@ -306,12 +321,12 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
           if (error != null) {
             return EmptyState(
               icon: Icons.error_outline,
-              title: '加载失败',
+              title: context.l10n.pluginLoadingFailed,
               message: error,
               action: TextButton.icon(
                 onPressed: _loadManifest,
                 icon: const Icon(Icons.refresh),
-                label: const Text('刷新'),
+                label: Text(context.l10n.refresh),
               ),
             );
           }
@@ -324,8 +339,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
               TextField(
                 controller: _titleController,
                 enabled: entryFieldsEnabled,
-                decoration: const InputDecoration(
-                  labelText: '名称',
+                decoration: InputDecoration(
+                  labelText: context.l10n.workspaceFileName,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -335,8 +350,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 enabled: entryFieldsEnabled,
                 minLines: 2,
                 maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: '简介',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiMCPConfigDialogsLabelText,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -346,8 +361,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 enabled: entryFieldsEnabled,
                 minLines: 5,
                 maxLines: 12,
-                decoration: const InputDecoration(
-                  labelText: '详情',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiArtifactPublishScreenLabelText6,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -356,8 +371,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 context,
                 initialValue: _categoryId,
                 style: OperitFormStyles.dropdownTextStyle(context),
-                decoration: const InputDecoration(
-                  labelText: '分类',
+                decoration: InputDecoration(
+                  labelText: context.l10n.category,
                   border: OutlineInputBorder(),
                 ),
                 items: _categories
@@ -365,10 +380,7 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                       (category) => DropdownMenuItem<String>(
                         value: category.id,
                         child: Text(
-                          marketCategoryText(
-                            category,
-                            AppLocalizations.of(context)!,
-                          ).name,
+                          marketCategoryText(category, context.l10n).name,
                         ),
                       ),
                     )
@@ -384,15 +396,15 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 onChanged: entryFieldsEnabled
                     ? (value) => setState(() => _allowPublicUpdates = value)
                     : null,
-                title: const Text('允许所有人发布新版本'),
-                subtitle: const Text('开启后，登录用户可为该插件提交新版本。'),
+                title: Text(context.l10n.uiArtifactPublishScreenTitle7),
+                subtitle: Text(context.l10n.uiArtifactPublishScreenSubtitle),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _sourceUrlController,
                 enabled: !_publishing && !_isContinuationMode,
-                decoration: const InputDecoration(
-                  labelText: 'GitHub 地址',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiRepoMarketPublishScreenPublish,
                   hintText: 'https://github.com/owner/repo/tree/main/path',
                   border: OutlineInputBorder(),
                 ),
@@ -402,8 +414,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 context,
                 initialValue: _refType,
                 style: OperitFormStyles.dropdownTextStyle(context),
-                decoration: const InputDecoration(
-                  labelText: '引用类型',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiRepoMarketPublishScreenLabelText,
                   border: OutlineInputBorder(),
                 ),
                 items: const <DropdownMenuItem<String>>[
@@ -422,8 +434,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
               TextField(
                 controller: _refNameController,
                 enabled: versionFieldsEnabled,
-                decoration: const InputDecoration(
-                  labelText: '引用名称',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiRepoMarketPublishScreenPublish2,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -433,8 +445,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 enabled: versionFieldsEnabled,
                 minLines: 5,
                 maxLines: 12,
-                decoration: const InputDecoration(
-                  labelText: '安装配置 JSON',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiRepoMarketPublishScreenLabelText2,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -443,7 +455,9 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 controller: _versionController,
                 enabled: versionFieldsEnabled,
                 decoration: InputDecoration(
-                  labelText: _isContinuationMode ? '新版本号' : '版本号',
+                  labelText: _isContinuationMode
+                      ? context.l10n.uiRepoMarketPublishScreenLabelText3
+                      : context.l10n.uiRepoMarketPublishScreenPublish4,
                   border: const OutlineInputBorder(),
                 ),
               ),
@@ -451,8 +465,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
               TextField(
                 controller: _formatVerController,
                 enabled: versionFieldsEnabled,
-                decoration: const InputDecoration(
-                  labelText: '格式版本',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiRepoMarketPublishScreenPublish5,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -463,8 +477,8 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                 enabled: versionFieldsEnabled,
                 minLines: 2,
                 maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: '更新说明（可选）',
+                decoration: InputDecoration(
+                  labelText: context.l10n.uiRepoMarketPublishScreenLabelText4,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -479,10 +493,10 @@ class _RepoMarketPublishScreenState extends State<RepoMarketPublishScreen> {
                     : const Icon(Icons.cloud_upload_outlined),
                 label: Text(
                   _publishing
-                      ? '提交中'
+                      ? context.l10n.uiRepoMarketPublishScreenLabel
                       : _isContinuationMode
-                      ? '提交新版本'
-                      : '提交发布',
+                      ? context.l10n.uiRepoMarketPublishScreenLabel2
+                      : context.l10n.uiRepoMarketPublishScreenLabel3,
                 ),
               ),
             ],
@@ -518,8 +532,8 @@ class _PublishModeNotice extends StatelessWidget {
             Expanded(
               child: Text(
                 canEditEntry
-                    ? '你是最初发布者，本次提交可同时更新名称、简介、详情、分类和公开协作开关。'
-                    : '你将作为贡献者提交版本内容，不能修改该条目的简介、详情、分类或协作开关。',
+                    ? context.l10n.uiRepoMarketPublishScreenChild
+                    : context.l10n.uiRepoMarketPublishScreenChild2,
               ),
             ),
           ],

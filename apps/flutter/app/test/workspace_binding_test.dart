@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:operit2/core/bridge/OperitRuntimeBridge.dart';
 import 'package:operit2/core/link/CoreLinkCodec.dart';
 import 'package:operit2/core/link/CoreLinkProtocol.dart';
+import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart' as core;
 import 'package:operit2/data/preferences/UserPreferencesManager.dart';
 import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:operit2/ui/features/chat/components/workspace/WorkspaceFileBrowserContent.dart';
@@ -13,6 +14,7 @@ import 'package:operit2/ui/features/chat/components/workspace/WorkspacePathBar.d
 import 'package:operit2/ui/features/chat/viewmodel/ChatViewModel.dart';
 import 'package:operit2/ui/features/chat/viewmodel/WorkspaceFileModels.dart';
 import 'package:operit2/ui/theme/OperitTheme.dart';
+import 'package:operit2/ui/main/components/DrawerContentDialogs.dart';
 
 /// Builds a localized picker host with an explicit accessibility text scale.
 Widget _app(Widget child, {double textScale = 1}) => OperitTheme(
@@ -37,11 +39,71 @@ Widget _app(Widget child, {double textScale = 1}) => OperitTheme(
 
 /// Verifies workspace binding, selection errors, and responsive picker layout.
 void main() {
+  for (final count in [3, 20]) {
+    testWidgets(
+      'registered workspace picker fits $count choices and selects by ID',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(400, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        String? selected;
+        await tester.pumpWidget(
+          _app(
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  selected = await showDialog<String>(
+                    context: context,
+                    builder: (_) => WorkspacePickerDialog(
+                      title: '选择现有工作区',
+                      workspaces: [
+                        for (var index = 0; index < count; index++)
+                          core.Workspace(
+                            id: 'registered-$index',
+                            name: '项目 $index',
+                            createdAt: 0,
+                            updatedAt: 0,
+                            folders: [
+                              core.WorkspaceFolder(
+                                name: '项目 $index',
+                                path:
+                                    'owner://operitapp/workspaces/很长的项目目录/$index',
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  );
+                },
+                child: const Text('选择'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('选择'));
+        await tester.pumpAndSettle();
+        if (count == 3) {
+          final surface = find
+              .descendant(
+                of: find.byType(AlertDialog),
+                matching: find.byType(Material),
+              )
+              .first;
+          expect(tester.getSize(surface).height, lessThan(360));
+        } else {
+          await tester.scrollUntilVisible(find.text('项目 ${count - 1}'), 160);
+        }
+        await tester.tap(find.text('项目 ${count - 1}'));
+        await tester.pumpAndSettle();
+        expect(selected, 'registered-${count - 1}');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   /// Mounts the real picker with controlled storage and selection callbacks.
   Future<void> mountPicker(
     WidgetTester tester, {
     required Future<void> Function(String) bind,
-    Future<void> Function()? pickLocal,
     List<String>? listings,
     double textScale = 1,
   }) async {
@@ -65,7 +127,6 @@ void main() {
           },
           onOpenFile: (_) async {},
           onSelectCurrentDirectory: bind,
-          onPickLocalDirectory: pickLocal,
         ),
         textScale: textScale,
       ),
@@ -73,8 +134,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  final bindButton = find.widgetWithText(FilledButton, '选择工作区');
-  final localButton = find.widgetWithText(OutlinedButton, '选择本机文件夹');
+  final bindButton = find.widgetWithText(FilledButton, '挂载文件夹');
 
   for (final (size, textScale) in const [
     (Size(360, 622), 1.0),
@@ -98,7 +158,6 @@ void main() {
             attempts++;
             if (attempts == 1) throw StateError(message);
           },
-          pickLocal: () async {},
           textScale: textScale,
         );
         await tester.tap(bindButton);
@@ -106,10 +165,6 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(
           tester.getRect(bindButton).bottom,
-          lessThanOrEqualTo(size.height),
-        );
-        expect(
-          tester.getRect(localButton).bottom,
           lessThanOrEqualTo(size.height),
         );
         final error = find.textContaining('END_OF_BINDING_ERROR');
@@ -202,7 +257,6 @@ void main() {
     final pending = Completer<void>();
     final listings = <String>[];
     var binds = 0;
-    var localPicks = 0;
     await mountPicker(
       tester,
       listings: listings,
@@ -210,14 +264,11 @@ void main() {
         binds++;
         return pending.future;
       },
-      pickLocal: () async => localPicks++,
     );
     await tester.tap(bindButton);
     await tester.pump();
     expect(tester.widget<FilledButton>(bindButton).onPressed, isNull);
-    expect(tester.widget<OutlinedButton>(localButton).onPressed, isNull);
     await tester.tap(bindButton);
-    await tester.tap(localButton);
     await tester.tap(find.text('project'));
     await tester.pump();
     expect(
@@ -226,7 +277,6 @@ void main() {
     );
     expect(listings, <String>['/']);
     expect(binds, 1);
-    expect(localPicks, 0);
     pending.completeError(StateError('bind failed'));
     await tester.pumpAndSettle();
     expect(find.textContaining('bind failed'), findsOneWidget);
@@ -299,58 +349,6 @@ void main() {
     expect(listings, <String>['/', '/draft']);
   });
 
-  testWidgets('native folder picker failure stays visible and allows retry', (
-    tester,
-  ) async {
-    var attempts = 0;
-    await mountPicker(
-      tester,
-      bind: (_) async {},
-      pickLocal: () async {
-        attempts++;
-        if (attempts == 1) throw StateError('native bind failed');
-      },
-    );
-    await tester.tap(localButton);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('native bind failed'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.tap(localButton);
-    await tester.pumpAndSettle();
-    expect(attempts, 2);
-    expect(find.textContaining('native bind failed'), findsNothing);
-  });
-
-  testWidgets('pending native selection also blocks directory navigation', (
-    tester,
-  ) async {
-    final pending = Completer<void>();
-    var binds = 0;
-    var picks = 0;
-    await mountPicker(
-      tester,
-      bind: (_) async => binds++,
-      pickLocal: () {
-        picks++;
-        return pending.future;
-      },
-    );
-    await tester.tap(localButton);
-    await tester.pump();
-    await tester.tap(localButton);
-    await tester.tap(bindButton);
-    await tester.tap(find.text('project'));
-    await tester.pump();
-    expect(
-      tester.widget<WorkspacePathBar>(find.byType(WorkspacePathBar)).path,
-      '/',
-    );
-    expect(picks, 1);
-    expect(binds, 0);
-    pending.complete();
-    await tester.pumpAndSettle();
-  });
-
   testWidgets('completion after picker disposal does not update dead state', (
     tester,
   ) async {
@@ -378,7 +376,15 @@ class _BindingBridge extends OperitRuntimeBridge {
       throw StateError('Unexpected runtime call: ${request.methodName}');
     }
     if (failFirst && calls.length == 1) {
-      return encodeCoreLink({'Err': {'code': 'COMMAND_ERROR', 'message': 'duplicate workspace folder name: project', 'details': null, 'location': null, 'backtrace': null}});
+      return encodeCoreLink({
+        'Err': {
+          'code': 'COMMAND_ERROR',
+          'message': 'duplicate workspace folder name: project',
+          'details': null,
+          'location': null,
+          'backtrace': null,
+        },
+      });
     }
     return encodeCoreLink({'Ok': null});
   }

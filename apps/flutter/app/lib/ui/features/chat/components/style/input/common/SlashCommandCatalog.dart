@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import '../../../../../../../core/proxy/generated/CoreProxyModels.g.dart'
@@ -58,10 +59,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
   return <SlashCommandOption>[
     SlashCommandOption(
       name: 'new',
-      title: useEnglish ? 'New chat' : '新建对话',
-      description: useEnglish
-          ? 'Start a new conversation'
-          : '创建一个新的对话',
+      title: AppLocalizationContext.current.uiSlashCommandCatalogTitle,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription,
       usage: '/new',
       argumentHint: null,
       acceptsArguments: false,
@@ -70,10 +70,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'undo',
-      title: useEnglish ? 'Undo' : '撤销',
-      description: useEnglish
-          ? 'Undo the last user message'
-          : '撤销上一条消息',
+      title: AppLocalizationContext.current.workspaceUndo,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription2,
       usage: '/undo',
       argumentHint: null,
       acceptsArguments: false,
@@ -82,10 +81,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'compact',
-      title: useEnglish ? 'Compact' : '压缩上下文',
-      description: useEnglish
-          ? 'Summarize conversation to reduce context size'
-          : '总结会话以减少上下文大小',
+      title: AppLocalizationContext.current.uiSlashCommandCatalogTitle2,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription3,
       usage: '/compact',
       argumentHint: null,
       acceptsArguments: false,
@@ -94,10 +92,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'fork',
-      title: useEnglish ? 'Fork' : '创建分支',
-      description: useEnglish
-          ? 'Create a new branch from the current conversation'
-          : '从当前会话创建分支新会话',
+      title: AppLocalizationContext.current.chatCreateBranch,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription4,
       usage: '/fork',
       argumentHint: null,
       acceptsArguments: false,
@@ -106,10 +103,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'export',
-      title: useEnglish ? 'Export' : '导出会话',
-      description: useEnglish
-          ? 'Export the current conversation history to JSON'
-          : '将当前会话记录导出为 JSON',
+      title: AppLocalizationContext.current.uiSlashCommandCatalogTitle3,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription5,
       usage: '/export',
       argumentHint: null,
       acceptsArguments: false,
@@ -118,10 +114,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'terminal',
-      title: useEnglish ? 'Terminal' : '终端',
-      description: useEnglish
-          ? 'Open a workspace terminal session'
-          : '打开工作区终端',
+      title: AppLocalizationContext.current.terminal,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription6,
       usage: '/terminal',
       argumentHint: null,
       acceptsArguments: false,
@@ -130,10 +125,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'mcp',
-      title: useEnglish ? 'MCP' : 'MCP 服务',
-      description: useEnglish
-          ? 'View or disable currently enabled MCP servers'
-          : '查看或管理当前已开启的 MCP 服务器',
+      title: AppLocalizationContext.current.settingsToolsMcp,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription7,
       usage: '/mcp',
       argumentHint: null,
       acceptsArguments: false,
@@ -142,10 +136,9 @@ List<SlashCommandOption> builtinSlashCommandOptions({
     ),
     SlashCommandOption(
       name: 'model',
-      title: useEnglish ? 'Model' : '切换模型',
-      description: useEnglish
-          ? 'Select a different chat model'
-          : '选择不同的模型',
+      title: AppLocalizationContext.current.uiSlashCommandCatalogTitle4,
+      description:
+          AppLocalizationContext.current.uiSlashCommandCatalogDescription8,
       usage: '/model',
       argumentHint: null,
       acceptsArguments: false,
@@ -225,7 +218,9 @@ SlashCommandOption? findSlashCommandByName(
   return null;
 }
 
-SlashCommandOption _pluginCommandOption(core_proxy.ToolPkgCoreCommandInfo info) {
+SlashCommandOption _pluginCommandOption(
+  core_proxy.ToolPkgCoreCommandInfo info,
+) {
   final name = info.name.trim();
   final usage = info.usage.trim().isNotEmpty ? info.usage.trim() : '/$name';
   final hint = _extractArgumentHint(name: name, usage: usage, args: info.args);

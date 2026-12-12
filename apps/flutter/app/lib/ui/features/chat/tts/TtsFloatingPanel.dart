@@ -1,7 +1,7 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
-import 'package:operit2/l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 
 import 'TtsPlaybackController.dart';
 
@@ -27,8 +27,7 @@ class _TtsFloatingPanelState extends State<TtsFloatingPanel> {
           return AnimatedBuilder(
             animation: controller,
             builder: (context, _) {
-              final state = controller.state;
-              if (state.phase == TtsPlaybackPhase.idle) {
+              if (!controller.isPanelVisible) {
                 return const SizedBox.shrink();
               }
               final panelWidth = constraints.maxWidth
@@ -63,7 +62,7 @@ class _TtsFloatingPanelState extends State<TtsFloatingPanel> {
                       child: _buildPanel(
                         context,
                         controller,
-                        state,
+                        controller.state,
                         panelWidth,
                         constraints.maxHeight,
                       ),
@@ -86,7 +85,7 @@ class _TtsFloatingPanelState extends State<TtsFloatingPanel> {
     double panelWidth,
     double maxPanelHeight,
   ) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return Material(
       elevation: 10,
       borderRadius: BorderRadius.circular(8),
@@ -127,15 +126,7 @@ class _TtsFloatingPanelState extends State<TtsFloatingPanel> {
                       tooltip: l10n.close,
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(Icons.close, size: 18),
-                      onPressed: () {
-                        if (state.phase == TtsPlaybackPhase.playing ||
-                            state.phase == TtsPlaybackPhase.paused ||
-                            state.phase == TtsPlaybackPhase.preparing) {
-                          controller.stop();
-                        } else {
-                          controller.clearStopped();
-                        }
-                      },
+                      onPressed: controller.dismiss,
                     ),
                   ],
                 ),
@@ -213,7 +204,9 @@ String _statusText(TtsPlaybackState state, AppLocalizations l10n) {
   final segment = state.audioCount > 0
       ? ' · ${state.audioIndex}/${state.audioCount}'
       : '';
-  final queued = state.queueLength > 0 ? ' · ${l10n.speechQueue(state.queueLength)}' : '';
+  final queued = state.queueLength > 0
+      ? ' · ${l10n.speechQueue(state.queueLength)}'
+      : '';
   return '${_phaseText(state.phase, l10n)}$segment$queued';
 }
 

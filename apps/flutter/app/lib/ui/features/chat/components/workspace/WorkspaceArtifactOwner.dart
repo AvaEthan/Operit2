@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart';
@@ -35,5 +36,10 @@ class WorkspaceArtifactOwner {
   }
 
   /// Describes the execution location in artifact chrome.
-  String get label => '$deviceName · $platform${isLocal ? ' · 本设备' : ''}';
+  String get label =>
+      AppLocalizationContext.current.uiWorkspaceArtifactOwnerLabel(
+        (deviceName).toString(),
+        (platform).toString(),
+        (isLocal).toString(),
+      );
 }

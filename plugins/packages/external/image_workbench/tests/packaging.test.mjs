@@ -5,12 +5,12 @@ import path from 'node:path';
 import { readFile, access } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import { buildPackage } from '../scripts/build.mjs';
-import { readSdkScript } from '../../../../../tools/runtime/compose_scripts.mjs';
+import { readSdkScript } from '../../../../tools/compose_scripts.mjs';
 import { composeStreamFixture } from '../../../../../tools/tests/support/compose_stream_fixture.mjs';
 
 /** Loads the installed archive with the same module ownership tags used by the production SDK. */
 function installed(files, registrationOnly) {
-  const context = vm.createContext({ console, Tools: { SoftwareSettings: { readEnvironmentVariable: async () => ({ exists: false, value: null }) } },
+  const context = vm.createContext({ getLang: () => 'zh-CN', console, Tools: { SoftwareSettings: { readEnvironmentVariable: async () => ({ exists: false, value: null }) } },
     __operitCurrentCallId: 'workbench-registration', __operitGetCallState: () => ({ params: { toolPkgId: 'com.operit.image_workbench', __operit_toolpkg_api_version: '2.0.0' } }) });
   context.__operitExpose = (name, value) => { context[name] = value; };
   vm.runInContext(readSdkScript('ToolPkgApiRuntimeScript.rs'), context);

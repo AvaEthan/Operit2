@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
@@ -90,9 +91,9 @@ class _OfficialExtensionsScreenState extends State<OfficialExtensionsScreen>
                   padding: padding.copyWith(bottom: 0),
                   sliver: SliverToBoxAdapter(
                     child: StoreSectionHeader(
-                      title: '官方扩展',
+                      title: context.l10n.uiMarketPaneTitle,
                       count: _candidates.length,
-                      subtitle: '随 Operit2 一起提供，不联网也能安装',
+                      subtitle: context.l10n.uiMarketPaneSubtitle,
                     ),
                   ),
                 ),
@@ -111,19 +112,21 @@ class _OfficialExtensionsScreenState extends State<OfficialExtensionsScreen>
                       child: StoreNoticeCard(
                         icon: Icons.error_outline_rounded,
                         tone: StoreNoticeTone.error,
-                        title: '官方扩展暂时无法加载',
+                        title: context.l10n.uiOfficialExtensionsScreenTitle,
                         message: _controller.error,
                         action: TextButton(
                           onPressed: _controller.refresh,
-                          child: const Text('重试'),
+                          child: Text(context.l10n.retry),
                         ),
                       ),
                     ),
                   )
                 else if (_candidates.isEmpty)
-                  const SliverFillRemaining(
+                  SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(child: Text('暂无可安装的官方扩展')),
+                    child: Center(
+                      child: Text(context.l10n.uiOfficialExtensionsScreenChild),
+                    ),
                   )
                 else
                   SliverPadding(

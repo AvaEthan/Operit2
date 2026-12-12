@@ -32,23 +32,23 @@ void main() {
         final snapshot = _presetSnapshot(preset);
         final scheme = operitColorScheme(brightness, snapshot);
         final expected = ColorScheme.fromSeed(
-          seedColor: Color(preset.primaryColor ?? 0xFF3B82F6),
-          brightness: brightness,
-          dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+            seedColor: Color(preset.primaryColor ?? 0xFF3B82F6),
+            brightness: brightness,
+            dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
         );
         expect(themeColorPresetForSnapshot(snapshot)?.id, preset.id);
-        for (final (actual, reference) in [
-          (scheme.primary, expected.primary),
-          (scheme.onPrimary, expected.onPrimary),
-          (scheme.primaryContainer, expected.primaryContainer),
-          (scheme.onPrimaryContainer, expected.onPrimaryContainer),
-          (scheme.secondary, expected.secondary),
-          (scheme.onSecondary, expected.onSecondary),
-          (scheme.secondaryContainer, expected.secondaryContainer),
-          (scheme.onSecondaryContainer, expected.onSecondaryContainer),
-          (scheme.tertiaryContainer, expected.tertiaryContainer),
-        ]) {
-          expect(actual, reference);
+          for (final (actual, reference) in [
+            (scheme.primary, expected.primary),
+            (scheme.onPrimary, expected.onPrimary),
+            (scheme.primaryContainer, expected.primaryContainer),
+            (scheme.onPrimaryContainer, expected.onPrimaryContainer),
+            (scheme.secondary, expected.secondary),
+            (scheme.onSecondary, expected.onSecondary),
+            (scheme.secondaryContainer, expected.secondaryContainer),
+            (scheme.onSecondaryContainer, expected.onSecondaryContainer),
+            (scheme.tertiaryContainer, expected.tertiaryContainer),
+          ]) {
+            expect(actual, reference);
         }
         expect(scheme.primary, isNot(scheme.primaryContainer));
         expect(scheme.secondary, isNot(scheme.secondaryContainer));

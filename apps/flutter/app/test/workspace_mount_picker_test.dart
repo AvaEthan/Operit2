@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:operit_folder_access/operit_folder_access.dart';
 import 'package:operit2/data/preferences/UserPreferencesManager.dart';
 import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:operit2/ui/features/chat/components/workspace/WorkspaceOverviewModels.dart';
@@ -10,52 +9,56 @@ import 'package:operit2/ui/features/chat/components/workspace/WorkspaceTabConten
 import 'package:operit2/ui/features/chat/components/workspace/WorkspaceTabModels.dart';
 import 'package:operit2/ui/theme/OperitTheme.dart';
 
-/// Verifies the real workspace tab uses mount selection instead of URI-to-path conversion.
+/// Verifies direct storage selection stays separate from system folder authorization.
 void main() {
-  final original = OperitFolderAccessPlatform.instance;
-  tearDown(() => OperitFolderAccessPlatform.instance = original);
+  testWidgets(
+    'storage selection mounts its current directory without a system picker',
+    (tester) async {
+      final bindings = <String>[];
+      await _mountWorkspacePicker(tester, bindings);
+      expect(find.text('选择本机文件夹'), findsNothing);
+      expect(find.text('选择工作区'), findsNothing);
+      await tester.tap(find.text('挂载文件夹'));
+      await tester.pumpAndSettle();
+      expect(bindings, ['/']);
+    },
+  );
 
-  testWidgets('workspace tab binds the opaque document source unchanged', (
+  testWidgets('only the synced folder tab shows the storage notice', (
     tester,
   ) async {
-    const source = FolderMountSource(
-      backend: 'android_documents',
-      root:
-          'content://com.ai.assistance.operit.documents.ubuntu/tree/project%2Ftest',
-      namespace: '/virtual/android/documents',
-      name: '测试项目',
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(340, 600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const synced = WorkspaceMountedFolder(
+      name: 'notes',
+      path: '/operitapp/workspaces/notes',
+      relativePath: 'notes',
     );
-    final picker = _WorkspaceMountPicker(source);
-    OperitFolderAccessPlatform.instance = picker;
-    final bindings = <String>[];
-    await _mountWorkspacePicker(tester, bindings);
-    await tester.tap(find.text('选择本机文件夹'));
-    await tester.pumpAndSettle();
-    expect(picker.calls, 1);
-    expect(bindings, [source.encode()]);
+    const external = WorkspaceMountedFolder(
+      name: 'default',
+      path: 'desktop:/mnt/d/default',
+      relativePath: 'default',
+    );
+    final notice = find.text('此文件夹为同步目录，适合放入少量文档以及附件。对于大文件以及项目工程，请放在挂载文件夹内。');
+    await _mountWorkspacePicker(tester, [], openedFolder: synced);
+    expect(notice, findsOneWidget);
+    expect(find.text('挂载文件夹'), findsNothing);
     expect(tester.takeException(), isNull);
-  });
 
-  testWidgets('cancelled mount selection never invokes workspace binding', (
-    tester,
-  ) async {
-    final picker = _WorkspaceMountPicker(null);
-    OperitFolderAccessPlatform.instance = picker;
-    final bindings = <String>[];
-    await _mountWorkspacePicker(tester, bindings);
-    await tester.tap(find.text('选择本机文件夹'));
-    await tester.pumpAndSettle();
-    expect(picker.calls, 1);
-    expect(bindings, isEmpty);
+    await _mountWorkspacePicker(tester, [], openedFolder: external);
+    expect(notice, findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
 
-/// Mounts the production workspace picker tab with inert unrelated capabilities.
+/// Mounts the production workspace picker or folder tab with inert services.
 Future<void> _mountWorkspacePicker(
   WidgetTester tester,
-  List<String> bindings,
-) async {
+  List<String> bindings, {
+  WorkspaceMountedFolder? openedFolder,
+}) async {
   final sessions = ValueNotifier<int>(0);
   addTearDown(sessions.dispose);
   await tester.pumpWidget(
@@ -71,13 +74,25 @@ Future<void> _mountWorkspacePicker(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: WorkspaceTabContent(
-            tab: const WorkspaceTab(
-              kind: WorkspaceTabKind.workspacePicker,
-              title: '工作区',
+            tab: WorkspaceTab(
+              kind: openedFolder == null
+                  ? WorkspaceTabKind.workspacePicker
+                  : WorkspaceTabKind.files,
+              title: openedFolder?.name ?? '工作区',
               icon: Icons.folder_outlined,
+              filePath: openedFolder?.relativePath,
             ),
-            workspacePath: null,
-            workspaceUsage: WorkspaceOverviewUsage.empty,
+            workspacePath: openedFolder?.path,
+            workspaceUsage: openedFolder == null
+                ? WorkspaceOverviewUsage.empty
+                : WorkspaceOverviewUsage(
+                    workspaceName: '测试工作区',
+                    conversationCount: 0,
+                    contributions: const WorkspaceContributionsReady([]),
+                    mountedFolders: [openedFolder],
+                    mountedFoldersLoading: false,
+                    mountedFoldersError: null,
+                  ),
             terminalSessionCountListenable: sessions,
             browserSessionCountListenable: sessions,
             onListWorkspaceFiles: (_) async => const [],
@@ -88,7 +103,7 @@ Future<void> _mountWorkspacePicker(
             onOpenWorkspaceFile: (_) async {},
             onOpenFile: (_) async {},
             onOpenFolder: (_) {},
-            onAddFolder: () {},
+            onAddFolder: (_) {},
             filesListingRevision: 0,
             onOpenTerminal: () {},
             onOpenTerminalSessions: () {},
@@ -106,32 +121,4 @@ Future<void> _mountWorkspacePicker(
     ),
   );
   await tester.pumpAndSettle();
-}
-
-/// Rejects physical-path picking so accidental use of the old API fails the test.
-class _WorkspaceMountPicker extends OperitFolderAccessPlatform {
-  /// Supplies the authorized selection or an explicit user cancellation.
-  _WorkspaceMountPicker(this.source);
-
-  final FolderMountSource? source;
-  int calls = 0;
-
-  /// Returns the host-authorized source without inspecting its opaque URI.
-  @override
-  Future<FolderMountSource?> pickWorkspaceDirectory({
-    String? initialDirectory,
-  }) async {
-    calls++;
-    return source;
-  }
-
-  /// Rejects use of physical-path selection for a workspace mount.
-  @override
-  Future<String?> pickDirectory({String? initialDirectory}) =>
-      throw StateError('Workspace selection must use the mount-source API');
-
-  /// Rejects unrelated multi-directory selection in workspace tests.
-  @override
-  Future<List<String>> pickDirectories({String? initialDirectory}) =>
-      throw StateError('Workspace selection must use the mount-source API');
 }

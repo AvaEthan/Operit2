@@ -103,6 +103,23 @@ fn catalog_requests_preserve_text_and_provider_fields() {
     }
 }
 
+/// Preserves form structure and encodes placeholder values exactly once.
+#[test]
+fn form_requests_preserve_text_and_voice() {
+    let config = catalog_config("HTTP_TTS");
+    let text = "你好 A&B+100%=\n";
+    let body = replacePlaceholders(
+        "text={text}&voice={voice}",
+        &placeholders(&config, text),
+        placeholderModeFromContentType("application/x-www-form-urlencoded; charset=UTF-8"),
+    )
+    .unwrap();
+    let fields: BTreeMap<_, _> = url::form_urlencoded::parse(body.as_bytes()).collect();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields["text"], text);
+    assert_eq!(fields["voice"], config.voice);
+}
+
 /// Renders DeepSeek's model-free request using each bundled voice and escaped text.
 #[test]
 fn deepseek_request_uses_voice_without_model_or_speed() {
@@ -160,8 +177,8 @@ fn catalog_requests_use_provider_authentication() {
 }
 
 /// Decodes provider JSON responses into exactly the audio bytes returned by the API.
-#[test]
-fn catalog_base64_audio_responses_use_shared_pipeline() {
+#[tokio::test]
+async fn catalog_base64_audio_responses_use_shared_pipeline() {
     let bytes = b"ID3\x04\x00\x01audio-fixture";
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     for (provider, response, invalid) in [
@@ -181,7 +198,7 @@ fn catalog_base64_audio_responses_use_shared_pipeline() {
             bytes: serde_json::to_vec(&response).unwrap(),
             contentType: Some("application/json".to_string()),
         };
-        let audio = resolvePipelineAudio(payload, &config.responsePipeline).unwrap();
+        let audio = resolvePipelineAudio(payload, &config.responsePipeline).await.unwrap();
         assert_eq!(audio.bytes, bytes, "{provider}");
         for malformed in [serde_json::json!({}), invalid] {
             assert!(
@@ -191,7 +208,7 @@ fn catalog_base64_audio_responses_use_shared_pipeline() {
                         contentType: Some("application/json".to_string()),
                     },
                     &config.responsePipeline
-                )
+                ).await
                 .is_err(),
                 "{provider}"
             );
@@ -200,8 +217,8 @@ fn catalog_base64_audio_responses_use_shared_pipeline() {
 }
 
 /// Preserves binary speech responses without requiring provider-specific processing.
-#[test]
-fn catalog_binary_audio_responses_preserve_bytes() {
+#[tokio::test]
+async fn catalog_binary_audio_responses_preserve_bytes() {
     for provider in [
         "CARTESIA_TTS",
         "HUME_TTS",
@@ -218,7 +235,7 @@ fn catalog_binary_audio_responses_preserve_bytes() {
                 contentType: Some("audio/mpeg".to_string()),
             },
             &config.responsePipeline,
-        )
+        ).await
         .unwrap();
         assert_eq!(audio.bytes, b"ID3binary-audio", "{provider}");
         assert_eq!(

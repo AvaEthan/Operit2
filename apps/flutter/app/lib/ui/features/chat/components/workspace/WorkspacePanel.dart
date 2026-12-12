@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:operit_folder_access/operit_folder_access.dart';
 import 'package:operit_ui/operit_ui.dart' show ThemeSurfaceRegion;
 import 'package:operit2/core/browser/BrowserSessions.dart';
 import 'package:operit2/core/bridge/ProxyCoreRuntimeBridge.dart';
@@ -23,8 +24,9 @@ import '../../../../common/contributions/EmbeddedPluginSurfaceHost.dart';
 import '../../../../common/contributions/PluginWorkspacePresentation.dart';
 import '../../../../main/layout/SidebarDockController.dart';
 import '../../../../main/navigation/ToolPkgCatalogChangeBus.dart';
+import '../../../../main/components/DrawerContentDialogs.dart';
 
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../theme/OperitTheme.dart';
 import 'WorkspacePanelSurface.dart';
 import 'file_preview/WorkspaceTextDocument.dart';
@@ -39,6 +41,7 @@ import 'WorkspaceDeviceSessionPicker.dart';
 import 'device/WorkspaceDeviceSurfacePicker.dart';
 import 'WorkspaceSession.dart';
 import 'WorkspaceUnbindDialog.dart';
+import 'WorkspaceCreateDialog.dart';
 import 'WorkspaceTabStrip.dart';
 import 'WorkspaceTopBarButton.dart';
 import 'browser/WorkspaceBrowserViewStore.dart';
@@ -64,8 +67,6 @@ class WorkspacePanel extends StatefulWidget {
     required this.onReadWorkspaceFileBytes,
     required this.onWriteWorkspaceFileBytes,
     required this.onOpenWorkspaceFile,
-    required this.onCreateWorkspace,
-    required this.onBindWorkspace,
     required this.onUnbindWorkspace,
     this.onFileQuote,
     this.onCloseWorkspace,
@@ -88,8 +89,6 @@ class WorkspacePanel extends StatefulWidget {
   final Future<void> Function(String path, Uint8List bytes)
   onWriteWorkspaceFileBytes;
   final Future<void> Function(String path) onOpenWorkspaceFile;
-  final Future<void> Function(String name) onCreateWorkspace;
-  final Future<void> Function(String workspace) onBindWorkspace;
   final Future<void> Function() onUnbindWorkspace;
   final void Function(String fileName, String text)? onFileQuote;
   final VoidCallback? onCloseWorkspace;
@@ -732,11 +731,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
   }) {
     if (_session.dirtyPluginFiles.contains(tab)) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLocalizations.of(context)!.workspacePluginUnsavedChanges,
-          ),
-        ),
+        SnackBar(content: Text(context.l10n.workspacePluginUnsavedChanges)),
       );
       return;
     }
@@ -914,6 +909,12 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
           useEnglish: useEnglish,
         ),
         chats: scope.chats,
+        contextKey: (
+          widget.currentChatId,
+          widget.workspacePath,
+          scope.chats.firstOrNull?.workspaceId,
+          useEnglish,
+        ),
       ),
     );
   }
@@ -1086,7 +1087,9 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     );
     final title = tabState.title.trim().isNotEmpty
         ? tabState.title.trim()
-        : (tabState.siteHost.isNotEmpty ? tabState.siteHost : '浏览器');
+        : (tabState.siteHost.isNotEmpty
+              ? tabState.siteHost
+              : context.l10n.browser);
     final tab = WorkspaceTab(
       kind: WorkspaceTabKind.browser,
       owner: owner,
@@ -1198,7 +1201,9 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
         stackTrace: stackTrace,
       );
       if (mounted) {
-        AppToastController.instance.show('打开浏览器失败: $error');
+        AppToastController.instance.show(
+          context.l10n.uiWorkspacePanelOpenBrowserTabAsync((error).toString()),
+        );
       }
     }
   }
@@ -1243,7 +1248,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
           WorkspaceTab(
             kind: WorkspaceTabKind.deviceSurface,
             title: chosen.surface.windowId == null
-                ? '主屏幕'
+                ? context.l10n.uiWorkspaceDeviceSurfaceContentSelectAction
                 : chosen.surface.title,
             icon: Icons.desktop_windows,
             owner: chosen.owner,
@@ -1255,7 +1260,9 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       });
     } catch (error) {
       if (mounted) {
-        AppToastController.instance.show('打开设备界面失败: $error');
+        AppToastController.instance.show(
+          context.l10n.uiWorkspacePanelOpenDeviceSurface((error).toString()),
+        );
       }
     }
   }
@@ -1378,7 +1385,8 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       onOpenWorkspaceFile: widget.onOpenWorkspaceFile,
       onOpenFile: _openFileTab,
       onOpenFolder: _openMountedFolder,
-      onAddFolder: _openWorkspaceBindingPickerTab,
+      onUnmountFolder: _showUnmountFolderDialog,
+      onAddFolder: _addWorkspaceFolder,
       filesListingRevision: _filesListingRevision,
       terminalSessionsListenable: _terminalSessionsNotifier,
       onOpenTerminal: _createAndOpenTerminalSession,
@@ -1421,7 +1429,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       onOpenWorkspaceCreator: _showCreateWorkspaceDialog,
       onBindWorkspace: _bindWorkspaceFolder,
       onUnbindWorkspace: _showUnbindWorkspaceDialog,
-      onChooseExistingWorkspace: _openWorkspaceBindingPickerTab,
+      onChooseExistingWorkspace: _chooseExistingWorkspace,
       splitMarkdownContent: (content) =>
           widget.chatCore.splitMarkdownContent(content: content),
     );
@@ -1523,10 +1531,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     final sessionsClient = WorkspaceTerminalSessions(
       targetNodeId: executionOwner.nodeId,
     );
-    final name = TerminalLabels.runtimeName(
-      AppLocalizations.of(context)!,
-      terminal,
-    );
+    final name = TerminalLabels.runtimeName(context.l10n, terminal);
     await launchWorkspaceTerminal(
       context: context,
       terminal: terminal.terminal,
@@ -1560,7 +1565,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     return showDialog<core_proxy.RuntimeTerminalTypeInfo>(
       context: context,
       builder: (context) {
-        final l10n = AppLocalizations.of(context)!;
+        final l10n = context.l10n;
         return WorkspaceArtifactPicker(
           title: l10n.terminalProfileSelect,
           closeLabel: l10n.cancel,
@@ -1597,16 +1602,24 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     final directory =
         widget.fileDirectory?.trim() ?? widget.workspacePath?.trim();
     if (directory == null || directory.isEmpty) {
-      throw StateError('当前对话的文件目录尚未就绪');
+      throw StateError(
+        context.l10n.uiWorkspacePanelManualTerminalWorkingDirectory,
+      );
     }
     return directory;
   }
 
+  int _manualTerminalSequence = 0;
+
+  /// Numbers sessions independently of their displayed language or authored names.
   String _nextManualTerminalSessionName() {
-    final manualCount = _terminalSessionEntries
-        .where((session) => session.sessionName.trim().startsWith('手动终端'))
-        .length;
-    return '手动终端 ${manualCount + 1}';
+    if (_manualTerminalSequence < _terminalSessionEntries.length) {
+      _manualTerminalSequence = _terminalSessionEntries.length;
+    }
+    _manualTerminalSequence++;
+    return context.l10n.uiWorkspacePanelNextManualTerminalSessionName(
+      (_manualTerminalSequence).toString(),
+    );
   }
 
   /// Opens all online devices' terminal sessions.
@@ -1731,7 +1744,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
                 ? sessionState.title.trim()
                 : (sessionState.siteHost.isNotEmpty
                       ? sessionState.siteHost
-                      : '浏览器');
+                      : context.l10n.browser);
             if (tab.title != newTitle || tab.url != sessionState.url) {
               tabs[i] = WorkspaceTab(
                 kind: tab.kind,
@@ -1837,10 +1850,15 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
 
   /// Shows the workspace creation dialog without opening a setup tab.
   void _showCreateWorkspaceDialog() {
+    final chatId = widget.currentChatId;
     showDialog<void>(
       context: context,
-      builder: (context) =>
-          _CreateWorkspaceDialog(onCreateWorkspace: _createWorkspace),
+      builder: (context) => WorkspaceCreateDialog(
+        onCreateWorkspace: (name) {
+          if (widget.currentChatId != chatId) throw StateError('当前对话已切换');
+          return _createWorkspace(name);
+        },
+      ),
     );
   }
 
@@ -1864,9 +1882,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
             if (!mounted ||
                 widget.currentChatId != chatId ||
                 widget.workspacePath != workspacePath) {
-              throw StateError(
-                AppLocalizations.of(context)!.workspaceUnbindChanged,
-              );
+              throw StateError(context.l10n.workspaceUnbindChanged);
             }
             await onUnbindWorkspace();
           },
@@ -1875,6 +1891,62 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     } finally {
       _workspaceUnbindDialogOpen = false;
     }
+  }
+
+  /// Confirms removing a folder and closes views that depend on its workspace paths.
+  Future<void> _showUnmountFolderDialog(WorkspaceMountedFolder folder) async {
+    final chatId = widget.currentChatId;
+    if (chatId == null) return;
+    final workspacePath = widget.workspacePath;
+    final session = _session;
+    final path = folder.relativePath;
+    bool affected(WorkspaceTab tab) {
+      final file = tab.filePath;
+      return file == path || file?.startsWith('$path/') == true;
+    }
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => WorkspaceUnbindDialog(
+        folderName: folder.name,
+        onUnbindWorkspace: () async {
+          final l10n = context.l10n;
+          if (!mounted ||
+              widget.currentChatId != chatId ||
+              widget.workspacePath != workspacePath ||
+              !identical(_session, session)) {
+            throw StateError(l10n.workspaceUnbindChanged);
+          }
+          if ([...session.tabs, ...session.secondaryTabs]
+              .where(affected)
+              .any(
+                (tab) =>
+                    session.dirtyPluginFiles.contains(tab) ||
+                    tab.textDocument?.isDirty == true ||
+                    tab.textDocument?.isSaving == true,
+              )) {
+            throw StateError(l10n.workspacePluginUnsavedChanges);
+          }
+          await widget.chatCore.unmountChatWorkspaceFolder(
+            chatId: chatId,
+            folderName: folder.name,
+            folderPath: folder.path,
+          );
+          if (!mounted ||
+              !identical(_session, session) ||
+              widget.currentChatId != chatId) {
+            return;
+          }
+          setState(() {
+            _removeWorkspaceFileTabs(affected);
+            _fileClipboard.value = null;
+            _filesListingRevision++;
+          });
+          await _refreshWorkspaceOverviewMountedFolders();
+        },
+      ),
+    );
   }
 
   /// Keeps open documents on their new path and removes previews of deleted files.
@@ -1890,16 +1962,14 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
         (tab.filePath == path || tab.filePath?.startsWith('$path/') == true);
     if (operation != WorkspaceFileOperation.copy &&
         _session.dirtyPluginFiles.any(affected)) {
-      throw StateError(
-        AppLocalizations.of(context)!.workspacePluginUnsavedChanges,
-      );
+      throw StateError(context.l10n.workspacePluginUnsavedChanges);
     }
     if (operation != WorkspaceFileOperation.copy &&
         [
           ..._session.tabs,
           ..._session.secondaryTabs,
         ].any((tab) => affected(tab) && tab.textDocument?.isSaving == true)) {
-      throw StateError(AppLocalizations.of(context)!.workspaceFileSaving);
+      throw StateError(context.l10n.workspaceFileSaving);
     }
     await widget.onMutateWorkspaceFile!(operation, path, destination);
     if (!mounted ||
@@ -1924,29 +1994,38 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     }
     if (!mounted || widget.currentChatId != chatId) return;
     setState(() {
+      if (operation == WorkspaceFileOperation.delete) {
+        _removeWorkspaceFileTabs(affected);
+        return;
+      }
       for (var pane = 0; pane < 2; pane++) {
         final tabs = _tabsForPane(pane);
         for (var index = tabs.length - 1; index >= 0; index--) {
           final tab = tabs[index];
           if (!affected(tab)) continue;
-          if (operation == WorkspaceFileOperation.delete) {
-            final selected = _selectedIndexForPane(pane);
-            tabs.removeAt(index);
-            if (selected >= index) _setSelectedIndexForPane(pane, selected - 1);
-          } else {
-            final suffix = tab.filePath!.substring(path.length);
-            final newPath = '$destination$suffix';
-            tabs[index] = tab.withFileLocation(
-              newPath,
-              destinationEntry == null
-                  ? null
-                  : '${destinationEntry.path}$suffix',
-            );
-          }
+          final suffix = tab.filePath!.substring(path.length);
+          tabs[index] = tab.withFileLocation(
+            '$destination$suffix',
+            destinationEntry == null ? null : '${destinationEntry.path}$suffix',
+          );
         }
       }
       _collapseEmptyPane();
     });
+  }
+
+  /// Removes matching tabs from both panes and keeps selection within bounds.
+  void _removeWorkspaceFileTabs(bool Function(WorkspaceTab) affected) {
+    for (var pane = 0; pane < 2; pane++) {
+      final tabs = _tabsForPane(pane);
+      for (var index = tabs.length - 1; index >= 0; index--) {
+        if (!affected(tabs[index])) continue;
+        final selected = _selectedIndexForPane(pane);
+        tabs.removeAt(index);
+        if (selected >= index) _setSelectedIndexForPane(pane, selected - 1);
+      }
+    }
+    _collapseEmptyPane();
   }
 
   /// Opens the file tree for one mounted workspace folder.
@@ -1970,7 +2049,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
 
   /// Opens the workspace folder picker for binding or mounting.
   void _openWorkspaceBindingPickerTab() {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     _openSingletonTab(
       WorkspaceTab(
         kind: WorkspaceTabKind.workspacePicker,
@@ -1980,33 +2059,115 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     );
   }
 
+  /// Separates system-authorized mounts, direct storage selection and internal creation.
+  Future<void> _addWorkspaceFolder(WorkspaceFolderAction action) async {
+    switch (action) {
+      case WorkspaceFolderAction.external:
+        final chatId = widget.currentChatId;
+        try {
+          final source = await OperitFolderAccess.pickWorkspaceDirectory();
+          if (mounted && widget.currentChatId == chatId && source != null) {
+            await _bindWorkspaceFolder(source.encode());
+          }
+        } catch (error) {
+          if (mounted) AppToastController.instance.show(error.toString());
+        }
+      case WorkspaceFolderAction.storage:
+        _openWorkspaceBindingPickerTab();
+      case WorkspaceFolderAction.internal:
+        await _createMissingInternalFolder();
+    }
+  }
+
+  /// Binds an application-registered workspace by identity without mounting a folder.
+  Future<void> _chooseExistingWorkspace() async {
+    final chatId = widget.currentChatId;
+    if (chatId == null) return;
+    try {
+      final workspaces = await _coreClients.application
+          .workspaceService()
+          .listWorkspaces();
+      if (!mounted || widget.currentChatId != chatId) return;
+      final id = await showDialog<String>(
+        context: context,
+        builder: (_) =>
+            WorkspacePickerDialog(workspaces: workspaces, title: '选择现有工作区'),
+      );
+      if (!mounted || widget.currentChatId != chatId || id == null) return;
+      await widget.chatCore.moveChatToWorkspace(
+        chatId: chatId,
+        workspaceId: id,
+      );
+    } catch (error) {
+      if (mounted) AppToastController.instance.show(error.toString());
+    }
+  }
+
   /// Binds or mounts the selected folder, then shows the workspace file tree.
   Future<void> _bindWorkspaceFolder(String workspace) async {
-    await widget.onBindWorkspace(workspace);
-    if (!mounted) {
-      return;
-    }
-    if (widget.hasBoundWorkspace) {
-      unawaited(_refreshWorkspaceOverviewMountedFolders());
-    }
-    setState(() {
-      _filesListingRevision += 1;
-    });
-    _replacePickerTabWithFilesTab();
+    final chatId = widget.currentChatId;
+    if (chatId == null) throw StateError('No current chat');
+    await widget.chatCore.bindChatToWorkspace(
+      chatId: chatId,
+      workspace: workspace,
+    );
+    _refreshWorkspaceFolders(chatId);
   }
 
   /// Creates a named workspace and switches the workspace panel back to files.
   Future<void> _createWorkspace(String name) async {
-    await widget.onCreateWorkspace(name);
-    if (!mounted) {
+    final chatId = widget.currentChatId;
+    if (chatId == null) throw StateError('No current chat');
+    await widget.chatCore.createAndBindWorkspace(chatId: chatId, name: name);
+    _refreshWorkspaceFolders(chatId);
+  }
+
+  /// Completes the registered workspace's missing storage scope without accepting another name.
+  Future<void> _createMissingInternalFolder() async {
+    final chatId = widget.currentChatId;
+    if (chatId == null) return;
+    try {
+      final missing = await widget.chatCore.missingInternalWorkspaceFolders(
+        chatId: chatId,
+      );
+      if (!mounted || widget.currentChatId != chatId) return;
+      if (missing.isEmpty) {
+        AppToastController.instance.show('共享工作区和非共享工作区均已存在');
+        return;
+      }
+      final shared = await showDialog<bool>(
+        context: context,
+        builder: (_) => SimpleDialog(
+          title: const Text('创建内部工作区'),
+          children: [
+            for (final shared in missing)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(context).pop(shared),
+                child: Text(shared ? '共享工作区' : '非共享工作区'),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || widget.currentChatId != chatId || shared == null) return;
+      await widget.chatCore.createAndMountWorkspaceFolder(
+        chatId: chatId,
+        shared: shared,
+      );
+      _refreshWorkspaceFolders(chatId);
+    } catch (error) {
+      if (mounted) AppToastController.instance.show(error.toString());
+    }
+  }
+
+  /// Refreshes folder views only while their originating conversation is still selected.
+  void _refreshWorkspaceFolders(String chatId) {
+    if (!mounted || widget.currentChatId != chatId) {
       return;
     }
     if (widget.hasBoundWorkspace) {
       unawaited(_refreshWorkspaceOverviewMountedFolders());
     }
-    setState(() {
-      _filesListingRevision += 1;
-    });
+    setState(() => _filesListingRevision += 1);
     _replacePickerTabWithFilesTab();
   }
 
@@ -2143,18 +2304,6 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
         );
       }
     }
-    if (tab.kind == WorkspaceTabKind.terminal) {
-      final sessionId = tab.terminalSessionId;
-      if (sessionId != null && sessionId.trim().isNotEmpty) {
-        unawaited(_closeManualTerminalSession(sessionId, owner: tab.owner));
-      }
-    }
-    if (tab.kind == WorkspaceTabKind.browser) {
-      final sessionId = tab.browserSessionId;
-      if (sessionId != null && sessionId.trim().isNotEmpty) {
-        WorkspaceBrowserViewStore.forOwner(tab.owner).closeSession(sessionId);
-      }
-    }
     if (tab.kind == WorkspaceTabKind.webVisit) {
       final request = tab.webVisitRequest;
       if (request != null) {
@@ -2232,7 +2381,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     final path = tab.filePath;
     if (path == null) return;
     final chatId = widget.currentChatId;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     try {
       final openers = await _fileOpeners(tab.absolutePath ?? path, path);
       if (!mounted ||
@@ -2321,7 +2470,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
   }
 
   Future<bool> _confirmDiscardPluginFile() async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
@@ -2388,121 +2537,6 @@ class _WorkspacePaneDivider extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Displays the workspace creation form and owns its text controller.
-class _CreateWorkspaceDialog extends StatefulWidget {
-  const _CreateWorkspaceDialog({required this.onCreateWorkspace});
-
-  final Future<void> Function(String name) onCreateWorkspace;
-
-  /// Creates the state that owns the workspace creation form.
-  @override
-  State<_CreateWorkspaceDialog> createState() => _CreateWorkspaceDialogState();
-}
-
-/// Manages the workspace creation form lifecycle.
-class _CreateWorkspaceDialogState extends State<_CreateWorkspaceDialog> {
-  final TextEditingController _nameController = TextEditingController();
-  bool _dialogBusy = false;
-  String? _dialogError;
-
-  /// Submits the workspace name and closes the dialog after creation.
-  Future<void> _submitCreateWorkspace() async {
-    if (_dialogBusy) {
-      return;
-    }
-    final l10n = AppLocalizations.of(context)!;
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
-      setState(() {
-        _dialogError = l10n.workspaceNameHint;
-      });
-      return;
-    }
-    setState(() {
-      _dialogBusy = true;
-      _dialogError = null;
-    });
-    try {
-      await widget.onCreateWorkspace(name);
-      if (mounted) {
-        Navigator.of(context).pop();
-      }
-    } catch (error, stackTrace) {
-      debugPrint('Workspace creation failed: $error\n$stackTrace');
-      if (mounted) {
-        setState(() {
-          _dialogError = error.toString();
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _dialogBusy = false;
-        });
-      }
-    }
-  }
-
-  /// Releases the controller owned by the dialog state.
-  /// Releases subscriptions and invalidates every asynchronous overview request.
-  @override
-  void dispose() {
-    _nameController.dispose();
-    super.dispose();
-  }
-
-  /// Builds the workspace creation form.
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return AlertDialog(
-      title: Text(l10n.workspaceCreateTitle),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              TextField(
-                controller: _nameController,
-                autofocus: true,
-                enabled: !_dialogBusy,
-                decoration: InputDecoration(
-                  labelText: l10n.workspaceNameLabel,
-                  hintText: l10n.workspaceNameHint,
-                ),
-              ),
-              if (_dialogError != null) ...<Widget>[
-                const SizedBox(height: 10),
-                Text(
-                  _dialogError!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-              const SizedBox(height: 14),
-            ],
-          ),
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: _dialogBusy ? null : () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          onPressed: _dialogBusy
-              ? null
-              : () {
-                  unawaited(_submitCreateWorkspace());
-                },
-          child: Text(l10n.bind),
-        ),
-      ],
     );
   }
 }

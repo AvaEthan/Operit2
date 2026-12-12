@@ -41,87 +41,88 @@ impl ServiceDiscoveryHost for DiscoveryFixture {
     fn subscribe(&self, _: &str, _: DiscoveryCallback) -> HostResult<Box<dyn DiscoverySubscription>> { panic!("Unexpected subscribe") }
 }
 struct BluetoothFixture(bool);
+#[operit_host_api::async_trait]
 impl BluetoothHost for BluetoothFixture {
     /// Returns classic listening capability independently of BLE support.
     fn supportsClassicListening(&self) -> bool { self.0 }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn requestBluetoothPermission(&self) -> HostResult<String> { panic!("Capability inspection performed Bluetooth I/O") }
+    async fn requestBluetoothPermission(&self) -> HostResult<String> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothState(&self) -> HostResult<BluetoothStateData> { panic!("Capability inspection performed Bluetooth I/O") }
+    async fn bluetoothState(&self) -> HostResult<BluetoothStateData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn requestEnableBluetooth(&self) -> HostResult<String> { panic!("Capability inspection performed Bluetooth I/O") }
+    async fn requestEnableBluetooth(&self) -> HostResult<String> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn listBluetoothBondedDevices(&self) -> HostResult<BluetoothBondedDevicesData> { panic!("Capability inspection performed Bluetooth I/O") }
+    async fn listBluetoothBondedDevices(&self) -> HostResult<BluetoothBondedDevicesData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn scanBluetoothDevices(
+    async fn scanBluetoothDevices(
         &self,
         request: BluetoothScanRequest,
     ) -> HostResult<BluetoothScanResultData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothConnect(
+    async fn bluetoothConnect(
         &self,
         request: BluetoothClassicConnectRequest,
     ) -> HostResult<BluetoothSessionData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothListen(
+    async fn bluetoothListen(
         &self,
         request: BluetoothClassicListenRequest,
     ) -> HostResult<BluetoothSessionData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothAccept(
+    async fn bluetoothAccept(
         &self,
         request: BluetoothClassicAcceptRequest,
     ) -> HostResult<BluetoothSessionData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothSend(
+    async fn bluetoothSend(
         &self,
         sessionId: &str,
         payload: BluetoothPayload,
     ) -> HostResult<BluetoothTransferData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothRead(&self, request: BluetoothReadRequest) -> HostResult<BluetoothReadData> { panic!("Capability inspection performed Bluetooth I/O") }
+    async fn bluetoothRead(&self, request: BluetoothReadRequest) -> HostResult<BluetoothReadData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothSendAndRead(
+    async fn bluetoothSendAndRead(
         &self,
         sessionId: &str,
         payload: BluetoothPayload,
         read: BluetoothReadRequest,
     ) -> HostResult<BluetoothReadData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothClose(&self, sessionId: &str) -> HostResult<String> { panic!("Capability inspection performed Bluetooth I/O") }
+    async fn bluetoothClose(&self, sessionId: &str) -> HostResult<String> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleConnect(
+    async fn bluetoothBleConnect(
         &self,
         request: BluetoothBleConnectRequest,
     ) -> HostResult<BluetoothSessionData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleDiscoverServices(
+    async fn bluetoothBleDiscoverServices(
         &self,
         sessionId: &str,
         timeoutMs: i64,
     ) -> HostResult<BluetoothBleServicesData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleReadCharacteristic(
+    async fn bluetoothBleReadCharacteristic(
         &self,
         address: BluetoothBleCharacteristicAddress,
     ) -> HostResult<BluetoothReadData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleWriteCharacteristic(
+    async fn bluetoothBleWriteCharacteristic(
         &self,
         request: BluetoothBleWriteRequest,
     ) -> HostResult<BluetoothTransferData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleWriteAndReadCharacteristic(
+    async fn bluetoothBleWriteAndReadCharacteristic(
         &self,
         request: BluetoothBleWriteAndReadRequest,
     ) -> HostResult<BluetoothReadData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleSubscribeCharacteristic(
+    async fn bluetoothBleSubscribeCharacteristic(
         &self,
         request: BluetoothBleSubscribeRequest,
     ) -> HostResult<BluetoothTransferData> { panic!("Capability inspection performed Bluetooth I/O") }
     /// Rejects I/O because capability queries must not invoke Bluetooth operations.
-    fn bluetoothBleReadNotifications(
+    async fn bluetoothBleReadNotifications(
         &self,
         sessionId: &str,
         limit: i64,
@@ -199,4 +200,33 @@ async fn unsupported_websocket_does_not_acquire_http_resources() {
     let result = HostPeerLink::default().listen(host, PeerEndpoint { nodeId: "fixture".into(), address: "127.0.0.1:0".into() }, PeerTransport::WebSocket).await;
     assert!(matches!(result, Err(message) if message == "Host does not support WebSocket peer listeners"));
     assert_eq!(server.binds.load(Ordering::SeqCst), 0);
+}
+
+/// Product composition restricts carriers even when the Host has more providers.
+#[tokio::test]
+async fn stream_link_exposes_only_tcp_and_serial_without_acquiring_other_hosts() {
+    let http = Arc::new(HttpFixture { upgrades: true, binds: AtomicUsize::new(0) });
+    let host = Arc::new(HostManager {
+        httpServerHost: Some(http.clone()),
+        tcpHost: Some(Arc::new(TcpFixture)),
+        serialPortHost: Some(Arc::new(SerialFixture)),
+        bluetoothHost: Some(Arc::new(BluetoothFixture(true))),
+        serviceDiscoveryHost: Some(Arc::new(DiscoveryFixture(true))),
+        ..HostManager::default()
+    });
+    let link = StreamHostPeerLink::withMaxMessageBytes(2048).unwrap();
+    assert!(link.supportsTransport(PeerTransport::Tcp));
+    assert!(link.supportsTransport(PeerTransport::Serial));
+    let capabilities = link.listenerCapabilities(&host);
+    assert_eq!(capabilities.transports, vec![PeerTransport::Tcp, PeerTransport::Serial]);
+    assert!(capabilities.discoveryAdvertisement);
+    let endpoint = PeerEndpoint { nodeId: "local".into(), address: "unused".into() };
+    for transport in [PeerTransport::Http, PeerTransport::WebSocket, PeerTransport::Bluetooth, PeerTransport::Relay] {
+        assert!(!link.supportsTransport(transport));
+        assert!(link.connect(host.clone(), endpoint.clone(), endpoint.clone(), transport).await.is_err());
+        assert!(link.listen(host.clone(), endpoint.clone(), transport).await.is_err());
+    }
+    assert_eq!(http.binds.load(Ordering::SeqCst), 0);
+    assert!(StreamHostPeerLink::withMaxMessageBytes(0).is_err());
+    assert!(StreamHostPeerLink::withMaxMessageBytes(u32::MAX as usize).is_err());
 }

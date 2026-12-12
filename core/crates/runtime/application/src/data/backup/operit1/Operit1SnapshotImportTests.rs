@@ -31,6 +31,70 @@ fn snapshotImportManager(root: &std::path::Path) -> (Operit1SnapshotImportManage
     (Operit1SnapshotImportManager::new(paths, host.clone(), host.clone(), host.clone()), host)
 }
 
+/// Confirms that a legacy character import selects characters and suspends the coding workspace.
+#[test]
+fn imported_characters_select_the_character_plugin_environment() {
+    let root = std::env::temp_dir().join(format!("operit1-plugin-state-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (_manager, host) = snapshotImportManager(&root);
+    crate::data::preferences::BuiltinPluginPreferences::enableImportedCharacters(host.clone()).unwrap();
+    let records = operit_store::ExtensionStore::ExtensionStore::new(host.clone()).records("package").unwrap();
+    for (id, expectedEnabled) in [
+        ("com.operit.character_cards", true),
+        ("com.operit.coding_suite", false),
+    ] {
+        let settings = &records.iter().find(|record| record.id == id).unwrap().settings;
+        let enabled: Vec<String> = serde_json::from_value(settings["enabledNames"].clone()).unwrap();
+        let disabled: Vec<String> = serde_json::from_value(settings["disabledNames"].clone()).unwrap();
+        assert_eq!(enabled.iter().any(|name| name == id), expectedEnabled, "{id}");
+        assert_eq!(disabled.iter().any(|name| name == id), !expectedEnabled, "{id}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Seeds new users with coding enabled while preserving installations that already have package settings.
+#[test]
+fn first_plugin_start_selects_coding_only_after_onboarding() {
+    use operit_store::PreferencesDataStore::{stringPreferencesKey, PreferencesDataStore};
+    for (completed, existingSettings, expectedRecords) in [(false, false, false), (true, false, true), (true, true, true)] {
+        let root = std::env::temp_dir().join(format!("new-user-plugin-state-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (_manager, host) = snapshotImportManager(&root);
+        if completed {
+            let onboarding = crate::data::preferences::OnboardingPreferences::OnboardingPreferences::store(host.clone());
+            onboarding.edit(|preferences| {
+                preferences.set(&stringPreferencesKey("ai_setup_guide_seen"), true);
+            }).unwrap();
+        }
+        if existingSettings {
+            crate::data::preferences::BuiltinPluginPreferences::enableImportedCharacters(host.clone()).unwrap();
+        }
+        crate::data::preferences::BuiltinPluginPreferences::initialize(host.clone()).unwrap();
+        let records = operit_store::ExtensionStore::ExtensionStore::new(host.clone()).records("package").unwrap();
+        assert_eq!(
+            records.iter().any(|record| record.id == "com.operit.character_cards"),
+            expectedRecords,
+            "completed={completed}, existingSettings={existingSettings}",
+        );
+        if completed && !existingSettings {
+            let coding = records.iter().find(|record| record.id == "com.operit.coding_suite").unwrap();
+            let enabled: Vec<String> = serde_json::from_value(coding.settings["enabledNames"].clone()).unwrap();
+            assert!(enabled.iter().any(|name| name == "com.operit.coding_suite"));
+            let characters = records.iter().find(|record| record.id == "com.operit.character_cards").unwrap();
+            let disabled: Vec<String> = serde_json::from_value(characters.settings["disabledNames"].clone()).unwrap();
+            assert!(disabled.iter().any(|name| name == "com.operit.character_cards"));
+        } else if existingSettings {
+            let characters = records.iter().find(|record| record.id == "com.operit.character_cards").unwrap();
+            let enabled: Vec<String> = serde_json::from_value(characters.settings["enabledNames"].clone()).unwrap();
+            assert!(enabled.iter().any(|name| name == "com.operit.character_cards"));
+            let coding = records.iter().find(|record| record.id == "com.operit.coding_suite").unwrap();
+            let disabled: Vec<String> = serde_json::from_value(coding.settings["disabledNames"].clone()).unwrap();
+            assert!(disabled.iter().any(|name| name == "com.operit.coding_suite"));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 /// Runs a supplied snapshot through the full importer and retains isolated output for plugin diagnostics.
 #[test]
 #[ignore]
@@ -48,8 +112,8 @@ fn diagnose_external_operit1_snapshot() {
     let saved = themes.create("Existing target theme".to_string(), initial).unwrap();
     themes.apply(saved.id).unwrap();
     let preview = manager.inspectSnapshotSource(fixture.clone()).expect("snapshot inspection");
-    let imported = manager.importSnapshotSource(fixture).expect("full snapshot import");
-    assert_eq!(preview.modelConfig.chatModelId.as_deref(), Some(imported.modelConfig.modelId.as_str()));
+    let imported = manager.importSnapshotSource(fixture, ["model_config", "speech", "preferences", "files", "characters", "chats", "statistics"].map(str::to_string).to_vec()).expect("full snapshot import");
+    assert_eq!(preview.modelConfig.chatModelId.as_deref(), Some(imported.modelConfig.as_ref().unwrap().modelId.as_str()));
     themes.watch().first().expect("imported appearance and saved theme selection must be consistent");
     let providers = ModelConfigManager::withStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost()).getProviderProfiles().unwrap();
     for config in &expected.configs {
@@ -77,7 +141,7 @@ fn diagnose_external_operit1_snapshot() {
     for candidate in writer.list("candidates").unwrap() {
         assert_eq!(candidate["value"]["record"]["producerNodeId"], node, "Imported memory tasks must belong to the importing CoreNode");
     }
-    eprintln!("Full import chats={} messages={} memories={} links={} usage={} bindings={} models={} chatModel={}", imported.importedChats, imported.importedMessages, imported.importedMemories, imported.importedMemoryLinks, imported.importedTokenUsageRecords, writer.list("chat_bindings").unwrap().len(), imported.modelConfig.importedModelCount, imported.modelConfig.modelId);
+    eprintln!("Full import chats={} messages={} memories={} links={} usage={} bindings={} models={} chatModel={}", imported.importedChats, imported.importedMessages, imported.importedMemories, imported.importedMemoryLinks, imported.importedTokenUsageRecords, writer.list("chat_bindings").unwrap().len(), imported.modelConfig.as_ref().unwrap().importedModelCount, imported.modelConfig.as_ref().unwrap().modelId);
     eprintln!("Diagnostic storage: {}", root.display());
 }
 
@@ -297,7 +361,7 @@ fn memory_space_import_preserves_fixed_bindings_without_registry_metadata() {
     let mut connection = TestSqliteConnection::open(&fixture.databasePath);
     let bridge = prepareOperit1RoomImport(&mut connection).unwrap();
     let archive = buildChatArchiveFromOperit1Database(bridge, &mut connection,
-        &SnapshotFileImportPlan::new(), &mut |_| {}).unwrap();
+        &SnapshotFileImportPlan::new(), &mut |_| {}, &mut Vec::new()).unwrap();
     assert!(buildOperit1PluginMemoryRecords(host.as_ref(), "runtime/orphan.mdb",
         parsed.archive.entries[&entry].uncompressedSize, "shared:orphan", &SnapshotFileImportPlan::new(),
         &archive, "test-node").is_err());
@@ -370,7 +434,7 @@ fn full_model_import_preserves_all_providers_and_function_bindings() {
     parsed.archive.datastorePreferences.get_mut(ENTRY_FUNCTIONAL_CONFIGS).unwrap().insert(
         KEY_FUNCTION_CONFIG_MAPPING.to_string(), Operit1PreferenceValue::String(Value::Object(mapping).to_string()),
     );
-    let result = manager.importAllModelConfigsFromParsed(&parsed).unwrap();
+    let result = manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap();
     assert_eq!(result.importedModelCount, 3);
     assert_eq!(result.modelId, "second");
     let providers = ModelConfigManager::withStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost()).getProviderProfiles().unwrap();
@@ -416,7 +480,7 @@ fn full_model_import_renames_duplicate_provider_names_without_changing_bindings(
     cards.insert("character_card_card-1_chat_model_binding_mode".to_string(), Operit1PreferenceValue::String("FIXED_CONFIG".to_string()));
     cards.insert("character_card_card-1_chat_model_config_id".to_string(), Operit1PreferenceValue::String("vision".to_string()));
 
-    let result = manager.importAllModelConfigsFromParsed(&parsed).unwrap();
+    let result = manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap();
     assert_eq!(result.providerName, "Same name1");
     assert_eq!(result.modelId, "chat-model");
     assert_eq!(result.importedModelCount, 2);
@@ -434,7 +498,7 @@ fn full_model_import_renames_duplicate_provider_names_without_changing_bindings(
     let card = &buildOperit2CharacterCards(&parsed, &SnapshotFileImportPlan::new()).unwrap()[0];
     assert_eq!(card.chatProviderId.as_deref(), Some("vision"));
     assert_eq!(card.chatModelId.as_deref(), Some("vision-model"));
-    assert_eq!(manager.importAllModelConfigsFromParsed(&parsed).unwrap().providerName, "Same name1");
+    assert_eq!(manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap().providerName, "Same name1");
 }
 
 /// Migrates stale source indices with Kotlin's selection semantics across preview, functions and cards.
@@ -457,7 +521,7 @@ fn model_index_migration_matches_kotlin_for_all_binding_paths() {
         (2, 2, "x-deepseek-v4.1-flash"),
     ] {
         let mapping = serde_json::json!({"modelIndex":requestedIndex});
-        parsed.chatMapping = decodeFunctionMapping(mapping.clone()).unwrap();
+        parsed.chatMapping = Some(decodeFunctionMapping(mapping.clone()).unwrap());
         let mut mappings = serde_json::Map::new();
         for function in ["CHAT", "SUMMARY", "TITLE_GENERATION", "MEMORY", "TRANSLATION", "GREP", "ROLE_RESPONSE_PLANNER", "IMAGE_RECOGNITION", "AUDIO_RECOGNITION", "VIDEO_RECOGNITION"] {
             mappings.insert(function.to_string(), mapping.clone());
@@ -472,9 +536,9 @@ fn model_index_migration_matches_kotlin_for_all_binding_paths() {
         assert_eq!(preview.configs[0].selectedModelId.as_deref(), Some(expectedModel));
         assert_eq!(preview.configs[0].selectedModelIndex, Some(expectedIndex));
         assert_eq!(preview.configs[1].selectedModelId, None);
-        assert_eq!(parsed.chatMapping.modelIndex, requestedIndex, "Inspection must not rewrite source metadata");
+        assert_eq!(parsed.chatMapping.as_ref().unwrap().modelIndex, requestedIndex, "Inspection must not rewrite source metadata");
 
-        let result = manager.importAllModelConfigsFromParsed(&parsed).unwrap();
+        let result = manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap();
         assert_eq!(result.modelId, expectedModel);
         assert_eq!(result.importedModelCount, 4);
         let bindings = FunctionalConfigManager::withStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost()).functionModelBindingFlow().unwrap().first().unwrap();
@@ -510,7 +574,7 @@ fn model_binding_import_uses_first_configured_model_for_missing_and_empty_config
         {"id":"a-later","name":"Later configured","modelName":"later-first,later-second"}
     ])).unwrap();
     let missing = "f815b541-8014-48c8-bd4c-0d135f98426a";
-    parsed.chatMapping = decodeFunctionMapping(serde_json::json!({"configId":missing,"modelIndex":1})).unwrap();
+    parsed.chatMapping = Some(decodeFunctionMapping(serde_json::json!({"configId":missing,"modelIndex":1})).unwrap());
     parsed.archive.datastorePreferences.get_mut(ENTRY_FUNCTIONAL_CONFIGS).unwrap().insert(
         KEY_FUNCTION_CONFIG_MAPPING.to_string(), Operit1PreferenceValue::String(serde_json::json!({
             "CHAT":{"configId":missing,"modelIndex":1},
@@ -527,8 +591,8 @@ fn model_binding_import_uses_first_configured_model_for_missing_and_empty_config
     assert_eq!(preview.chatModelIndex, Some(0));
     assert_eq!(preview.configs[1].selectedModelIndex, Some(0));
     assert_eq!(parsed.selectedChatConfig().unwrap().configId, "z-first");
-    assert_eq!(parsed.chatMapping.configId, missing, "Resolution must not rewrite source metadata");
-    let result = manager.importAllModelConfigsFromParsed(&parsed).unwrap();
+    assert_eq!(parsed.chatMapping.as_ref().unwrap().configId, missing, "Resolution must not rewrite source metadata");
+    let result = manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap();
     assert_eq!(result.providerId, "z-first");
     assert_eq!(result.modelId, "first-model");
     assert_eq!(result.importedModelCount, 4);
@@ -572,11 +636,11 @@ fn model_binding_import_rejects_snapshots_without_any_models() {
     cards.insert("character_card_card-1_chat_model_binding_mode".to_string(), Operit1PreferenceValue::String("FIXED_CONFIG".to_string()));
     cards.insert("character_card_card-1_chat_model_config_id".to_string(), Operit1PreferenceValue::String("test-model".to_string()));
     parsed.configs[0].modelName = " , , ".to_string();
-    assert!(manager.importAllModelConfigsFromParsed(&parsed).unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
+    assert!(manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
     assert!(buildOperit2CharacterCards(&parsed, &SnapshotFileImportPlan::new()).unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
     parsed.configs.clear();
-    assert!(parsed.modelConfigPreview().unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
-    assert!(manager.importAllModelConfigsFromParsed(&parsed).unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
+    assert!(parsed.modelConfigPreview().unwrap().chatModelId.is_none());
+    assert!(manager.importAllModelConfigsFromParsed(&parsed, &mut Vec::new()).unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
     assert!(buildOperit2CharacterCards(&parsed, &SnapshotFileImportPlan::new()).unwrap_err().starts_with("Operit1 快照中没有配置任何模型"));
 }
 
@@ -591,7 +655,7 @@ fn verifySourceProjection(version: i32, expectedPinned: bool) {
     let bridge = prepareOperit1RoomImport(&mut connection).unwrap();
     let mut messageCount = 0;
     let archive = buildChatArchiveFromOperit1Database(bridge, &mut connection,
-        &SnapshotFileImportPlan::new(), &mut |_| messageCount += 1).unwrap();
+        &SnapshotFileImportPlan::new(), &mut |_| messageCount += 1, &mut Vec::new()).unwrap();
     assert_eq!(archive.archiveType, ARCHIVE_TYPE);
     assert_eq!(archive.formatVersion, CURRENT_FORMAT_VERSION);
     let sourceVersion = connection.query("PRAGMA user_version", Vec::new()).unwrap();
@@ -686,8 +750,7 @@ fn importChatsWithWorkspacePaths(
         bridge,
         &mut connection,
         &SnapshotFileImportPlan::new(),
-        &mut |_| parsed += 1,
-    )?;
+        &mut |_| parsed += 1, &mut Vec::new())?;
     assert_eq!(parsed, paths.len());
     Ok(archive)
 }
@@ -750,9 +813,9 @@ fn legacy_workspace_aliases_share_real_workspace_ids() {
     }
 }
 
-/// Rejects malformed non-root bindings with source chat context instead of dropping their errors.
+/// Skips a malformed workspace binding while preserving the next healthy chat.
 #[test]
-fn invalid_legacy_workspace_paths_remain_import_errors() {
+fn invalid_legacy_workspace_paths_do_not_block_other_chats() {
     for version in [10, 20, 21] {
         for path in [
             ".",
@@ -761,11 +824,9 @@ fn invalid_legacy_workspace_paths_remain_import_errors() {
             "/tmp/../project",
             "file://server/project",
         ] {
-            let error = importChatsWithWorkspacePaths(version, &[Some(path)]).unwrap_err();
-            assert!(
-                error.starts_with("Operit1 chat workspace-chat-0 workspace:"),
-                "{error}"
-            );
+            let archive = importChatsWithWorkspacePaths(version, &[Some(path), Some("/operitapp/workspaces/valid")]).unwrap();
+            assert_eq!(archive.chats.len(), 1);
+            assert_eq!(archive.chats[0].id, "workspace-chat-1");
         }
     }
 }
@@ -1139,7 +1200,7 @@ fn custom_model_parameters_reject_mismatched_scalar_values() {
     }
 }
 
-/// Runs the actual preference importer and reads signed ARGB colors through the current theme schema.
+/// Imports legacy font bounds and skips unsupported appearance while retaining other preferences.
 #[test]
 fn user_preference_import_completes_theme_migrations_after_native_values() {
     use crate::data::preferences::ThemePreferenceSnapshot::readThemePreferenceSnapshot;
@@ -1148,7 +1209,7 @@ fn user_preference_import_completes_theme_migrations_after_native_values() {
 
     let root = std::env::temp_dir().join(format!("operit1-theme-import-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
-    {
+    for (font, expected) in [(Operit1PreferenceValue::Float(0.8), f64::from(0.8f32)), (Operit1PreferenceValue::Float(1.5), 1.5), (Operit1PreferenceValue::Float(9.0), 1.0), (Operit1PreferenceValue::String("broken".into()), 1.0)] {
         let paths = RuntimeStorePaths::default();
         let host = Arc::new(NativeRuntimeStorageHost::new(
             root.join("runtime"), root.join("workspaces"),
@@ -1172,9 +1233,11 @@ fn user_preference_import_completes_theme_migrations_after_native_values() {
                 ("background_image_opacity".to_string(), Operit1PreferenceValue::Float(0.5)),
                 ("app_language".to_string(), Operit1PreferenceValue::String("zh-CN".to_string())),
                 ("use_custom_colors".to_string(), Operit1PreferenceValue::Boolean(true)),
+                ("font_scale".to_string(), font),
+                ("avatar_shape".to_string(), Operit1PreferenceValue::String("unsupported".into())),
             ]),
         );
-        assert_eq!(manager.importDataStorePreferences(&parsed, &SnapshotFileImportPlan::new()).unwrap(), (1, 7));
+        assert_eq!(manager.importDataStorePreferences(&parsed, &SnapshotFileImportPlan::new(), &mut Vec::new()).unwrap(), (1, 9));
         assert_eq!(themes.watch().first().unwrap().activeThemeConfigId, None);
         assert_eq!(themes.get(saved.id.clone()).unwrap(), saved);
         let preferences = UserPreferencesManager::store(host).data().unwrap();
@@ -1184,8 +1247,13 @@ fn user_preference_import_completes_theme_migrations_after_native_values() {
         assert_eq!(snapshot["customSecondaryColor"], serde_json::json!(u32::MAX));
         assert_eq!(snapshot["themeMode"], "dark");
         assert_eq!(snapshot["backgroundImageOpacity"], serde_json::json!(0.5));
+        assert_eq!(snapshot["fontScale"].as_f64(), Some(expected));
+        assert_eq!(snapshot["avatarShape"], initial["avatarShape"]);
         assert_eq!(snapshot["useCustomColors"], true);
         assert_eq!(preferences.getTyped::<String>(&stringPreferencesKey("app_language")).unwrap().as_deref(), Some("zh-CN"));
+        parsed.archive.datastorePreferences.get_mut(ENTRY_USER_PREFERENCES).unwrap().insert("font_type".into(), Operit1PreferenceValue::String("device".into()));
+        manager.importDataStorePreferences(&parsed, &SnapshotFileImportPlan::new(), &mut Vec::new()).unwrap();
+        themes.watch().first().expect("unsupported device font metadata must not corrupt imported appearance");
     }
     assert_eq!(root.parent().unwrap(), std::env::temp_dir());
     std::fs::remove_dir_all(&root).unwrap();
@@ -1421,8 +1489,7 @@ fn archive_binding_migration_cleans_unresolved_references_without_replacing_them
                 bridge,
                 &mut connection,
                 &SnapshotFileImportPlan::new(),
-                &mut |_| {},
-            )
+                &mut |_| {}, &mut Vec::new())
             .unwrap();
             archive.chats[0]
                 .pluginExtensions
@@ -1479,4 +1546,57 @@ fn operit1_message_authors_are_adopted_without_scanning_existing_core_history() 
         adoptOperit1MessageIdentity(&mut extensions, name, &available).unwrap();
         assert!(extensions.is_empty());
     }
+}
+
+/// Replaces one ZIP entry with a damaged payload while preserving all independent sections.
+fn snapshotWithDamagedEntry(entry: &str, bytes: &[u8]) -> Arc<SnapshotFixture> {
+    let fixture = completeSnapshotFixture(21);
+    let mut original = zip::ZipArchive::new(Cursor::new(&fixture.bytes)).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..original.len() {
+        let mut file = original.by_index(index).unwrap();
+        writer.start_file(file.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        if file.name() == entry { writer.write_all(bytes).unwrap(); }
+        else { std::io::copy(&mut file, &mut writer).unwrap(); }
+    }
+    let databasePath = std::env::temp_dir().join(format!("operit1-damaged-{}.db", Uuid::new_v4()));
+    std::fs::write(&databasePath, []).unwrap();
+    Arc::new(SnapshotFixture { bytes: writer.finish().unwrap().into_inner(), databasePath })
+}
+
+/// A broken model protobuf must not prevent preview or importing only historical chats.
+#[test]
+fn damaged_models_do_not_block_selected_chats() {
+    let root = std::env::temp_dir().join(format!("operit1-partial-models-{}", Uuid::new_v4()));
+    let (manager, _) = snapshotImportManager(&root);
+    let fixture = snapshotWithDamagedEntry(ENTRY_MODEL_CONFIGS, &[0xff]);
+    let preview = manager.inspectSnapshotSource(fixture.clone()).unwrap();
+    assert_eq!(preview.chatCount, 1);
+    assert!(preview.modelConfig.configs.is_empty());
+    assert!(preview.issues.iter().any(|issue| issue.starts_with(ENTRY_MODEL_CONFIGS)));
+    let result = manager.importSnapshotSource(fixture, vec!["chats".into()]).unwrap();
+    assert_eq!(result.completedSections, vec!["chats"]);
+    assert_eq!(result.importedChats, 1);
+    assert_eq!(result.importedMessages, 1);
+    assert!(result.modelConfig.is_none());
+    assert_eq!(result.importedFiles, 0);
+    assert_eq!(result.importedMemories, 0);
+}
+
+/// A selected section failure must be reported while later selected sections still persist.
+#[test]
+fn invalid_speech_does_not_block_files_or_chats() {
+    let root = std::env::temp_dir().join(format!("operit1-partial-speech-{}", Uuid::new_v4()));
+    let (manager, _) = snapshotImportManager(&root);
+    let speech = datastoreFixture(&[("tts_service_type", "UNKNOWN_TTS")], &[]);
+    let fixture = snapshotWithDamagedEntry(ENTRY_SPEECH_SERVICES, &speech);
+    let result = manager.importSnapshotSource(fixture, vec!["speech".into(), "files".into(), "chats".into()]).unwrap();
+    assert!(!result.completedSections.iter().any(|section| section == "speech"));
+    assert!(result.completedSections.iter().any(|section| section == "files"));
+    assert!(result.completedSections.iter().any(|section| section == "chats"));
+    assert!(result.issues.iter().any(|issue| issue.starts_with("speech:")));
+    assert_eq!(result.importedChats, 1);
+    assert!(result.importedFiles + result.importedExternalFiles + result.importedWorkspaceFiles > 0);
+    assert!(manager.importSnapshotSource(completeSnapshotFixture(21), vec![]).is_err());
+    assert!(manager.importSnapshotSource(completeSnapshotFixture(21), vec!["unknown".into()]).is_err());
 }

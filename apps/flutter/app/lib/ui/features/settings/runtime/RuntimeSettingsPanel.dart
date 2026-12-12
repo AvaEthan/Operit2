@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../common/components/PageActivityMixin.dart';
 
@@ -10,7 +11,7 @@ import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as generated;
 import '../../../../core/runtime/RuntimeBootstrapManager.dart';
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../common/DeviceSpaceDiscoveryPanel.dart';
 import '../../../common/PeerErrorText.dart';
 import '../../../common/device/DeviceSphere.dart';
@@ -259,7 +260,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
   Future<void> _refreshCurrentDeviceSpace() async {
     if (!mounted || !isPageActive) return;
     final generation = _pageGeneration;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final errors = <String>[];
     Future<void> read<T>(
       String name,
@@ -709,7 +710,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
     required String? identityLabel,
     required List<String> capabilityLabels,
   }) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
@@ -720,7 +721,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
             Text(
               '${l10n.settingsRuntimeControlCurrentIdentity}: $identityLabel',
               style: textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+                fontWeight: OperitFontWeight.bold,
               ),
             ),
           if (capabilityLabels.isNotEmpty)
@@ -963,9 +964,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
   /// Surfaces one device-management outcome without leaving the settings page.
   void _showDeviceFeedback(Object message) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(peerErrorText(message, AppLocalizations.of(context)!)),
-      ),
+      SnackBar(content: Text(peerErrorText(message, context.l10n))),
     );
   }
 
@@ -1013,7 +1012,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
     if (!mounted) {
       return;
     }
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1070,9 +1069,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
     try {
       await _clients.application.syncResetTransactions();
       if (mounted) {
-        _showDeviceFeedback(
-          AppLocalizations.of(context)!.settingsRuntimeResetTransactionsDone,
-        );
+        _showDeviceFeedback(context.l10n.settingsRuntimeResetTransactionsDone);
       }
     } catch (error) {
       if (mounted) _showDeviceFeedback(error);
@@ -1118,7 +1115,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
 
   /// Leaves the shared device space after an explicit user confirmation.
   Future<void> _leaveCurrentDeviceSpace() async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1319,7 +1316,7 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final children = <Widget>[
       _DeviceSpaceOverviewCard(
         deviceSpace: _currentDeviceSpace,
@@ -1523,7 +1520,7 @@ class _DeviceSpaceOverviewCard extends StatelessWidget {
   /// Builds the visual device-space overview shown at the top of settings.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final space = deviceSpace;
     final graph = topology;
@@ -1576,7 +1573,7 @@ class _DeviceSpaceOverviewCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       PopupMenuButton<_DeviceSpaceMenuAction>(
-                        tooltip: '空间操作',
+                        tooltip: context.l10n.uiRuntimeSettingsPanelTooltip,
                         onSelected: (action) {
                           switch (action) {
                             case _DeviceSpaceMenuAction.rename:
@@ -1716,16 +1713,14 @@ class _DeviceSpaceIdentityChipState extends State<_DeviceSpaceIdentityChip> {
   /// Builds the identity selector shown above the current-space title.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final identity = RuntimeBootstrapManager.instance.activeIdentity;
     final name = runtimeIdentityDisplayName(identity, l10n);
     final scheme = Theme.of(context).colorScheme;
     final customAvatarUri = OperitTheme.of(
       context,
     ).themePreferenceSnapshot.customUserAvatarUri;
-    final suffix = Localizations.localeOf(context).languageCode == 'zh'
-        ? '的设备空间'
-        : l10n.settingsRuntimeCurrentSpace;
+    final suffix = context.l10n.uiRuntimeSettingsPanelBuild;
     return LayoutBuilder(
       builder: (context, constraints) {
         return InkWell(
@@ -1763,7 +1758,7 @@ class _DeviceSpaceIdentityChipState extends State<_DeviceSpaceIdentityChip> {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           color: scheme.primary,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
@@ -1776,7 +1771,7 @@ class _DeviceSpaceIdentityChipState extends State<_DeviceSpaceIdentityChip> {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           color: scheme.onSurface,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
@@ -1943,7 +1938,7 @@ class _RenameCurrentDeviceSpaceDialogState
   /// Builds the editable device space name dialog.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return AlertDialog(
       title: Text(l10n.settingsRuntimeRenameSpace),
       content: TextField(
@@ -2026,7 +2021,7 @@ class _DeviceSpaceRow extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
+                              fontWeight: OperitFontWeight.bold,
                             ),
                           ),
                         ),
@@ -2083,7 +2078,7 @@ class _DeviceRowMenu extends StatelessWidget {
     }
     return MenuAnchor(
       builder: (context, controller, _) => IconButton(
-        tooltip: AppLocalizations.of(context)!.deviceSpaceManageDevice,
+        tooltip: context.l10n.deviceSpaceManageDevice,
         onPressed: controller.open,
         visualDensity: VisualDensity.compact,
         icon: const Icon(Icons.more_vert_outlined),
@@ -2118,7 +2113,7 @@ class _IdentityBadge extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: scheme.onSecondaryContainer,
-              fontWeight: FontWeight.w700,
+              fontWeight: OperitFontWeight.bold,
             ),
           ),
         ),
@@ -2140,7 +2135,7 @@ class _InlineStatus extends StatelessWidget {
       message,
       style: Theme.of(context).textTheme.bodySmall?.copyWith(
         color: failed ? colorScheme.error : colorScheme.primary,
-        fontWeight: FontWeight.w700,
+        fontWeight: OperitFontWeight.bold,
       ),
     );
   }

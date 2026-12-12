@@ -1,4 +1,6 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
+
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -72,7 +74,11 @@ class _WorkspaceDeviceSurfaceContentState
     if (error == _shownControlError) return;
     _shownControlError = error;
     if (error != null) {
-      AppToastController.instance.show('设备控制失败 · $error');
+      AppToastController.instance.show(
+        context.l10n.uiWorkspaceDeviceSurfaceContentShowControlError(
+          (error).toString(),
+        ),
+      );
     }
   }
 
@@ -145,7 +151,7 @@ class _WorkspaceDeviceSurfaceContentState
   /// Renders the same target in a docked tab or an independently navigable page.
   @override
   Widget build(BuildContext context) => _standalone
-      ? const Center(child: Text('设备界面已在独立页面打开'))
+      ? Center(child: Text(context.l10n.uiWorkspaceDeviceSurfaceContentChild))
       : _DeviceSurfaceViewer(
           controller: _controller,
           title: _title,
@@ -731,13 +737,17 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
-          title: const Text('画面与传输'),
+          title: Text(context.l10n.uiWorkspaceDeviceSurfaceContentTitle),
           content: SizedBox(
             width: 340,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('帧率上限 ${controller.maxFps} FPS'),
+                Text(
+                  context.l10n.uiWorkspaceDeviceSurfaceContentChildren(
+                    (controller.maxFps).toString(),
+                  ),
+                ),
                 Slider(
                   value: controller.maxFps
                       .clamp(1, controller.frameRateLimit)
@@ -751,7 +761,11 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                       ? (v) => update(() => controller.maxFps = v.round())
                       : null,
                 ),
-                Text('最大宽度 ${controller.maxWidth}'),
+                Text(
+                  context.l10n.uiWorkspaceDeviceSurfaceContentChildren2(
+                    (controller.maxWidth).toString(),
+                  ),
+                ),
                 Slider(
                   value: controller.maxWidth.toDouble(),
                   min: 640,
@@ -760,7 +774,11 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                   onChanged: (v) =>
                       update(() => controller.maxWidth = v.round()),
                 ),
-                Text('码率上限 ${controller.bandwidthKbps} kbps'),
+                Text(
+                  context.l10n.uiWorkspaceDeviceSurfaceContentChildren3(
+                    (controller.bandwidthKbps).toString(),
+                  ),
+                ),
                 Slider(
                   value: controller.bandwidthKbps.toDouble(),
                   min: 500,
@@ -769,8 +787,8 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                   onChanged: (v) =>
                       update(() => controller.bandwidthKbps = v.round()),
                 ),
-                const Text(
-                  '码率随传输拥塞自动调整，最高不超过此上限。实际帧率受设备采集能力、网络和画面大小影响。',
+                Text(
+                  context.l10n.uiWorkspaceDeviceSurfaceContentChildren4,
                   style: TextStyle(fontSize: 12),
                 ),
               ],
@@ -779,7 +797,7 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('完成'),
+              child: Text(context.l10n.completed),
             ),
           ],
         ),
@@ -841,22 +859,22 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
   Future<void> _shortcuts() async {
     _keyboard.close();
     controller.releaseInput();
-    const names = {
-      'BACK': '返回',
+    final names = {
+      'BACK': context.l10n.uiWorkspaceDeviceSurfaceContentShortcuts,
       'HOME': 'Home',
-      'RECENTS': '最近任务',
-      'ENTER': '回车',
+      'RECENTS': context.l10n.uiWorkspaceDeviceSurfaceContentShortcuts2,
+      'ENTER': context.l10n.uiWorkspaceDeviceSurfaceContentShortcuts3,
       'TAB': 'Tab',
       'ESCAPE': 'Esc',
-      'BACKSPACE': '退格',
-      'DELETE': '删除',
+      'BACKSPACE': context.l10n.uiWorkspaceDeviceSurfaceContentShortcuts4,
+      'DELETE': context.l10n.delete,
       'END': 'End',
       'LEFT': '←',
       'UP': '↑',
       'RIGHT': '→',
       'DOWN': '↓',
-      'NOTIFICATIONS': '通知',
-      'QUICK_SETTINGS': '快捷设置',
+      'NOTIFICATIONS': context.l10n.uiWorkspaceDeviceSurfaceContentShortcuts5,
+      'QUICK_SETTINGS': context.l10n.uiWorkspaceDeviceSurfaceContentShortcuts6,
     };
     const chords = {
       'Ctrl+C': [224, 6],
@@ -885,12 +903,12 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                   children: [
                     Expanded(
                       child: Text(
-                        '快捷键',
+                        context.l10n.uiWorkspaceDeviceSurfaceContentChild2,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
                     IconButton(
-                      tooltip: '关闭',
+                      tooltip: context.l10n.close,
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.close),
                     ),
@@ -974,7 +992,10 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
       case _DeviceSurfaceAction.lockWindow:
         await _lockWindow();
       case _DeviceSurfaceAction.desktop:
-        await _switchTarget(null, '主屏幕');
+        await _switchTarget(
+          null,
+          context.l10n.uiWorkspaceDeviceSurfaceContentSelectAction,
+        );
       case _DeviceSurfaceAction.trackpad:
         controller.releaseInput();
         _touchDown = false;
@@ -1012,7 +1033,10 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
         title: ValueListenableBuilder(
           valueListenable: widget.title,
           builder: (_, title, _) => Text(
-            '$title · ${widget.owner?.deviceName ?? '本设备'}',
+            context.l10n.uiWorkspaceDeviceSurfaceContentBuilder(
+              (title).toString(),
+              (widget.owner?.deviceName ?? '本设备').toString(),
+            ),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -1028,11 +1052,15 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
       final theme = Theme.of(context);
       final keyboardVisible = _keyboard.attached && _keyboardVisible;
       final controlLabel = switch (controller) {
-        _ when controller.connectingControl => '正在接管…',
-        _ when controller.releasingControl => '正在释放…',
-        _ when controller.controlling => '释放控制',
-        _ when controller.controlError != null => '重新接管',
-        _ => '接管',
+        _ when controller.connectingControl =>
+          context.l10n.uiWorkspaceDeviceSurfaceContentBuilder2,
+        _ when controller.releasingControl =>
+          context.l10n.uiWorkspaceDeviceSurfaceContentBuilder3,
+        _ when controller.controlling =>
+          context.l10n.uiWorkspaceDeviceSurfaceContentBuilder4,
+        _ when controller.controlError != null =>
+          context.l10n.uiWorkspaceDeviceSurfaceContentBuilder5,
+        _ => context.l10n.uiWorkspaceDeviceSurfaceContentBuilder6,
       };
       final canControl =
           !controller.switchingWindow &&
@@ -1085,7 +1113,11 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                           : Icons.keyboard_outlined,
                       size: 20,
                     ),
-                    label: Text(keyboardVisible ? '收起' : '输入'),
+                    label: Text(
+                      keyboardVisible
+                          ? context.l10n.noticeCollapse
+                          : context.l10n.settingsDataInputTokens,
+                    ),
                   ),
                 ),
                 Expanded(
@@ -1095,7 +1127,9 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                         ? () => _selectAction(_DeviceSurfaceAction.shortcuts)
                         : null,
                     icon: const Icon(Icons.space_bar, size: 20),
-                    label: const Text('快捷键'),
+                    label: Text(
+                      context.l10n.uiWorkspaceDeviceSurfaceContentChild2,
+                    ),
                   ),
                 ),
                 _buildMenu(),
@@ -1111,7 +1145,9 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
   Widget _buildMenu() => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => PopupMenuButton<_DeviceSurfaceAction>(
-      tooltip: controller.controlling ? '远控操作（控制中）' : '远控操作',
+      tooltip: controller.controlling
+          ? context.l10n.uiWorkspaceDeviceSurfaceContentTooltip
+          : context.l10n.uiWorkspaceDeviceSurfaceContentTooltip2,
       icon: Icon(
         Icons.more_vert,
         color: controller.controlling
@@ -1122,44 +1158,48 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
       onSelected: _selectAction,
       position: PopupMenuPosition.over,
       itemBuilder: (_) => [
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _DeviceSurfaceAction.screen,
-          child: Text('切换屏幕'),
+          child: Text(context.l10n.uiWorkspaceDeviceSurfaceContentChild3),
         ),
         PopupMenuItem(
           value: _DeviceSurfaceAction.lockWindow,
           child: Text(
             controller.windowId == null ||
                     controller.windowId!.startsWith('display:')
-                ? '锁定窗口'
-                : '更换锁定窗口',
+                ? context.l10n.uiWorkspaceDeviceSurfaceContentChild4
+                : context.l10n.uiWorkspaceDeviceSurfaceContentChild5,
           ),
         ),
         if (controller.windowId != null)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _DeviceSurfaceAction.desktop,
-            child: Text('返回主屏幕'),
+            child: Text(context.l10n.uiWorkspaceDeviceSurfaceContentChild6),
           ),
         if (widget.onOpenPage != null)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _DeviceSurfaceAction.openPage,
-            child: Text('在独立页面打开'),
+            child: Text(context.l10n.uiWorkspaceDeviceSurfaceContentChild7),
           ),
         const PopupMenuDivider(),
         if (controller.controlling) ...[
           PopupMenuItem(
             value: _DeviceSurfaceAction.trackpad,
-            child: Text(_trackpad ? '切换为直接触控' : '切换为触控板'),
+            child: Text(
+              _trackpad
+                  ? context.l10n.uiWorkspaceDeviceSurfaceContentChild8
+                  : context.l10n.uiWorkspaceDeviceSurfaceContentChild9,
+            ),
           ),
         ],
         if (_zoom != 1 || _pan != Offset.zero)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _DeviceSurfaceAction.resetZoom,
-            child: Text('重置缩放'),
+            child: Text(context.l10n.attachmentResetZoom),
           ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _DeviceSurfaceAction.settings,
-          child: Text('画面与传输'),
+          child: Text(context.l10n.uiWorkspaceDeviceSurfaceContentTitle),
         ),
       ],
     ),
@@ -1187,7 +1227,7 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
                     ),
                     TextButton(
                       onPressed: controller.retry,
-                      child: const Text('重试'),
+                      child: Text(context.l10n.retry),
                     ),
                   ],
                 ),
@@ -1198,7 +1238,11 @@ class _DeviceSurfaceViewerState extends State<_DeviceSurfaceViewer>
           if (presenter == null || controller.switchingWindow) {
             _geometry = null;
             return Center(
-              child: Text(controller.switchingWindow ? '正在切换窗口…' : '正在连接画面…'),
+              child: Text(
+                controller.switchingWindow
+                    ? context.l10n.uiWorkspaceDeviceSurfaceContentChild10
+                    : context.l10n.uiWorkspaceDeviceSurfaceContentChild11,
+              ),
             );
           }
           final geometry = DeviceSurfaceGeometry(

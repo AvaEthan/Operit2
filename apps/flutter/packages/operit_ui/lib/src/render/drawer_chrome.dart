@@ -1,3 +1,4 @@
+import '../fonts/operit_font_weight.dart';
 import 'package:flutter/material.dart';
 
 import 'desktop_sidebar_surface.dart';
@@ -57,7 +58,9 @@ class ThemeBottomThemeToggleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final shape = BorderRadius.circular(8);
     return Tooltip(
-      message: darkThemeActive ? '切换白天模式' : '切换黑夜模式',
+      message: Localizations.maybeLocaleOf(context)?.languageCode == 'ru'
+          ? (darkThemeActive ? 'Включить светлую тему' : 'Включить тёмную тему')
+          : (darkThemeActive ? '切换白天模式' : '切换黑夜模式'),
       child: SizedBox(
         width: 34,
         height: 34,
@@ -179,7 +182,7 @@ class ThemeSidebarInfoCard extends StatelessWidget {
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 letterSpacing: 0,
                 color: appearance.titleColor,
-                fontWeight: FontWeight.bold,
+                fontWeight: OperitFontWeight.medium,
               ),
             ),
           ),
@@ -246,9 +249,7 @@ class ThemeBottomSidebarAction extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
+                        fontWeight: OperitFontWeight.medium,
                         color: contentColor,
                         letterSpacing: -0.1,
                       ),
@@ -271,15 +272,15 @@ class ThemeUnifiedCreateBar extends StatelessWidget {
     required this.onCreateConversation,
     required this.onCreateGroup,
     this.surfaceStyle = ThemeSurfaceStyle.normal,
-    this.conversationLabel = '新建对话',
-    this.groupTooltip = '新建分组',
+    this.conversationLabel,
+    this.groupTooltip,
   });
 
   final VoidCallback onCreateConversation;
   final VoidCallback onCreateGroup;
   final ThemeSurfaceStyle surfaceStyle;
-  final String conversationLabel;
-  final String groupTooltip;
+  final String? conversationLabel;
+  final String? groupTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -312,10 +313,10 @@ class ThemeUnifiedCreateBar extends StatelessWidget {
                       Icon(Icons.add_rounded, size: 17, color: contentColor),
                       const SizedBox(width: 6),
                       Text(
-                        conversationLabel,
+                        conversationLabel ?? (Localizations.maybeLocaleOf(context)?.languageCode == 'ru' ? 'Новый чат' : '新建对话'),
                         style: TextStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.medium,
                           color: contentColor,
                           letterSpacing: -0.1,
                         ),
@@ -331,7 +332,7 @@ class ThemeUnifiedCreateBar extends StatelessWidget {
               color: contentColor.withValues(alpha: 0.16),
             ),
             Tooltip(
-              message: groupTooltip,
+              message: groupTooltip ?? (Localizations.maybeLocaleOf(context)?.languageCode == 'ru' ? 'Новая группа' : '新建分组'),
               child: SizedBox(
                 width: 38,
                 height: 34,

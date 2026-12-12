@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:convert';
@@ -24,7 +25,12 @@ class WorkspaceUserscriptRuntime {
     for (final item in scripts) {
       final wrapped = _wrap(item, url);
       await controller.runJavaScript(wrapped);
-      store.addLog(item.metadata.name, '已注入 $url');
+      store.addLog(
+        item.metadata.name,
+        AppLocalizationContext.current.uiWorkspaceUserscriptRuntimeInjectForUrl(
+          (url).toString(),
+        ),
+      );
     }
   }
 

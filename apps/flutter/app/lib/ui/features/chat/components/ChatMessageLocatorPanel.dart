@@ -3,8 +3,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../viewmodel/ChatViewModel.dart';
 import 'ChatMessageLocatorContent.dart';
 
@@ -122,7 +123,7 @@ class _ChatMessageLocatorPanelState extends State<ChatMessageLocatorPanel> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final entries = _favoritesOnly
         ? _entries.where(_isFavorite).toList(growable: false)
         : _entries;
@@ -147,7 +148,7 @@ class _ChatMessageLocatorPanelState extends State<ChatMessageLocatorPanel> {
                       child: Text(
                         l10n.messageLocatorTitle,
                         style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
@@ -353,7 +354,7 @@ class _ChatMessageLocatorPanelState extends State<ChatMessageLocatorPanel> {
   Widget _entry(ChatMessageLocatorPreview entry) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final title = entry.displayName.trim().isEmpty
         ? senderLabel(context, entry.sender)
         : entry.displayName.trim();
@@ -396,7 +397,7 @@ class _ChatMessageLocatorPanelState extends State<ChatMessageLocatorPanel> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
+                                fontWeight: OperitFontWeight.bold,
                                 color: entry.sender == 'user'
                                     ? colors.primary
                                     : colors.onSurface,
@@ -485,7 +486,7 @@ class _ChatMessageLocatorPanelState extends State<ChatMessageLocatorPanel> {
             backgroundColor: Theme.of(
               context,
             ).colorScheme.primary.withValues(alpha: 0.1),
-            fontWeight: FontWeight.w600,
+            fontWeight: OperitFontWeight.bold,
           ),
         ),
       );

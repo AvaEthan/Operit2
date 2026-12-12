@@ -1,6 +1,7 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../common/interactions/MessagePressShield.dart';
 
@@ -34,7 +35,20 @@ class CanvasExpandableHeaderRow extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: titleColor,
+                      fontWeight: OperitFontWeight.medium,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 AnimatedRotation(
                   turns: rotationTurns,
                   duration: const Duration(milliseconds: 300),
@@ -42,18 +56,6 @@ class CanvasExpandableHeaderRow extends StatelessWidget {
                     Icons.keyboard_arrow_right,
                     size: 18,
                     color: titleColor,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: titleColor,
-                      fontWeight: FontWeight.w500,
-                    ),
                   ),
                 ),
               ],
@@ -73,7 +75,7 @@ class CanvasIndentedGuide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 24, top: 4, bottom: 8),
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
       child: child,
     );
   }
@@ -95,10 +97,7 @@ class CanvasFontTextBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = Text(
-      text,
-      style: style.copyWith(color: textColor),
-    );
+    final content = Text(text, style: style.copyWith(color: textColor));
     if (backgroundColor == Colors.transparent) {
       return content;
     }

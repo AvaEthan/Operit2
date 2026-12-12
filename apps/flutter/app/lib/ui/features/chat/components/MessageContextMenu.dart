@@ -5,7 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:operit2/l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import 'style/MessageHeaderMetadata.dart';
 
 import '../../../../core/logging/ClientLogger.dart';
@@ -222,7 +222,7 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
     BuildContext context,
     List<core_proxy.ToolPkgChatMessageMenuItem> toolPkgItems,
   ) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final message = widget.message;
     final isHidden = message.isHiddenUserPlaceholder;
     final items = <PopupMenuEntry<_MessageMenuSelection>>[
@@ -315,7 +315,11 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
         icon: Icons.account_tree,
         label: l10n.chatCreateBranch,
       ),
-      _menuItem(value: _MessageMenuAction.info, icon: Icons.info, label: l10n.chatMessageInfoDialogTitle),
+      _menuItem(
+        value: _MessageMenuAction.info,
+        icon: Icons.info,
+        label: l10n.chatMessageInfoDialogTitle,
+      ),
       _menuItem(
         value: _MessageMenuAction.multiSelect,
         icon: Icons.check_circle,
@@ -329,19 +333,11 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
           (item) => PopupMenuItem<_MessageMenuSelection>(
             value: _MessageMenuSelection.toolPkg(item),
             height: 36,
-            child: Row(
-              children: <Widget>[
-                if (item.icon != null)
-                  Icon(MaterialIconNameResolver.resolve(item.icon!), size: 16),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    item.title,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ),
-              ],
+            child: _menuContent(
+              item.icon == null
+                  ? null
+                  : MaterialIconNameResolver.resolve(item.icon!),
+              item.title,
             ),
           ),
         ),
@@ -361,22 +357,26 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
       value: _MessageMenuSelection.builtIn(value),
       enabled: enabled,
       height: 36,
-      child: Row(
-        children: <Widget>[
-          Icon(
-            icon,
-            size: 16,
-            color: enabled ? null : Theme.of(context).disabledColor,
-          ),
-          const SizedBox(width: 12),
-          Text(
+      child: _menuContent(icon, label, enabled: enabled),
+    );
+  }
+
+  /// Shares bounded label layout across built-in and plugin menu entries.
+  Widget _menuContent(IconData? icon, String label, {bool enabled = true}) {
+    final theme = Theme.of(context);
+    final color = enabled ? null : theme.disabledColor;
+    return Row(
+      children: <Widget>[
+        if (icon != null) Icon(icon, size: 16, color: color),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
             label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: enabled ? null : Theme.of(context).disabledColor,
-            ),
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(color: color),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -416,9 +416,7 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  AppLocalizations.of(context)!.messageLocatorFavoriteFailed,
-                ),
+                content: Text(context.l10n.messageLocatorFavoriteFailed),
               ),
             );
           }
@@ -579,7 +577,7 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
   }
 
   Future<void> _confirmDelete() async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final confirmed = await _confirm(
       l10n.chatMessageDeleteConfirmTitle,
       l10n.chatMessageDeleteConfirmMessage,
@@ -592,7 +590,7 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
   }
 
   Future<bool> _confirm(String title, String message) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final anchor = _menuPosition;
     final result = await showDialog<bool>(
       context: context,
@@ -623,7 +621,7 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
   }
 
   Future<void> _showInfoDialog() {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final message = widget.message;
     final anchor = _menuPosition;
     return showDialog<void>(
@@ -640,55 +638,35 @@ class _MessageContextMenuState extends State<MessageContextMenu> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  l10n.chatMessageSender(message.sender),
-                ),
-                Text(
-                  l10n.chatMessageTimestamp(message.timestamp.toString()),
-                ),
+                Text(l10n.chatMessageSender(message.sender)),
+                Text(l10n.chatMessageTimestamp(message.timestamp.toString())),
                 if (message.roleName.isNotEmpty)
-                  Text(
-                    l10n.chatMessageRole(message.roleName),
-                  ),
+                  Text(l10n.chatMessageRole(message.roleName)),
                 if (message.modelName.isNotEmpty)
-                  Text(
-                    l10n.chatMessageModel(message.modelName),
-                  ),
+                  Text(l10n.chatMessageModel(message.modelName)),
                 if (message.provider.isNotEmpty)
-                  Text(
-                    l10n.chatMessageProvider(message.provider),
-                  ),
+                  Text(l10n.chatMessageProvider(message.provider)),
                 Text(
-                  l10n.chatMessageTokensInput(
-                        message.inputTokens.toString(),
-                      ),
+                  l10n.chatMessageTokensInput(message.inputTokens.toString()),
                 ),
                 Text(
                   l10n.chatMessageTokensCached(
-                        message.cachedInputTokens.toString(),
-                      ),
+                    message.cachedInputTokens.toString(),
+                  ),
                 ),
+                Text(l10n.chatMessageCacheHitRate(formatCacheHitRate(message))),
                 Text(
-                  l10n.chatMessageCacheHitRate(formatCacheHitRate(message)),
-                ),
-                Text(
-                  l10n.chatMessageTokensOutput(
-                        message.outputTokens.toString(),
-                      ),
+                  l10n.chatMessageTokensOutput(message.outputTokens.toString()),
                 ),
                 if (formatTokenSpeed(message).isNotEmpty)
-                  Text(
-                    l10n.chatMessageTokenSpeed(formatTokenSpeed(message)),
-                  ),
+                  Text(l10n.chatMessageTokenSpeed(formatTokenSpeed(message))),
                 Text(
-                  l10n.chatMessageWaitDuration(
-                        '${message.waitDurationMs}ms',
-                      ),
+                  l10n.chatMessageWaitDuration('${message.waitDurationMs}ms'),
                 ),
                 Text(
                   l10n.chatMessageOutputDuration(
-                        '${message.outputDurationMs}ms',
-                      ),
+                    '${message.outputDurationMs}ms',
+                  ),
                 ),
               ],
             ),

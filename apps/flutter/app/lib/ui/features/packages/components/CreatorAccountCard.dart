@@ -1,9 +1,10 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../settings/components/SettingsControlStyles.dart';
 import 'ExtensionMotion.dart';
 import 'StoreDetailKit.dart';
@@ -88,10 +89,8 @@ class CreatorAccountCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(18, 18, 14, 14),
               child: _Identity(user: user, onLogout: requestConfirm),
             ),
-            message: AppLocalizations.of(context)!.creatorSignOutDescription,
-            confirmLabel: AppLocalizations.of(
-              context,
-            )!.settingsUserProfileLogout,
+            message: context.l10n.creatorSignOutDescription,
+            confirmLabel: context.l10n.settingsUserProfileLogout,
             onConfirm: onLogout,
           ),
           Padding(
@@ -143,7 +142,7 @@ class _Identity extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: OperitFontWeight.bold,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -159,9 +158,7 @@ class _Identity extends StatelessWidget {
                         ),
                       ),
                       StoreBadge(
-                        label: AppLocalizations.of(
-                          context,
-                        )!.creatorGithubConnected,
+                        label: context.l10n.creatorGithubConnected,
                         icon: Icons.verified_user_outlined,
                         color: colorScheme.primaryContainer.withValues(
                           alpha: 0.7,
@@ -176,9 +173,7 @@ class _Identity extends StatelessWidget {
             const SizedBox(width: 8),
             if (compact)
               IconButton(
-                tooltip: AppLocalizations.of(
-                  context,
-                )!.settingsUserProfileLogout,
+                tooltip: context.l10n.settingsUserProfileLogout,
                 onPressed: onLogout,
                 icon: const Icon(Icons.logout_rounded),
               )
@@ -192,9 +187,7 @@ class _Identity extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                 ),
                 icon: const Icon(Icons.logout_rounded, size: 18),
-                label: Text(
-                  AppLocalizations.of(context)!.settingsUserProfileLogout,
-                ),
+                label: Text(context.l10n.settingsUserProfileLogout),
               ),
           ],
         );
@@ -295,7 +288,7 @@ class _StatTile extends StatelessWidget {
         ? colorScheme.onSurfaceVariant
         : colorScheme.onSurface;
     final valueStyle = theme.textTheme.titleLarge?.copyWith(
-      fontWeight: FontWeight.w700,
+      fontWeight: OperitFontWeight.bold,
       color: valueColor,
     );
     return DecoratedBox(
@@ -375,14 +368,14 @@ class _SignedOut extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          AppLocalizations.of(context)!.creatorSignInHeading,
+          context.l10n.creatorSignInHeading,
           style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
+            fontWeight: OperitFontWeight.bold,
           ),
         ),
         const SizedBox(height: 4),
         Text(
-          AppLocalizations.of(context)!.creatorSignInDescription,
+          context.l10n.creatorSignInDescription,
           style: theme.textTheme.bodySmall?.copyWith(
             color: colorScheme.onSurfaceVariant,
             height: 1.45,
@@ -394,7 +387,7 @@ class _SignedOut extends StatelessWidget {
       onPressed: onLogin,
       style: SettingsControlStyles.sectionFilledButton(),
       icon: const Icon(Icons.login_rounded, size: 18),
-      label: Text(AppLocalizations.of(context)!.creatorSignInGithub),
+      label: Text(context.l10n.creatorSignInGithub),
     );
     return DecoratedBox(
       decoration: storeHeroDecoration(theme),

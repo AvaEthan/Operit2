@@ -1,9 +1,10 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart';
 import '../market/ArtifactMarketSupport.dart';
 import '../market/MarketFilters.dart';
@@ -27,7 +28,7 @@ class MarketSortMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     Future<void> open() async {
       final selected = await showModalBottomSheet<MarketFilters>(
         context: context,
@@ -44,7 +45,10 @@ class MarketSortMenu extends StatelessWidget {
       if (context.mounted && selected != null) onChanged(selected);
     }
 
-    final label = l10n.marketFilterSummary(marketSortLabel(filters.sort, l10n), marketTimeRangeLabel(filters.timeRange, l10n));
+    final label = l10n.marketFilterSummary(
+      marketSortLabel(filters.sort, l10n),
+      marketTimeRangeLabel(filters.timeRange, l10n),
+    );
     return compact
         ? IconButton(
             tooltip: label,
@@ -105,7 +109,8 @@ class _MarketFilterPanelState extends State<MarketFilterPanel> {
   Future<void> _loadCategories() async {
     setState(() => _categoryError = false);
     try {
-      final manifest = await widget.clients.application.marketStatsApiService()
+      final manifest = await widget.clients.application
+          .marketStatsApiService()
           .getManifest();
       if (mounted) setState(() => _categories = manifest.categories);
     } catch (_) {
@@ -129,7 +134,7 @@ class _MarketFilterPanelState extends State<MarketFilterPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final categories = _categories;
@@ -141,7 +146,7 @@ class _MarketFilterPanelState extends State<MarketFilterPanel> {
           Text(
             title,
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+              fontWeight: OperitFontWeight.bold,
             ),
           ),
           const SizedBox(height: 12),
@@ -177,7 +182,7 @@ class _MarketFilterPanelState extends State<MarketFilterPanel> {
                     child: Text(
                       l10n.marketFilterTitle,
                       style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                   ),
@@ -234,7 +239,11 @@ class _MarketFilterPanelState extends State<MarketFilterPanel> {
                               child: Text(
                                 _draft.sort == MarketSortOption.updated
                                     ? l10n.marketFilterUpdatedHelp
-                                    : l10n.marketFilterRankingHelp(_draft.sort == MarketSortOption.likes ? l10n.marketFilterLikes : l10n.marketFilterDownloads),
+                                    : l10n.marketFilterRankingHelp(
+                                        _draft.sort == MarketSortOption.likes
+                                            ? l10n.marketFilterLikes
+                                            : l10n.marketFilterDownloads,
+                                      ),
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: colors.onSurfaceVariant,
                                   height: 1.5,
@@ -254,10 +263,7 @@ class _MarketFilterPanelState extends State<MarketFilterPanel> {
                       if (categories != null)
                         for (final item in categories)
                           choice(
-                            marketCategoryText(
-                              item,
-                              AppLocalizations.of(context)!,
-                            ).name,
+                            marketCategoryText(item, context.l10n).name,
                             _draft.categoryId == item.id,
                             () => _set(category: true, categoryId: item.id),
                           ),

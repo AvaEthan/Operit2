@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:async';
@@ -504,7 +505,10 @@ class _ChatSidebarTabHostState extends State<ChatSidebarTabHost> {
         (tab) => tab.entry.surface == 'chat_sidebar_tabs',
       ))
         (id: tab.id, label: tab.entry.title),
-      (id: UserPreferencesManager.CHAT_SIDEBAR_WORKSPACE_TAB, label: '工作区'),
+      (
+        id: UserPreferencesManager.CHAT_SIDEBAR_WORKSPACE_TAB,
+        label: context.l10n.uiChatSidebarTabHostLabel,
+      ),
     ];
     final selected = entries.indexWhere((entry) => entry.id == _selectedId);
     return SizedBox(
@@ -570,8 +574,8 @@ class _ChatSidebarTabHostState extends State<ChatSidebarTabHost> {
                                       fontSize: 10.5,
                                       letterSpacing: -0.2,
                                       fontWeight: entry.id == _selectedId
-                                          ? FontWeight.w600
-                                          : FontWeight.w400,
+                                          ? OperitFontWeight.bold
+                                          : OperitFontWeight.regular,
                                       color: entry.id == _selectedId
                                           ? scheme.onSecondaryContainer
                                           : scheme.onSurfaceVariant,

@@ -4,10 +4,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as generated;
-import '../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../common/components/M3LoadingIndicator.dart';
 import '../components/SettingsControlStyles.dart';
 import 'SpaceAuditLabels.dart';
@@ -85,7 +86,7 @@ class _NetworkControlPanelState extends State<NetworkControlPanel> {
   /// Builds the panel sections the current identity is allowed to see.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final state = _state;
     final topology = _topology;
     return Column(
@@ -208,7 +209,7 @@ class _NetworkControlPanelState extends State<NetworkControlPanel> {
                         ? l10n.settingsRuntimeControlNoIdentity
                         : spaceIdentityDisplayName(identity.displayName, l10n),
                     style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: OperitFontWeight.bold,
                     ),
                   ),
                   if (allPermissions)
@@ -277,7 +278,7 @@ class _NetworkControlPanelState extends State<NetworkControlPanel> {
             spaceIdentityDisplayName(role.displayName, l10n),
             style: Theme.of(
               context,
-            ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            ).textTheme.bodyMedium?.copyWith(fontWeight: OperitFontWeight.bold),
           );
           final capabilities = _CapabilityLabels(
             capabilities: spaceCapabilityValues(role.capabilities),
@@ -502,7 +503,7 @@ class _NetworkControlPanelState extends State<NetworkControlPanel> {
                       Text(
                         summary.action,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                       _SmallLabel(label: result, color: resultColor),
@@ -720,7 +721,7 @@ class _CollapsibleSection extends StatelessWidget {
                   Text(
                     title,
                     style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: OperitFontWeight.bold,
                     ),
                   ),
                   _SmallLabel(label: summary),
@@ -743,7 +744,7 @@ class _CapabilityLabels extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final values = capabilities.contains('*')
         ? const <String>['*']
         : capabilities;
@@ -918,9 +919,7 @@ class _IdentityEditorState extends State<_IdentityEditor> {
                 controller: _name,
                 autofocus: true,
                 decoration: InputDecoration(
-                  labelText: AppLocalizations.of(
-                    context,
-                  )!.settingsRuntimeControlIdentityName,
+                  labelText: context.l10n.settingsRuntimeControlIdentityName,
                   border: OutlineInputBorder(),
                 ),
               ),

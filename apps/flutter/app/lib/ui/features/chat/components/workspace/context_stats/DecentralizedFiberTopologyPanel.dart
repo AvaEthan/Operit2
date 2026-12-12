@@ -6,10 +6,11 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../../../core/proxy/generated/CoreProxyModels.g.dart'
     as core_proxy;
-import '../../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../../common/components/M3LoadingIndicator.dart';
 import '../../../../../common/device/DeviceSphere.dart';
 import 'SpaceSyncRouteDetails.dart';
@@ -213,7 +214,7 @@ class _DecentralizedFiberTopologyPanelState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final topology = widget.topology;
     final ownerInList = topology?.devices.any(
       (device) => device.deviceId == widget.ownerDeviceId,
@@ -233,11 +234,11 @@ class _DecentralizedFiberTopologyPanelState
                   Flexible(
                     flex: 3,
                     child: Text(
-                      '节点与路由',
+                      context.l10n.uiDecentralizedFiberTopologyPanelChild,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                   ),
@@ -263,7 +264,7 @@ class _DecentralizedFiberTopologyPanelState
             Flexible(
               flex: 0,
               child: Tooltip(
-                message: '切换节点显示（名称 / 任务状态）',
+                message: context.l10n.uiDecentralizedFiberTopologyPanelMessage,
                 child: InkWell(
                   onTap: widget.onDisplayModeCycle,
                   borderRadius: BorderRadius.circular(999),
@@ -278,9 +279,12 @@ class _DecentralizedFiberTopologyPanelState
                     ),
                     child: Text(
                       switch (widget.displayMode) {
-                        NodeLabelDisplayMode.auto => '名/态',
-                        NodeLabelDisplayMode.nameOnly => '设备名',
-                        NodeLabelDisplayMode.taskOnly => '任务态',
+                        NodeLabelDisplayMode.auto =>
+                          context.l10n.uiDecentralizedFiberTopologyPanelChild2,
+                        NodeLabelDisplayMode.nameOnly =>
+                          context.l10n.uiDecentralizedFiberTopologyPanelChild3,
+                        NodeLabelDisplayMode.taskOnly =>
+                          context.l10n.uiDecentralizedFiberTopologyPanelChild4,
                       },
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -294,7 +298,7 @@ class _DecentralizedFiberTopologyPanelState
               ),
             ),
             IconButton(
-              tooltip: '添加设备',
+              tooltip: context.l10n.deviceSpaceAddDevice,
               onPressed: widget.onAddDevice,
               icon: const Icon(Icons.add_rounded, size: 16),
               color: colors.onSurfaceVariant,
@@ -319,7 +323,7 @@ class _DecentralizedFiberTopologyPanelState
         if (widget.ownerDeviceId != null && ownerInList == false) ...<Widget>[
           const SizedBox(height: 6),
           Text(
-            '执行设备不在当前空间中',
+            context.l10n.uiDecentralizedFiberTopologyPanelChildren,
             style: theme.textTheme.bodySmall?.copyWith(color: colors.error),
           ),
         ],
@@ -338,7 +342,7 @@ class _DecentralizedFiberTopologyPanelState
         if (widget.routeFailed) ...<Widget>[
           const SizedBox(height: 6),
           Text(
-            '无法读取执行设备状态',
+            context.l10n.uiDecentralizedFiberTopologyPanelChildren2,
             style: theme.textTheme.bodySmall?.copyWith(color: colors.error),
           ),
         ],
@@ -352,7 +356,7 @@ class _DecentralizedFiberTopologyPanelState
     core_proxy.RuntimeDeviceSpaceTopology topology,
   ) {
     final localId = topology.currentDeviceId;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final byId = {
       for (final device in topology.devices) device.deviceId: device,
     };
@@ -465,7 +469,7 @@ class _DecentralizedFiberTopologyPanelState
             ),
             Expanded(
               child: Text(
-                '其它设备均离线',
+                context.l10n.uiDecentralizedFiberTopologyPanelChild5,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -644,7 +648,9 @@ class _DecentralizedFiberTopologyPanelState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         TopologyDisclosureRow(
-          label: '离线设备 (${offlineDevices.length})',
+          label: context.l10n.uiDecentralizedFiberTopologyPanelLabel(
+            (offlineDevices.length).toString(),
+          ),
           expanded: _offlineExpanded,
           onTap: () => setState(() => _offlineExpanded = !_offlineExpanded),
         ),
@@ -738,9 +744,11 @@ class _DecentralizedFiberTopologyPanelState
     final canSelect = widget.canSelectDevice(local);
     final connection = _connectionLabel(local, online);
     final status = <String>[
-      '本机',
-      if (isExecuting) '当前执行设备',
-      if (isSwitching) '正在切换',
+      context.l10n.settingsWebAccessLocalUrl,
+      if (isExecuting)
+        context.l10n.uiDecentralizedFiberTopologyPanelBuildLocalOrb,
+      if (isSwitching)
+        context.l10n.uiDecentralizedFiberTopologyPanelBuildLocalOrb2,
       connection,
     ].join('，');
     final onlineColor = _onlineColor(colors);
@@ -754,7 +762,9 @@ class _DecentralizedFiberTopologyPanelState
       enabled: canSelect,
       onTap: canSelect ? () => widget.onSelectDevice(local) : null,
       child: Tooltip(
-        message: '本机 · ${local.deviceName}',
+        message: context.l10n.uiDecentralizedFiberTopologyPanelMessage2(
+          (local.deviceName).toString(),
+        ),
         child: MouseRegion(
           onEnter: (_) => _setHovered(local.deviceId),
           onExit: (_) => _clearHovered(local.deviceId),
@@ -842,9 +852,11 @@ class _DecentralizedFiberTopologyPanelState
     final canSelect = widget.canSelectDevice(device);
     final connection = _connectionLabel(device, online);
     final status = <String>[
-      if (isLocal) '本机',
-      if (isExecuting) '当前执行设备',
-      if (isSwitching) '正在切换',
+      if (isLocal) context.l10n.settingsWebAccessLocalUrl,
+      if (isExecuting)
+        context.l10n.uiDecentralizedFiberTopologyPanelBuildLocalOrb,
+      if (isSwitching)
+        context.l10n.uiDecentralizedFiberTopologyPanelBuildLocalOrb2,
       connection,
     ].join('，');
 
@@ -866,10 +878,16 @@ class _DecentralizedFiberTopologyPanelState
           : colors.onSurfaceVariant.withValues(alpha: 0.72);
       useMiddleEllipsis = true;
     } else if (isSwitching) {
-      dynamicLabel = '交接 → ${device.deviceName}';
+      dynamicLabel = context.l10n
+          .uiDecentralizedFiberTopologyPanelBuildPeerCapsule(
+            (device.deviceName).toString(),
+          );
       labelColor = colors.primary;
     } else if (isHovered) {
-      dynamicLabel = '切换 → ${device.deviceName}';
+      dynamicLabel = context.l10n
+          .uiDecentralizedFiberTopologyPanelBuildPeerCapsule2(
+            (device.deviceName).toString(),
+          );
       labelColor = colors.primary;
     } else if (isExecuting &&
         (widget.displayMode == NodeLabelDisplayMode.taskOnly ||
@@ -889,10 +907,10 @@ class _DecentralizedFiberTopologyPanelState
           fontSize: 12,
           color: labelColor,
           fontWeight: isExecuting
-              ? FontWeight.w600
+              ? OperitFontWeight.bold
               : isOfflineIdle
-              ? FontWeight.w400
-              : FontWeight.w500,
+              ? OperitFontWeight.regular
+              : OperitFontWeight.medium,
         );
 
     return Semantics(
@@ -1019,11 +1037,11 @@ class _DecentralizedFiberTopologyPanelState
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '离线',
+                        context.l10n.settingsRuntimePairedOffline,
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontSize: 10,
                           color: colors.error,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
@@ -1039,22 +1057,28 @@ class _DecentralizedFiberTopologyPanelState
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        activeCall ? '调用' : '运行',
+                        activeCall
+                            ? context
+                                  .l10n
+                                  .uiDecentralizedFiberTopologyPanelChild6
+                            : context
+                                  .l10n
+                                  .uiDecentralizedFiberTopologyPanelChild7,
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontSize: 10.5,
                           color: colors.onPrimary,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
                   ] else if (isHovered) ...<Widget>[
                     const SizedBox(width: 5),
                     Text(
-                      '切换',
+                      context.l10n.runtimeIdentityActivate,
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontSize: 10.5,
                         color: colors.primary,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                   ] else if (online && isRelay) ...<Widget>[
@@ -1069,11 +1093,13 @@ class _DecentralizedFiberTopologyPanelState
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '${device.relayHops}跳',
+                        context.l10n.uiDecentralizedFiberTopologyPanelChild8(
+                          (device.relayHops).toString(),
+                        ),
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontSize: 9.5,
                           color: colors.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: OperitFontWeight.medium,
                           fontFeatures: const <FontFeature>[
                             FontFeature.tabularFigures(),
                           ],
@@ -1106,29 +1132,40 @@ class _DecentralizedFiberTopologyPanelState
     core_proxy.RuntimeDeviceSpaceDevice device,
     bool online,
   ) {
-    if (!online) return '离线';
+    if (!online) return context.l10n.settingsRuntimePairedOffline;
     if (device.relayHops != null && device.relayHops! > 0) {
-      return '在线 · ${device.relayHops} 跳中继';
+      return context.l10n.uiDecentralizedFiberTopologyPanelConnectionLabel(
+        (device.relayHops).toString(),
+      );
     }
-    return '在线';
+    return context.l10n.settingsRuntimePairedOnline;
   }
 
   String _activeTaskText(core_proxy.InputProcessingState state) {
     return switch (state.tag) {
       'ExecutingTool' || 'ToolProgress' =>
         state.toolName.trim().isNotEmpty
-            ? '执行 · ${state.toolName.trim()}'
-            : '执行工具中',
+            ? context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText(
+                (state.toolName.trim()).toString(),
+              )
+            : context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText2,
       'ProcessingToolResult' =>
         state.toolName.trim().isNotEmpty
-            ? '处理 · ${state.toolName.trim()}'
-            : '整理工具结果',
-      'Summarizing' => '压缩上下文中',
-      'Receiving' => '模型流式输出中',
-      'Connecting' => '连接模型中',
-      'ExecutingPlan' => '执行任务计划中',
-      'Processing' => '处理请求中',
-      _ => '当前执行核心',
+            ? context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText3(
+                (state.toolName.trim()).toString(),
+              )
+            : context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText4,
+      'Summarizing' =>
+        context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText5,
+      'Receiving' =>
+        context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText6,
+      'Connecting' =>
+        context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText7,
+      'ExecutingPlan' =>
+        context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText8,
+      'Processing' =>
+        context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText9,
+      _ => context.l10n.uiDecentralizedFiberTopologyPanelActiveTaskText10,
     };
   }
 }
@@ -1542,7 +1579,10 @@ class _OnlineSummaryPill extends StatelessWidget {
     final colors = theme.colorScheme;
     final hasOnline = onlineCount > 0;
     return Tooltip(
-      message: '当前 $onlineCount / $totalCount 台设备在线',
+      message: context.l10n.uiDecentralizedFiberTopologyPanelMessage3(
+        (onlineCount).toString(),
+        (totalCount).toString(),
+      ),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
         decoration: BoxDecoration(
@@ -1569,7 +1609,7 @@ class _OnlineSummaryPill extends StatelessWidget {
               '$onlineCount/$totalCount',
               style: theme.textTheme.labelSmall?.copyWith(
                 fontSize: 10,
-                fontWeight: FontWeight.w600,
+                fontWeight: OperitFontWeight.bold,
                 color: hasOnline ? onlineColor : colors.onSurfaceVariant,
                 fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
               ),

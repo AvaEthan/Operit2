@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
@@ -191,7 +192,7 @@ class ExtensionAvatar extends StatelessWidget {
             style: TextStyle(
               color: palette.onContainer,
               fontSize: size * (pair ? 0.36 : 0.44),
-              fontWeight: FontWeight.w700,
+              fontWeight: OperitFontWeight.bold,
               height: 1,
               letterSpacing: pair ? -size * 0.012 : 0,
             ),
@@ -490,7 +491,6 @@ class ExtensionLogoImage extends StatelessWidget {
 /// Icon sets ship monochrome glyphs as `currentColor` so the host tints them;
 /// flutter_svg would otherwise paint them black, invisible on a dark theme.
 /// Logos that name their colours are returned as they are.
-@visibleForTesting
 Uint8List resolveSvgCurrentColor(Uint8List bytes, Color color) {
   final text = utf8.decode(bytes, allowMalformed: true);
   if (!text.contains('currentColor')) {

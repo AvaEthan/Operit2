@@ -4,11 +4,12 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:operit2/ui/common/markdown/MarkdownCodeTypeface.dart';
-import 'package:operit2/l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import 'package:flutter/services.dart';
 import 'package:operit2/core/bridge/PlatformCoreProxy.dart';
 import 'package:operit2/core/bridge/ProxyCoreRuntimeBridge.dart';
 import 'package:operit2/core/proxy/generated/CoreProxyClients.g.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../packages/screens/ComposeDslImageSource.dart';
 import '../style/input/common/ChatAttachmentImagePreview.dart';
@@ -205,7 +206,7 @@ class _ImageLightboxViewerState extends State<_ImageLightboxViewer>
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final size = MediaQuery.of(context).size;
     final topPadding = MediaQuery.of(context).padding.top;
     final title = _cleanImageTitle(widget.attachment.filename, l10n);
@@ -314,7 +315,7 @@ class _ImageLightboxViewerState extends State<_ImageLightboxViewer>
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
+                              fontWeight: OperitFontWeight.medium,
                               letterSpacing: 0.2,
                             ),
                           ),
@@ -344,7 +345,9 @@ class _ImageLightboxViewerState extends State<_ImageLightboxViewer>
                       padding: const EdgeInsets.only(right: 10),
                       child: _FrostedCircleButton(
                         icon: Icons.copy_rounded,
-                        tooltip: l10n.attachmentCopyLocationPath(widget.attachment.fileLocation!),
+                        tooltip: l10n.attachmentCopyLocationPath(
+                          widget.attachment.fileLocation!,
+                        ),
                         onTap: () => Clipboard.setData(
                           ClipboardData(text: widget.attachment.fileLocation!),
                         ),
@@ -448,7 +451,7 @@ class _GeneralAttachmentViewer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isAudio = attachment.mimeType.startsWith('audio/');
@@ -527,7 +530,7 @@ class _GeneralAttachmentViewer extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: OperitFontWeight.bold,
                                 ),
                               ),
                               if (attachment.size > 0 ||
@@ -577,7 +580,9 @@ class _GeneralAttachmentViewer extends StatelessWidget {
                         children: <Widget>[
                           Expanded(
                             child: SelectableText(
-                              l10n.attachmentLocationPath(attachment.fileLocation!),
+                              l10n.attachmentLocationPath(
+                                attachment.fileLocation!,
+                              ),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: colorScheme.onSurfaceVariant,
                               ),
@@ -662,7 +667,7 @@ class _GeneralAttachmentViewer extends StatelessWidget {
             Text(
               attachment.filename,
               style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: OperitFontWeight.bold,
               ),
             ),
             const SizedBox(height: 4),

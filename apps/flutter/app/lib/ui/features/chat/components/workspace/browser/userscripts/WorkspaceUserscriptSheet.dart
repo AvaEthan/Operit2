@@ -1,7 +1,9 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import 'WorkspaceUserscriptModels.dart';
 import 'WorkspaceUserscriptStore.dart';
@@ -68,12 +70,15 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Text('脚本', style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  context.l10n.scripts,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const Spacer(),
                 TextButton.icon(
                   onPressed: () => setState(() => _showInstall = !_showInstall),
                   icon: const Icon(Icons.add),
-                  label: const Text('安装'),
+                  label: Text(context.l10n.localModelsInstall),
                 ),
               ],
             ),
@@ -85,7 +90,7 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                   hintText: 'https://example.com/script.user.js',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
-                    tooltip: '从 URL 安装',
+                    tooltip: context.l10n.uiWorkspaceUserscriptSheetTooltip,
                     onPressed: _installingFromUrl ? null : _installFromUrl,
                     icon: _installingFromUrl
                         ? const SizedBox(
@@ -104,7 +109,7 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                   hintText: 'scripts/example.user.js',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
-                    tooltip: '从工作区文件安装',
+                    tooltip: context.l10n.uiWorkspaceUserscriptSheetTooltip2,
                     onPressed: _installingFromWorkspace
                         ? null
                         : _installFromWorkspaceFile,
@@ -123,8 +128,8 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                 controller: _sourceController,
                 minLines: 4,
                 maxLines: 8,
-                decoration: const InputDecoration(
-                  hintText: '粘贴 .user.js 内容',
+                decoration: InputDecoration(
+                  hintText: context.l10n.uiWorkspaceUserscriptSheetHintText,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -133,7 +138,7 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                 alignment: Alignment.centerRight,
                 child: FilledButton(
                   onPressed: _installFromSource,
-                  child: const Text('安装脚本'),
+                  child: Text(context.l10n.uiWorkspaceUserscriptSheetChild),
                 ),
               ),
             ],
@@ -152,9 +157,11 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                   ),
                   _UserscriptPageRunSection(pageRuns: pageRuns),
                   if (scripts.isEmpty)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.all(18),
-                      child: Text('还没有安装脚本'),
+                      child: Text(
+                        context.l10n.uiWorkspaceUserscriptSheetChild2,
+                      ),
                     )
                   else
                     for (final script in scripts)
@@ -175,7 +182,9 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                             if (script.knownGrants.isNotEmpty)
                               script.knownGrants.join(', '),
                             if (script.unknownGrants.isNotEmpty)
-                              '未知：${script.unknownGrants.join(', ')}',
+                              context.l10n.uiWorkspaceUserscriptSheetSubtitle(
+                                (script.unknownGrants.join(', ')).toString(),
+                              ),
                           ].join(' | '),
                         ),
                         secondary: _UserscriptItemActions(
@@ -196,7 +205,7 @@ class _WorkspaceUserscriptSheetState extends State<WorkspaceUserscriptSheet> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Text(
-                        '日志',
+                        context.l10n.uiWorkspaceUserscriptSheetChild3,
                         style: Theme.of(context).textTheme.labelLarge,
                       ),
                     ),
@@ -332,7 +341,7 @@ class _UserscriptItemActions extends StatelessWidget {
       child: Row(
         children: <Widget>[
           IconButton(
-            tooltip: '检查更新',
+            tooltip: context.l10n.extensionsCheckUpdates,
             onPressed: canCheckUpdate && !checkingUpdate ? onCheckUpdate : null,
             icon: checkingUpdate
                 ? const SizedBox(
@@ -346,7 +355,7 @@ class _UserscriptItemActions extends StatelessWidget {
             padding: EdgeInsets.zero,
           ),
           IconButton(
-            tooltip: '删除',
+            tooltip: context.l10n.delete,
             onPressed: onRemove,
             icon: const Icon(Icons.delete_outline, size: 18),
             visualDensity: VisualDensity.compact,
@@ -379,11 +388,14 @@ class _UserscriptPageRunSection extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text('页面运行状态', style: theme.textTheme.labelLarge),
+              Text(
+                context.l10n.uiWorkspaceUserscriptSheetChildren,
+                style: theme.textTheme.labelLarge,
+              ),
               const SizedBox(height: 6),
               if (pageRuns.isEmpty)
                 Text(
-                  '当前还没有页面运行记录',
+                  context.l10n.uiWorkspaceUserscriptSheetChildren2,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -443,10 +455,13 @@ class _UserscriptMenuCommandSection extends StatelessWidget {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  Text('当前页面菜单', style: theme.textTheme.labelLarge),
+                  Text(
+                    context.l10n.uiWorkspaceUserscriptSheetChildren3,
+                    style: theme.textTheme.labelLarge,
+                  ),
                   const Spacer(),
                   IconButton(
-                    tooltip: '刷新菜单',
+                    tooltip: context.l10n.uiWorkspaceUserscriptSheetTooltip3,
                     onPressed: onRefresh,
                     icon: const Icon(Icons.refresh, size: 18),
                     visualDensity: VisualDensity.compact,
@@ -470,7 +485,9 @@ class _UserscriptMenuCommandSection extends StatelessWidget {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Text(
-                        '加载脚本菜单失败：${snapshot.error}',
+                        context.l10n.uiWorkspaceUserscriptSheetChild4(
+                          (snapshot.error).toString(),
+                        ),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.error,
                         ),
@@ -482,7 +499,7 @@ class _UserscriptMenuCommandSection extends StatelessWidget {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Text(
-                        '当前页面没有脚本菜单',
+                        context.l10n.uiWorkspaceUserscriptSheetChild5,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -525,7 +542,7 @@ class _UserscriptInstallPreviewDialog extends StatelessWidget {
     final theme = Theme.of(context);
     final metadata = preview.metadata;
     return AlertDialog(
-      title: const Text('安装脚本'),
+      title: Text(context.l10n.uiWorkspaceUserscriptSheetChild),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -536,7 +553,7 @@ class _UserscriptInstallPreviewDialog extends StatelessWidget {
               Text(
                 metadata.name,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: OperitFontWeight.bold,
                 ),
               ),
               if (metadata.description.isNotEmpty) ...<Widget>[
@@ -544,19 +561,49 @@ class _UserscriptInstallPreviewDialog extends StatelessWidget {
                 Text(metadata.description),
               ],
               const SizedBox(height: 12),
-              _PreviewLine(label: '版本', value: metadata.version),
-              _PreviewLine(label: '命名空间', value: metadata.namespace),
+              _PreviewLine(
+                label: context.l10n.version,
+                value: metadata.version,
+              ),
+              _PreviewLine(
+                label: context.l10n.uiWorkspaceUserscriptSheetLabel,
+                value: metadata.namespace,
+              ),
               if (metadata.author.isNotEmpty)
-                _PreviewLine(label: '作者', value: metadata.author),
+                _PreviewLine(
+                  label: context.l10n.author,
+                  value: metadata.author,
+                ),
               if (preview.sourceUrl != null)
-                _PreviewLine(label: '来源', value: preview.sourceUrl!),
+                _PreviewLine(
+                  label: context.l10n.source,
+                  value: preview.sourceUrl!,
+                ),
               const SizedBox(height: 12),
-              _PreviewChips(label: '匹配', values: metadata.matches),
-              _PreviewChips(label: '包含', values: metadata.includes),
-              _PreviewChips(label: '排除', values: metadata.excludes),
-              _PreviewChips(label: '连接', values: metadata.connects),
-              _PreviewChips(label: '能力', values: preview.knownGrants),
-              _PreviewChips(label: '未知能力', values: preview.unknownGrants),
+              _PreviewChips(
+                label: context.l10n.uiWorkspaceUserscriptSheetLabel2,
+                values: metadata.matches,
+              ),
+              _PreviewChips(
+                label: context.l10n.uiWorkspaceUserscriptSheetLabel3,
+                values: metadata.includes,
+              ),
+              _PreviewChips(
+                label: context.l10n.uiWorkspaceUserscriptSheetLabel4,
+                values: metadata.excludes,
+              ),
+              _PreviewChips(
+                label: context.l10n.settingsRuntimeConnect,
+                values: metadata.connects,
+              ),
+              _PreviewChips(
+                label: context.l10n.settingsModelCapabilities,
+                values: preview.knownGrants,
+              ),
+              _PreviewChips(
+                label: context.l10n.uiWorkspaceUserscriptSheetLabel5,
+                values: preview.unknownGrants,
+              ),
               if (preview.blockedReasons.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 10),
                 DecoratedBox(
@@ -570,7 +617,7 @@ class _UserscriptInstallPreviewDialog extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          '需要注意',
+                          context.l10n.uiWorkspaceUserscriptSheetChildren4,
                           style: theme.textTheme.labelLarge?.copyWith(
                             color: theme.colorScheme.onErrorContainer,
                           ),
@@ -595,11 +642,11 @@ class _UserscriptInstallPreviewDialog extends StatelessWidget {
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
+          child: Text(context.l10n.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('安装'),
+          child: Text(context.l10n.localModelsInstall),
         ),
       ],
     );

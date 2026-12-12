@@ -1,3 +1,5 @@
+import 'package:operit2/l10n/AppLocalization.dart';
+
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
@@ -31,27 +33,28 @@ class SidebarMoreMenuButton<T> extends StatelessWidget {
     required this.actions,
     required this.onSelected,
     required this.color,
-    this.tooltip = '更多操作',
+    this.tooltip,
     this.onMenuOpenChanged,
     this.compact = false,
+    this.child,
   });
 
   final List<SidebarMenuAction<T>> actions;
   final ValueChanged<T> onSelected;
   final Color color;
-  final String tooltip;
+  final String? tooltip;
   final ValueChanged<bool>? onMenuOpenChanged;
   final bool compact;
+  final Widget? child;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final side = compact ? 20.0 : 24.0;
-    return SizedBox(
-      width: side,
-      height: side,
+    return SizedBox.square(
+      dimension: side,
       child: PopupMenuButton<T>(
-        tooltip: tooltip,
+        tooltip: (tooltip ?? context.l10n.localModelsMoreActions),
         padding: EdgeInsets.zero,
         borderRadius: BorderRadius.circular(6),
         color: Color.alphaBlend(
@@ -75,11 +78,9 @@ class SidebarMoreMenuButton<T> extends StatelessWidget {
           onMenuOpenChanged?.call(false);
           onSelected(action);
         },
-        child: ThemeHistoryMoreGlyph(
-          color: color,
-          side: side,
-          compact: compact,
-        ),
+        child:
+            child ??
+            ThemeHistoryMoreGlyph(color: color, side: side, compact: compact),
         itemBuilder: (context) => buildSidebarMenuItems(context, actions),
       ),
     );
@@ -142,36 +143,36 @@ List<PopupMenuEntry<T>> buildSidebarMenuItems<T>(
         child: Tooltip(
           message: action.tooltip ?? '',
           child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              action.icon,
-              size: 14.5,
-              color: !action.enabled
-                  ? colorScheme.onSurface.withValues(alpha: 0.38)
-                  : action.danger
-                  ? colorScheme.error.withValues(alpha: 0.90)
-                  : colorScheme.onSurfaceVariant.withValues(alpha: 0.85),
-            ),
-            const SizedBox(width: 9),
-            Flexible(
-              child: Text(
-                action.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: !action.enabled
-                      ? colorScheme.onSurface.withValues(alpha: 0.38)
-                      : action.danger
-                      ? colorScheme.error.withValues(alpha: 0.90)
-                      : colorScheme.onSurface.withValues(alpha: 0.92),
-                  letterSpacing: -0.1,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                action.icon,
+                size: 14.5,
+                color: !action.enabled
+                    ? colorScheme.onSurface.withValues(alpha: 0.38)
+                    : action.danger
+                    ? colorScheme.error.withValues(alpha: 0.90)
+                    : colorScheme.onSurfaceVariant.withValues(alpha: 0.85),
+              ),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(
+                  action.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: OperitFontWeight.medium,
+                    color: !action.enabled
+                        ? colorScheme.onSurface.withValues(alpha: 0.38)
+                        : action.danger
+                        ? colorScheme.error.withValues(alpha: 0.90)
+                        : colorScheme.onSurface.withValues(alpha: 0.92),
+                    letterSpacing: -0.1,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
           ),
         ),
       ),

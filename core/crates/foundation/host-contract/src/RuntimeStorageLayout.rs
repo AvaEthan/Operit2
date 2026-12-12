@@ -93,6 +93,12 @@ pub const SECURE_ROOT_PATH_PREFIX: &str = "secure/";
 pub const VFS_WORKSPACE_ROOT: &str = "/operitapp/workspaces";
 pub const VFS_OUTPUT_ROOT: &str = "/operitapp/outputs";
 pub const VFS_RUNTIME_ROOT: &str = "/operitapp/data";
+/// Owns persistent local project files separately from replicated workspace bodies.
+pub const LOCAL_WORKSPACES: RuntimeStoragePathDefinition = RuntimeStoragePathDefinition::tree(
+    "runtime/data/local_workspaces", RuntimeStorageOwnership::CoreNode,
+);
+pub const LOCAL_WORKSPACES_DIR_PATH: &str = LOCAL_WORKSPACES.path;
+pub const VFS_LOCAL_WORKSPACES_ROOT: &str = "/operitapp/data/data/local_workspaces";
 pub const MANAGED_FILE_ROOTS: [(&str, &str); 3] = [
     (VFS_WORKSPACE_ROOT, WORKSPACE_DIR_PATH),
     (VFS_OUTPUT_ROOT, RUNTIME_CHAT_OUTPUTS_DIR_PATH),
@@ -364,6 +370,8 @@ pub const LEGACY_CHAT_ATTACHMENTS_DIR_PATH: &str = LEGACY_CHAT_ATTACHMENTS.path;
 pub const RUNTIME_SYNC: RuntimeStoragePathDefinition =
     RuntimeStoragePathDefinition::tree("runtime/sync", RuntimeStorageOwnership::CoreNode);
 pub const RUNTIME_SYNC_DIR_PATH: &str = RUNTIME_SYNC.path;
+/// Node-local sync journal identity; portable snapshots must never carry it to another device.
+pub const RUNTIME_SYNC_LOCAL_DEVICE_ID_PATH: &str = "runtime/sync/local_device_id";
 pub const RUNTIME_SYNC_PREFERENCE_LAYOUT_PATH: &str = "runtime/sync/preference_layout.preferences.json";
 pub const RUNTIME_SYNC_PREFERENCES_PAYLOADS_DIR_PATH: &str = "runtime/sync/preferences_payloads";
 pub const RUNTIME_MODEL_CONNECTION_TEST_CACHE_DIR_PATH: &str =
@@ -557,6 +565,9 @@ pub const RUNTIME_STORAGE_PATH_DEFINITIONS: &[RuntimeStoragePathDefinition] = &[
     RUNTIME_SPACE_DOCTOR_COUNTERS,
     TERMINAL_PROFILES,
     TERMINAL_ROOTFS,
+    LOCAL_WORKSPACES,
+    // Preserve ownership of files created by the earlier local-workspace layout.
+    RuntimeStoragePathDefinition::tree("runtime/local_workspaces", RuntimeStorageOwnership::CoreNode),
     RuntimeStoragePathDefinition::exact(CURRENT_CHAT_ID_PREFERENCES_PATH, RuntimeStorageOwnership::CoreNode),
     CLIENT_RUNTIME_BOOTSTRAP,
     RUNTIME_APPLICATION_ZOOM,

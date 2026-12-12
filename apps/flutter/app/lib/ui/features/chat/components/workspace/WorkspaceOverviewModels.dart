@@ -3,6 +3,8 @@
 import '../../../../../core/proxy/generated/CoreProxyModels.g.dart'
     as core_proxy;
 
+enum WorkspaceFolderAction { external, storage, internal }
+
 class WorkspaceContributionUsage {
   /// Creates a display record retaining the exact owner and opaque section ID.
   const WorkspaceContributionUsage({
@@ -151,6 +153,27 @@ class WorkspaceMountedFolder {
   final String name;
   final String path;
   final String relativePath;
+
+  /// Labels declared internal namespaces independently of their platform backing directory.
+  bool? get shared {
+    final address = Uri.parse(path);
+    final local = address.hasAuthority
+        ? '/${address.host}${address.path}'
+        : address.path;
+    if (local.startsWith('/operitapp/workspaces/') ||
+        local.startsWith('/app/workspaces/')) {
+      return true;
+    }
+    if (local.startsWith('/operitapp/data/data/local_workspaces/') ||
+        local.startsWith('/app/data/data/local_workspaces/')) {
+      return false;
+    }
+    return null;
+  }
+
+  /// Shows the readable disk name while retaining the local folder's distinct relative alias.
+  String get displayName =>
+      shared == false ? Uri.parse(path).pathSegments.last : name;
 }
 
 class WorkspaceOverviewUsage {

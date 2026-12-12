@@ -1,11 +1,11 @@
 // ignore_for_file: file_names
 
+import 'package:operit2/l10n/AppLocalization.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/backup/ChatBackupDirectoryStorage.dart';
 import '../../core/backup/ChatBackupService.dart';
 import '../../core/proxy/generated/CoreProxyModels.g.dart';
-import '../../l10n/generated/app_localizations.dart';
 
 /// Browses database backups from a folder chosen for this restore session.
 class ChatBackupRestorePanel extends StatefulWidget {
@@ -95,7 +95,7 @@ class _ChatBackupRestorePanelState extends State<ChatBackupRestorePanel> {
     final source = _source;
     final selected = _selected;
     if (_busy || source == null || selected == null) return;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     _confirming = true;
     _setBusy(true);
     try {
@@ -142,7 +142,7 @@ class _ChatBackupRestorePanelState extends State<ChatBackupRestorePanel> {
   /// Shows the restore source and dated choices, with one action for the selected backup.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     final material = MaterialLocalizations.of(context);
     final source = _source;
@@ -211,7 +211,7 @@ class _ChatBackupRestorePanelState extends State<ChatBackupRestorePanel> {
                     : Icons.radio_button_unchecked,
               ),
               title: Text(
-                '${material.formatMediumDate(DateTime.fromMillisecondsSinceEpoch(snapshot.createdAt))} 路 '
+                '+expr+'
                 '${material.formatTimeOfDay(TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(snapshot.createdAt)))}',
               ),
               subtitle: Text(snapshot.name),

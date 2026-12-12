@@ -452,7 +452,7 @@ mod tests {
     };
     use operit_plugin_sdk::javascript::{
         JsExecutionEngine, JsExecutionHost, JsPackageRuntime, JsPackageToolSelection, JsToolCallRequest, JsToolCallResult,
-        JsToolNameResolutionRequest, JsToolPkgIpcCompletion, JsToolPkgIpcRequest,
+        JsToolNameResolutionRequest, JsToolPkgIpcRequest,
         JsToolPkgResourceRequest, JsToolPkgWasmRequest, JsToolPkgWasmResult, ToolPkgConfigScope,
         ToolPkgExecutionContext,
     };
@@ -609,22 +609,22 @@ mod tests {
         /// Rejects Compose DSL controller commands in manager tests.
         fn handle_compose_webview_controller_command(
             &self,
-            _payload: &serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
-            Err("Compose DSL WebView control is not part of this test".to_string())
+            _payload: serde_json::Value,
+        ) -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<serde_json::Value, String>> {
+            Box::pin(async { Err("Compose DSL WebView control is not part of this test".to_string()) })
         }
 
         /// Rejects Compose DSL file-picker requests in manager tests.
         fn open_compose_file_picker(
             &self,
-            _payload: &serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
-            Err("Compose DSL file picking is not part of this test".to_string())
+            _payload: serde_json::Value,
+        ) -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<serde_json::Value, String>> {
+            Box::pin(async { Err("Compose DSL file picking is not part of this test".to_string()) })
         }
 
         /// Rejects Compose DSL file-save requests in manager tests.
-        fn save_compose_file(&self, _payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-            Err("Compose DSL file saving is not part of this test".to_string())
+        fn save_compose_file(&self, _payload: serde_json::Value) -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<serde_json::Value, String>> {
+            Box::pin(async { Err("Compose DSL file saving is not part of this test".to_string()) })
         }
 
         /// Reports no imported packages in manager tests.
@@ -661,13 +661,11 @@ mod tests {
         }
 
         /// Rejects ToolPkg IPC in manager tests.
-        fn invoke_toolpkg_ipc_async(
+        fn invoke_toolpkg_ipc(
             &self,
             _request: JsToolPkgIpcRequest,
-            completion: JsToolPkgIpcCompletion,
-        ) -> Result<(), String> {
-            completion(Err("ToolPkg IPC is not part of this test".to_string()));
-            Ok(())
+        ) -> operit_plugin_sdk::javascript::JsExecutionFuture<Result<Value, String>> {
+            Box::pin(async { Err("ToolPkg IPC is not part of this test".to_string()) })
         }
 
     }
@@ -729,6 +727,7 @@ mod tests {
         }
     }
 
+    #[operit_host_api::async_trait]
     impl FileSystemHost for RejectingFileSystemHost {
         /// Returns the test host label.
         fn envLabel(&self) -> &str {
@@ -826,12 +825,12 @@ mod tests {
         }
 
         /// Rejects host file opening.
-        fn openFile(&self, _path: &str) -> HostResult<()> {
+        async fn openFile(&self, _path: &str) -> HostResult<()> {
             Self::unsupported()
         }
 
         /// Rejects host file sharing.
-        fn shareFile(&self, _path: &str, _title: &str) -> HostResult<()> {
+        async fn shareFile(&self, _path: &str, _title: &str) -> HostResult<()> {
             Self::unsupported()
         }
     }
@@ -859,6 +858,7 @@ mod tests {
         }
     }
 
+    #[operit_host_api::async_trait]
     impl FileSystemHost for DownloadedToolPkgFileSystemHost {
         /// Returns the test host label.
         fn envLabel(&self) -> &str {
@@ -964,12 +964,12 @@ mod tests {
         }
 
         /// Rejects host file opening.
-        fn openFile(&self, _path: &str) -> HostResult<()> {
+        async fn openFile(&self, _path: &str) -> HostResult<()> {
             Self::unsupported()
         }
 
         /// Rejects host file sharing.
-        fn shareFile(&self, _path: &str, _title: &str) -> HostResult<()> {
+        async fn shareFile(&self, _path: &str, _title: &str) -> HostResult<()> {
             Self::unsupported()
         }
     }
@@ -997,6 +997,7 @@ mod tests {
         }
     }
 
+    #[operit_host_api::async_trait]
     impl FileSystemHost for DownloadedStandaloneJsFileSystemHost {
         /// Returns the test host label.
         fn envLabel(&self) -> &str {
@@ -1102,12 +1103,12 @@ mod tests {
         }
 
         /// Rejects host file opening.
-        fn openFile(&self, _path: &str) -> HostResult<()> {
+        async fn openFile(&self, _path: &str) -> HostResult<()> {
             Self::unsupported()
         }
 
         /// Rejects host file sharing.
-        fn shareFile(&self, _path: &str, _title: &str) -> HostResult<()> {
+        async fn shareFile(&self, _path: &str, _title: &str) -> HostResult<()> {
             Self::unsupported()
         }
     }

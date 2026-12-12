@@ -1,44 +1,59 @@
-"""Exercise the Debian 12 CLI build driver's pure helpers without containers."""
-
-from __future__ import annotations
-
-import sys
-import unittest
+"""Check tracked-source isolation and Debian ABI validation without a compiler."""
+import argparse
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "tools" / "build_scripts"))
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/build_scripts"))
 import build_cli_linux_debian12 as driver
 
 
-class HighestGlibcVersionTests(unittest.TestCase):
-    def test_returns_the_highest_referenced_symbol_version(self):
-        output = "\n".join(
-            (
-                "0000000000000000 g DF .init 0000000000000000 GLIBC_2.34 __libc_start_main",
-                "0000000000000000 g DF .text 0000000000000000 GLIBC_2.2.5 malloc",
-                "0000000000000000 w DF .text 0000000000000000 GLIBC_2.35 pthread_create",
-            )
-        )
-        self.assertEqual(driver.highest_glibc_version(output), (2, 35))
-
-    def test_compares_multi_part_versions_numerically(self):
-        self.assertEqual(driver.highest_glibc_version("R GLIBC_2.10\nR GLIBC_2.9\n"), (2, 10))
-
-    def test_returns_none_without_glibc_symbols(self):
-        self.assertIsNone(driver.highest_glibc_version("no symbols here"))
-
-
-class SelectedArchesTests(unittest.TestCase):
-    def test_host_resolves_to_the_detected_host_architecture(self):
-        self.assertIn(driver.selected_arches("host"), (["x86_64"], ["aarch64"]))
-
-    def test_all_lists_both_targets_in_release_order(self):
+class DebianBuildTests(unittest.TestCase):
+    """Exercise real Git indexes and table-driven build settings."""
+    def test_glibc_and_architectures(self):
+        """Compare ABI versions numerically and reject absent or unsupported symbols."""
         self.assertEqual(driver.selected_arches("all"), ["x86_64", "aarch64"])
-
-    def test_explicit_arch_passes_through(self):
+        self.assertIn(driver.selected_arches("host"), [["x86_64"], ["aarch64"]])
         self.assertEqual(driver.selected_arches("aarch64"), ["aarch64"])
+        self.assertEqual(driver.highest_glibc_version("GLIBC_2.10\nGLIBC_2.9"), (2, 10))
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / "operit2"
+            for symbols, expected in [("GLIBC_2.36 GLIBC_2.2.5", "2.36"), ("GLIBC_2.38", None), ("none", None)]:
+                binary.with_suffix(".symbols").write_text(symbols)
+                if expected:
+                    self.assertEqual(driver.verify_glibc_version(binary), expected)
+                else:
+                    with self.assertRaises(RuntimeError): driver.verify_glibc_version(binary)
+        with self.assertRaisesRegex(RuntimeError, "KEY=VALUE"):
+            driver.passthrough_environment(argparse.Namespace(env=["BROKEN"]))
+
+    def test_sources_follow_git_while_builder_caches_stay_private(self):
+        """Include edits and removals, exclude host caches and retain only builder-owned generated files."""
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout, workspace = Path(temporary) / "checkout", Path(temporary) / "workspace"
+            checkout.mkdir()
+            subprocess.run(["git", "-C", str(checkout), "init", "--quiet"], check=True)
+            (checkout / ".gitignore").write_text(".venv/\n")
+            (checkout / "source.txt").write_text("tracked")
+            subprocess.run(["git", "-C", str(checkout), "add", "."], check=True)
+            (checkout / ".venv").mkdir()
+            (checkout / ".venv/python").write_text("host interpreter")
+            (checkout / "notes.txt").write_text("untracked")
+            driver.sync_workspace(checkout, workspace)
+            self.assertEqual(driver.git_files(workspace), {".gitignore", "source.txt"})
+            self.assertFalse((workspace / ".venv").exists())
+            self.assertFalse((workspace / "notes.txt").exists())
+            (workspace / "generated.wasm").write_bytes(b"container-owned")
+            (checkout / "source.txt").write_text("edited, not staged")
+            driver.sync_workspace(checkout, workspace)
+            self.assertEqual((workspace / "source.txt").read_text(), "edited, not staged")
+            (checkout / "source.txt").unlink()
+            driver.sync_workspace(checkout, workspace)
+            self.assertEqual(driver.git_files(workspace), {".gitignore"})
+            self.assertFalse((workspace / "source.txt").exists())
+            self.assertEqual((workspace / "generated.wasm").read_bytes(), b"container-owned")
 
 
 if __name__ == "__main__":

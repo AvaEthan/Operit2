@@ -410,16 +410,7 @@ class ComposeDslWebViewHostRegistry {
     );
     if (binding == null) {
       final boundKeys = _bindings[executionContextKey]?.keys.join(',') ?? '';
-      if (command == 'getState') {
-        ClientLogger.v(
-          'event=controller_command_pending_binding '
-          'context=$executionContextKey key=$controllerKey command=$command '
-          'boundKeys=$boundKeys',
-          tag: _composeDslWebViewLogTag,
-          verboseLevel: VerboseLevel.level3,
-        );
-        return _bridgeSuccess(null);
-      }
+      if (command == 'getState') return _bridgeSuccess(null);
       if (command == 'addJavascriptInterface') {
         ClientLogger.v(
           'event=controller_command_pending_binding '
@@ -645,7 +636,7 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
   bool _servingVfsFiles = false;
   Brightness? _brightness;
   Future<void> _themeUpdate = Future<void>.value();
-  Future<void> _bridgeChannelRegistration = Future<void>.value();
+  late final Future<void> _hostCallbackRegistration;
   Future<void> _bridgeScriptUpdate = Future<void>.value();
   String? _bridgeUserScriptIdentifier;
   String? _bridgeUserScriptSource;
@@ -700,11 +691,16 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
             child: webView,
           )
         : webView;
-    if (_supportsComposeDslPageHooks) {
-      _bridgeChannelRegistration = _controller.addJavaScriptChannel(
-        composeDslWebViewBridgeChannelName,
-        onMessageReceived: _handleBridgeMessage,
-      );
+    final supportsPageHooks = _supportsComposeDslPageHooks;
+    _hostCallbackRegistration = Future.wait<void>([
+      _controller.platform.enableFileChooser(),
+      if (supportsPageHooks)
+        _controller.addJavaScriptChannel(
+          composeDslWebViewBridgeChannelName,
+          onMessageReceived: _handleBridgeMessage,
+        ),
+    ]);
+    if (supportsPageHooks) {
       _controller.setOnConsoleMessage(_handleConsoleMessage);
     }
     if (_supportsJavaScriptDialogCallbacks) {
@@ -797,6 +793,7 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
     final descriptor = _boundControllerDescriptor;
     final boundExecutionContextKey = _boundExecutionContextKey;
     if (descriptor != null && boundExecutionContextKey != null) {
+      _emitControllerSnapshot(descriptor, null);
       ComposeDslWebViewHostRegistry.unbind(
         executionContextKey: boundExecutionContextKey,
         controllerKey: descriptor.key,
@@ -1061,7 +1058,7 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
   /// Serializes native document-start registration before navigation or interface updates.
   Future<void> _prepareDocumentStartBridge() {
     _bridgeScriptUpdate = _bridgeScriptUpdate.then((_) async {
-      await _bridgeChannelRegistration;
+      await _hostCallbackRegistration;
       if (!mounted || !_supportsComposeDslPageHooks) return;
       final source = buildComposeDslWebViewBridgeRuntimeScript(
         javascriptInterfaces: _javascriptInterfaces,
@@ -1229,7 +1226,7 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
   Future<void> _load() async {
     try {
       await _themeUpdate;
-      await _bridgeChannelRegistration;
+      await _hostCallbackRegistration;
       await _prepareDocumentStartBridge();
       if (!mounted) return;
       if (mounted) {
@@ -1322,8 +1319,11 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
         (descriptor.routeInstanceId == null ||
             descriptor.routeInstanceId == hostContext.routeInstanceId);
     if (current != null &&
-        (!nextBindable || current.key != descriptor.key) &&
+        (!nextBindable ||
+            current.key != descriptor.key ||
+            currentExecutionContextKey != hostContext.executionContextKey) &&
         currentExecutionContextKey != null) {
+      _emitControllerSnapshot(current, null);
       ComposeDslWebViewHostRegistry.unbind(
         executionContextKey: currentExecutionContextKey,
         controllerKey: current.key,
@@ -1335,6 +1335,8 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
     if (descriptor == null || hostContext == null || !nextBindable) {
       return;
     }
+    final publishInitial =
+        _boundControllerDescriptor?.stateActionId != descriptor.stateActionId;
     _boundControllerDescriptor = descriptor;
     _boundExecutionContextKey = hostContext.executionContextKey;
     ComposeDslWebViewHostRegistry.bind(
@@ -1347,6 +1349,7 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
       loadHtml: _loadHtml,
       state: _stateSnapshot(),
     );
+    if (publishInitial) _emitControllerSnapshot(descriptor, _stateSnapshot());
   }
 
   Future<void> _refreshStateFromController() async {
@@ -1386,8 +1389,22 @@ class _ComposeDslWebViewState extends State<ComposeDslWebView> {
       );
     }
     if (forceEmit || snapshot != previous) {
+      if (descriptor != null && snapshot != previous) {
+        _emitControllerSnapshot(descriptor, snapshot);
+      }
       _emit(_callbackIds.onStateChanged, snapshot.toPayload());
     }
+  }
+
+  /// Publishes the controller state through its existing Compose callback scope.
+  void _emitControllerSnapshot(
+    _ComposeDslWebViewControllerDescriptor descriptor,
+    ComposeDslWebViewStateSnapshot? snapshot,
+  ) {
+    _emit(descriptor.stateActionId, <String, Object?>{
+      '__no_render': true,
+      'state': snapshot?.toPayload(),
+    });
   }
 
   void _emitLifecycle(String type, {bool forceEmit = false}) {
@@ -1662,11 +1679,13 @@ class _ComposeDslWebViewControllerDescriptor {
     required this.key,
     required this.routeInstanceId,
     required this.executionContextKey,
+    required this.stateActionId,
   });
 
   final String key;
   final String? routeInstanceId;
   final String? executionContextKey;
+  final String? stateActionId;
 }
 
 class _ComposeDslWebViewRequest {
@@ -1801,6 +1820,7 @@ _ComposeDslWebViewControllerDescriptor? _controllerDescriptor(
   }
   return _ComposeDslWebViewControllerDescriptor(
     key: key,
+    stateActionId: _actionId(rawController['onStateSnapshot']),
     routeInstanceId: _string(
       rawController['routeInstanceId'],
     ).trim().ifNotEmpty,

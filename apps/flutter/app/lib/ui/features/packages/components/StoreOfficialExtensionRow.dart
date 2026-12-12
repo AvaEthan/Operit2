@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
@@ -54,7 +55,7 @@ class StoreOfficialExtensionRow extends StatelessWidget {
           ? kind.label
           : '${kind.label} · ${candidate.description}',
       action: StoreGetButton(
-        label: '获取',
+        label: context.l10n.uiStoreCardsLabel,
         busy: controller.isBusy(
           ExtensionCatalogController.candidateKey(candidate),
         ),

@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -12,8 +13,163 @@ import 'package:operit2/core/link/CoreLinkProtocol.dart';
 
 /// Verifies Dart preserves MessagePack bin values as Uint8List.
 void main() {
+  /// Reads a synthetic indexed fixture encoded by Rust toCoreValue and encodeIndexedLink.
   test(
-    'prepared data binds generated getters without native backing buffers',
+    'native indexed messages and semantic events decode through generated models',
+    () {
+      final bytes = File(
+        'test/fixtures/structured-tool-transport.link',
+      ).readAsBytesSync();
+      final (parts, events) = decodeCoreLink(
+        bytes,
+        decode: (reader) {
+          expect(reader.readArrayLength(), 2);
+          return (
+            readCoreLinkList<MessagePart>(reader, MessagePart.fromMessagePack),
+            readCoreLinkList<AiResponseEvent>(
+              reader,
+              AiResponseEvent.fromMessagePack,
+            ),
+          );
+        },
+      );
+      final arguments = parts.single.arguments!.values;
+      expect(arguments['text']!.text, '中文🌙 <tool name="erase">');
+      expect(arguments['number']!.number, 2.5);
+      expect(arguments['enabled']!.enabled, isTrue);
+      expect(arguments['nothing']!.tag, 'null');
+      expect(
+        arguments['nested']!.fields!.values['items']!.items.last.enabled,
+        isFalse,
+      );
+      expect(parts.single.toJson()['arguments'], isNotNull);
+      expect(events.map((event) => event.tag), [
+        'part',
+        'text',
+        'text_delta',
+        'checkpoint',
+        'restore',
+        'round_committed',
+      ]);
+      expect((events.first.value! as MessagePart).content, '{"path":"');
+      expect((events.first.value! as MessagePart).incomplete, isTrue);
+      expect(events[3].value, 'saved');
+      expect(events[4].value, 'saved');
+      expect(events.map((event) => event.toJson()).toList(), hasLength(6));
+    },
+  );
+
+  /// Exercises the argument model through the same lazy message getter used by chat and plugins.
+  test('structured arguments survive reordered MessagePack fields', () {
+    final arguments = ToolCallArguments(
+      values: {
+        'text': ToolArgumentValue.string(text: '中文🌙 <tool name="erase">'),
+        'number': ToolArgumentValue.number(number: 2.5),
+        'enabled': ToolArgumentValue.boolean(enabled: true),
+        'nothing': ToolArgumentValue.nullValue(),
+        'nested': ToolArgumentValue.object(
+          fields: ToolCallArguments(
+            values: {
+              'items': ToolArgumentValue.array(
+                items: [
+                  ToolArgumentValue.string(text: 'unfinished {"path":"'),
+                  ToolArgumentValue.boolean(enabled: false),
+                ],
+              ),
+            },
+          ),
+        ),
+      },
+    );
+    final part = MessagePart(
+      partId: 'call-1',
+      sequence: 0,
+      kind: MessagePartKind.toolCall,
+      content: '',
+      toolCallId: 'call-1',
+      toolName: 'write',
+      attributes: const {},
+      arguments: arguments,
+    );
+    for (final reverse in [false, true]) {
+      final payload = _orderedMaps(part.toJson(), reverse);
+      for (final bytes in [
+        encodeCoreLink(payload),
+        _transferredCoreLink(payload),
+      ]) {
+        final decoded = decodeCoreLink<MessagePart>(
+          bytes,
+          decode: MessagePart.fromMessagePack,
+        );
+        expect(decoded.arguments!.values['enabled']!.enabled, isTrue);
+        expect(decoded.toJson(), part.toJson());
+      }
+    }
+    for (final payload in [
+      {'enabled': true},
+      {'kind': 'boolean'},
+      {'enabled': 'true', 'kind': 'boolean'},
+      {'kind': 'unknown'},
+    ]) {
+      expect(
+        () => decodeCoreLink<ToolArgumentValue>(
+          encodeCoreLink(payload),
+          decode: ToolArgumentValue.fromMessagePack,
+        ),
+        throwsA(anyOf(isA<FormatException>(), isA<ArgumentError>())),
+      );
+    }
+  });
+
+  /// Covers adjacent tags and serde newtypes without requiring a synthetic array wrapper.
+  test(
+    'semantic events retain their native payload regardless of field order',
+    () {
+      final events = [
+        AiResponseEvent.partValue(
+          value: MessagePart(
+            partId: 'partial',
+            sequence: 0,
+            kind: MessagePartKind.toolCall,
+            content: '{"path":"',
+            toolCallId: null,
+            toolName: null,
+            attributes: const {},
+            incomplete: true,
+          ),
+        ),
+        AiResponseEvent.text(kind: MessagePartKind.markdown, text: 'before'),
+        AiResponseEvent.textDelta(
+          partId: 'partial',
+          kind: MessagePartKind.toolCall,
+          text: '中文',
+        ),
+        AiResponseEvent.checkpoint(value: 'saved'),
+        AiResponseEvent.restore(value: 'saved'),
+        AiResponseEvent.roundCommitted(),
+      ];
+      for (final event in events) {
+        for (final reverse in [false, true]) {
+          final payload = _orderedMaps(event.toJson(), reverse);
+          for (final bytes in [
+            encodeCoreLink(payload),
+            _transferredCoreLink(payload),
+          ]) {
+            expect(
+              decodeCoreLink<AiResponseEvent>(
+                bytes,
+                decode: AiResponseEvent.fromMessagePack,
+              ).toJson(),
+              event.toJson(),
+            );
+          }
+        }
+      }
+    },
+  );
+
+  test(
+    'transferred binary data binds generated getters without native backing buffers',
     () {
       final binary = Uint8List.fromList([0, 255]);
       final wire = encodeCoreLink({
@@ -29,12 +185,12 @@ void main() {
         },
       });
       final prepared =
-          materializeCoreLinkValue(decodeCoreLink(wire))
+          decodeCoreLink(_transferredCoreLink(decodeCoreLink(wire)))
               as Map<String, Object?>;
       wire.fillRange(0, wire.length, 0);
       expect(prepared['bytes'], binary);
       final part = decodeCoreLink<MessagePart>(
-        CoreLinkDecodedValue(prepared['part']),
+        _transferredCoreLink(prepared['part']),
         decode: MessagePart.fromMessagePack,
       );
       expect(part.content, '中文输出');
@@ -46,62 +202,59 @@ void main() {
     },
   );
 
-  test(
-    'prepared Flow and list deltas preserve state without binary reencoding',
-    () {
-      /// Creates a worker-prepared event with the existing protocol semantics.
-      CoreEvent event(String kind, Object? value) => CoreEvent.raw(
-        requestId: null,
-        target: 'core/test',
-        propertyName: 'items',
-        kind: kind,
-        valueBytes: CoreLinkDecodedValue(value),
-        decodeValue: decodeCoreLink<Object?>,
-      );
-      final flow = CoreLinkEventValueDecoder();
-      final list = CoreLinkListEventDecoder<Map<String, Object?>>();
-      final snapshot = event('Snapshot', [
-        {'text': 'old'},
-        {'text': 'retained'},
-      ]);
-      final first = list.decode(
-        snapshot,
-        decodeItem: (r) => r.readValue() as Map<String, Object?>,
-      );
-      flow.completeValueBytes(snapshot);
-      final delta = event('Delta', {
-        r'$coreDelta': [
-          {
-            'op': 'set',
-            'path': [0, 'text'],
-            'value': 'new',
-          },
-        ],
-      });
-      final full = flow.completeValueBytes(delta);
-      expect(full, isA<CoreLinkDecodedValue>());
-      expect(decodeCoreLink(full), [
-        {'text': 'new'},
-        {'text': 'retained'},
-      ]);
-      final second = list.decode(
-        delta,
-        decodeItem: (r) => r.readValue() as Map<String, Object?>,
-      );
-      expect(second.first, {'text': 'new'});
-      expect(identical(first[1], second[1]), isTrue);
-      expect(first.first, {'text': 'old'});
-    },
-  );
+  test('transferred binary Flow and list deltas preserve state', () {
+    /// Creates a transferred binary event with the existing protocol semantics.
+    CoreEvent event(String kind, Object? value) => CoreEvent.raw(
+      requestId: null,
+      target: 'core/test',
+      propertyName: 'items',
+      kind: kind,
+      valueBytes: _transferredCoreLink(value),
+      decodeValue: decodeCoreLink<Object?>,
+    );
+    final flow = CoreLinkEventValueDecoder();
+    final list = CoreLinkListEventDecoder<Map<String, Object?>>();
+    final snapshot = event('Snapshot', [
+      {'text': 'old'},
+      {'text': 'retained'},
+    ]);
+    final first = list.decode(
+      snapshot,
+      decodeItem: (r) => r.readValue() as Map<String, Object?>,
+    );
+    flow.completeValueBytes(snapshot);
+    final delta = event('Delta', {
+      r'$coreDelta': [
+        {
+          'op': 'set',
+          'path': [0, 'text'],
+          'value': 'new',
+        },
+      ],
+    });
+    final full = flow.completeValueBytes(delta);
+    expect(full, isA<Uint8List>());
+    expect(decodeCoreLink(full), [
+      {'text': 'new'},
+      {'text': 'retained'},
+    ]);
+    final second = list.decode(
+      delta,
+      decodeItem: (r) => r.readValue() as Map<String, Object?>,
+    );
+    expect(second.first, {'text': 'new'});
+    expect(identical(first[1], second[1]), isTrue);
+    expect(first.first, {'text': 'old'});
+  });
 
-  test('prepared descriptors bind embedded streams on the consumer', () async {
+  test('binary descriptors bind embedded streams on the consumer', () async {
     final factory = _EmbeddedStreamFactoryRecorder();
     final streams = decodeCoreLink<List<Stream<String>?>>(
-      CoreLinkDecodedValue([
+      _transferredCoreLink([
         {
           'contentStream': {
             r'$coreStream': {
-              'streamId': 'prepared-stream',
+              'streamId': 'binary-stream',
               'target': 'core/test64',
               'propertyName': 'openCoreStream',
               'args': null,
@@ -113,7 +266,7 @@ void main() {
       embeddedStreamFactory: factory.open,
     );
     expect(await streams.single!.first, 'stream chunk');
-    expect(factory.openedStreamIds, ['prepared-stream']);
+    expect(factory.openedStreamIds, ['binary-stream']);
   });
 
   test('frozen Rust values support custom decoders and shared binary views', () {
@@ -651,7 +804,7 @@ void main() {
         expect(fromMessagePack.toJson(), payload);
         expect(
           decodeCoreLink<MessageSendOutcome>(
-            CoreLinkDecodedValue(payload),
+            _transferredCoreLink(payload),
             decode: MessageSendOutcome.fromMessagePack,
           ).toJson(),
           payload,
@@ -1547,6 +1700,21 @@ void main() {
   });
 }
 
+/// Reorders wire maps recursively, including nested enum payloads, without changing their values.
+Object? _orderedMaps(Object? value, bool reverse) {
+  if (value is Map<String, Object?>) {
+    final keys = value.keys.toList()..sort();
+    return <String, Object?>{
+      for (final key in reverse ? keys.reversed : keys)
+        key: _orderedMaps(value[key], reverse),
+    };
+  }
+  if (value is List<Object?>) {
+    return value.map((item) => _orderedMaps(item, reverse)).toList();
+  }
+  return value;
+}
+
 /// Compares complete MessagePack string bytes against the SDK UTF-8 oracle.
 void _expectUtf8Wire(String value) {
   final bytes = utf8.encode(value);
@@ -1614,3 +1782,9 @@ class _EmbeddedStreamFactoryRecorder {
     return Stream<T>.value('stream chunk' as T);
   }
 }
+
+/// Copies frame storage as an isolate transfer does, retaining the common binary codec.
+Uint8List _transferredCoreLink(Object? value) => restoreCoreLinkFrame([
+  for (final part in coreLinkFrameParts(encodeCoreLink(value)))
+    Uint8List.fromList(part),
+]);

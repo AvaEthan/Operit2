@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import '../../../core/proxy/generated/CoreProxyModels.g.dart' as core;
@@ -54,8 +55,15 @@ class ChatModelSelection {
   /// it, when the caller knows it, else the formatted id.
   String labelUsing(String Function(String modelId) nameOf) {
     final binding = singleBinding;
-    if (binding == null) return '多模型 · ${participants.length} 个角色';
+    if (binding == null)
+      return AppLocalizationContext.current.uiChatModelSelectionLabelUsing(
+        (participants.length).toString(),
+      );
     final name = nameOf(binding.modelId);
-    return canSelectGlobal ? name : '固定 · $name';
+    return canSelectGlobal
+        ? name
+        : AppLocalizationContext.current.uiChatModelSelectionLabelUsing2(
+            (name).toString(),
+          );
   }
 }

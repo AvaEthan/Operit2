@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
@@ -108,15 +109,21 @@ String _normalizeVersion(String? value) =>
 
 extension MarketLocalInstallStatePresentation on MarketLocalInstallState {
   String actionLabel(MarketEntrySummary entry) => switch (this) {
-    MarketLocalInstallState.installed => '已安装',
-    MarketLocalInstallState.updateAvailable => '更新',
+    MarketLocalInstallState.installed =>
+      AppLocalizationContext.current.localModelsFilterInstalled,
+    MarketLocalInstallState.updateAvailable =>
+      AppLocalizationContext.current.settingsModelCatalogRetry,
     MarketLocalInstallState.notInstalled =>
-      entry.type == 'script' || entry.type == 'package' ? '下载' : '安装',
+      entry.type == 'script' || entry.type == 'package'
+          ? AppLocalizationContext.current.downloads
+          : AppLocalizationContext.current.localModelsInstall,
   };
 
   String? get badgeLabel => switch (this) {
-    MarketLocalInstallState.installed => '已安装',
-    MarketLocalInstallState.updateAvailable => '可更新',
+    MarketLocalInstallState.installed =>
+      AppLocalizationContext.current.localModelsFilterInstalled,
+    MarketLocalInstallState.updateAvailable =>
+      AppLocalizationContext.current.uiMarketInstallStateStoreBadgeLabel,
     MarketLocalInstallState.notInstalled => null,
   };
 

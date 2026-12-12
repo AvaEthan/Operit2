@@ -1415,7 +1415,7 @@ void main() {
 
           await openDelete();
           expect(
-            find.textContaining(missing ? '会话和文件会保留' : '共享默认区域及其中的文件将被删除'),
+            find.textContaining(missing ? '会话和文件会保留' : '内部共享工作区和非共享工作区'),
             findsOneWidget,
           );
           expect(
@@ -1716,30 +1716,43 @@ void main() {
     },
   );
 
-  testWidgets('binding action targets the clicked conversation', (
-    tester,
-  ) async {
-    final bridge = _DrawerBridge();
-    await _pumpDrawer(tester, bridge, _histories('A', 2), currentChatId: 'A-0');
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('workspace-chat:A-1')),
-        matching: find.byTooltip('更多操作'),
-      ),
-    );
-    await _pumpSidebar(tester);
-    await tester.tap(find.text('项目绑定'));
-    await _pumpSidebar(tester);
-    await tester.tap(find.text('新建空白项目'));
-    await _pumpSidebar(tester);
-    await tester.enterText(find.byType(TextFormField), 'Bound project');
-    await tester.tap(find.text('确认'));
-    await _pumpSidebar(tester);
-    final binding = bridge.calls.singleWhere(
-      (call) => call.methodName == 'createAndBindWorkspace',
-    );
-    expect((binding.args as Map)['chatId'], 'A-1');
-  });
+  testWidgets(
+    'binding action targets the clicked conversation with both internal areas',
+    (tester) async {
+      final bridge = _DrawerBridge();
+      await _pumpDrawer(
+        tester,
+        bridge,
+        _histories('A', 2),
+        currentChatId: 'A-0',
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('workspace-chat:A-1')),
+          matching: find.byTooltip('更多操作'),
+        ),
+      );
+      await _pumpSidebar(tester);
+      await tester.tap(find.text('项目绑定'));
+      await _pumpSidebar(tester);
+      await tester.tap(find.text('新建空白项目'));
+      await _pumpSidebar(tester);
+      await tester.enterText(find.byType(TextField), 'Bound project');
+      await tester.tap(
+        find.widgetWithText(
+          FilledButton,
+          AppLocalizations.of(tester.element(find.byType(TextField)))!.create,
+        ),
+      );
+      await _pumpSidebar(tester);
+      final binding = bridge.calls.singleWhere(
+        (call) => call.methodName == 'createAndBindWorkspace',
+      );
+      expect((binding.args as Map)['chatId'], 'A-1');
+      expect((binding.args as Map).containsKey('shared'), isFalse);
+      expect(find.byType(SwitchListTile), findsNothing);
+    },
+  );
 
   testWidgets('renamed workspace metadata keeps preview keyed by identity', (
     tester,
@@ -1964,7 +1977,9 @@ class _DrawerBridge extends OperitRuntimeBridge {
           },
         ]);
       case 'getPreference':
-        return encodeCoreLink({'Ok': _preferencesFor(args['fileName'] as String)[args['key']]});
+        return encodeCoreLink({
+          'Ok': _preferencesFor(args['fileName'] as String)[args['key']],
+        });
       case 'setPreference':
         final fileName = args['fileName'] as String;
         _preferencesFor(fileName)[args['key'] as String] = args['value'];
@@ -1990,7 +2005,9 @@ class _DrawerBridge extends OperitRuntimeBridge {
         _emitPreferences(fileName);
         return encodeCoreLink({'Ok': null});
       case 'listWorkspaces':
-        return encodeCoreLink({'Ok': _workspaces.map((workspace) => workspace.toJson()).toList()});
+        return encodeCoreLink({
+          'Ok': _workspaces.map((workspace) => workspace.toJson()).toList(),
+        });
       case 'getToolPkgNavigationEntries' || 'getToolPkgUiRoutes':
         return encodeCoreLink({'Ok': <Object?>[]});
       case 'createNewChat':

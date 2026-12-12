@@ -1,4 +1,5 @@
-use crate::javascript_engine::{NativeHostJavaScriptRuntime, MAX_PENDING_PROMISES};
+#[cfg(feature = "javascript")]
+use crate::javascript_engine::NativeHostJavaScriptRuntime;
 use operit_host_api::{
     HostError, HostJavaScriptBootstrap, HostJavaScriptCodeCache, HostJavaScriptExecutionInterrupt,
     HostJavaScriptRuntime, HostJavaScriptRuntimeHost, HostJavaScriptRuntimeStateAsyncTask,
@@ -30,9 +31,10 @@ enum NativeJavaScriptStateRequest {
     Shutdown,
 }
 
-/// Owns native V8 runtimes and their dedicated affine state threads.
-#[derive(Clone, Default)]
-pub struct NativeHostJavaScriptRuntimeHost {
+/// Owns platform-created JavaScript runtimes and their affine state workers.
+#[derive(Clone)]
+pub struct JavaScriptRuntimeHost {
+    factory: HostJavaScriptRuntimeFactory,
     bootstrap: Arc<HostJavaScriptBootstrap>,
     codeCache: Arc<HostJavaScriptCodeCache>,
     nextStateId: Arc<AtomicU64>,
@@ -40,10 +42,31 @@ pub struct NativeHostJavaScriptRuntimeHost {
         Arc<Mutex<BTreeMap<u64, tokio::sync::mpsc::UnboundedSender<NativeJavaScriptStateRequest>>>>,
 }
 
-impl NativeHostJavaScriptRuntimeHost {
+/// Creates an engine on the current affine executor with shared trusted-code storage.
+pub type HostJavaScriptRuntimeFactory = Arc<dyn Fn(Arc<HostJavaScriptBootstrap>, Arc<HostJavaScriptCodeCache>)
+    -> HostResult<Box<dyn HostJavaScriptRuntime>> + Send + Sync>;
+
+#[cfg(feature = "javascript")]
+impl Default for JavaScriptRuntimeHost {
+    /// Installs the standard native engine for platforms selecting the JavaScript feature.
+    fn default() -> Self {
+        Self::withRuntimeFactory(Arc::new(|bootstrap, cache| {
+            Ok(Box::new(NativeHostJavaScriptRuntime::new(bootstrap, cache)?))
+        }))
+    }
+}
+
+impl JavaScriptRuntimeHost {
     /// Creates the native JavaScript runtime host.
+    #[cfg(feature = "javascript")]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Reuses native affine state ownership with an explicitly supplied platform engine.
+    pub fn withRuntimeFactory(factory: HostJavaScriptRuntimeFactory) -> Self {
+        Self { factory, bootstrap: Arc::default(), codeCache: Arc::default(),
+            nextStateId: Arc::default(), stateWorkers: Arc::default() }
     }
 
     /// Returns the worker sender for one exact JavaScript runtime state.
@@ -65,13 +88,10 @@ impl NativeHostJavaScriptRuntimeHost {
     }
 }
 
-impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+impl HostJavaScriptRuntimeHost for JavaScriptRuntimeHost {
     /// Creates one native V8 runtime on its owning thread.
     fn createHostJavaScriptRuntime(&self) -> HostResult<Box<dyn HostJavaScriptRuntime>> {
-        Ok(Box::new(NativeHostJavaScriptRuntime::new(
-            self.bootstrap.clone(),
-            self.codeCache.clone(),
-        )?))
+        (self.factory)(self.bootstrap.clone(), self.codeCache.clone())
     }
 
     /// Creates one affine JavaScript state on the shared Host engine executor.
@@ -223,8 +243,10 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "javascript"))]
 mod bridge_tests {
+    use crate::javascript_engine::MAX_PENDING_PROMISES;
+    use super::JavaScriptRuntimeHost as NativeHostJavaScriptRuntimeHost;
     use super::*;
     use std::sync::Mutex;
 
@@ -407,7 +429,7 @@ mod bridge_tests {
     fn structured_bindings_reject_non_json_arguments() {
         let mut runtime = runtime();
         runtime
-            .registerHostJavaScriptAsyncJsonFunction("request", Arc::new(|_, _| Ok(())))
+            .registerHostJavaScriptAsyncJsonFunction("request", Arc::new(|_, _, _| Ok(())))
             .unwrap();
         runtime
             .evaluateHostJavaScriptVoid(
@@ -438,7 +460,7 @@ mod bridge_tests {
         runtime
             .registerHostJavaScriptAsyncJsonFunction(
                 "request",
-                Arc::new(move |id, args| {
+                Arc::new(move |id, _, args| {
                     received.lock().unwrap().push((id, args));
                     Ok(())
                 }),
@@ -511,7 +533,7 @@ mod bridge_tests {
     fn pending_limit_survives_reentrant_parameter_getters() {
         let mut runtime = runtime();
         runtime
-            .registerHostJavaScriptAsyncJsonFunction("request", Arc::new(|_, _| Ok(())))
+            .registerHostJavaScriptAsyncJsonFunction("request", Arc::new(|_, _, _| Ok(())))
             .unwrap();
         runtime.evaluateHostJavaScriptVoid("test", "for(let i=0;i<4095;i++)request('scope',{}); globalThis.limitFailure=false; try { request('scope',{get x(){request('scope',{});return 7;}}); } catch(e) {limitFailure=e instanceof RangeError;}").unwrap();
         assert_eq!(runtime.promises.borrow().len(), MAX_PENDING_PROMISES);
@@ -537,7 +559,7 @@ mod bridge_tests {
         runtime
             .registerHostJavaScriptAsyncJsonFunction(
                 "request",
-                Arc::new(move |id, _| {
+                Arc::new(move |id, _, _| {
                     received.store(id, Ordering::Relaxed);
                     Ok(())
                 }),
@@ -570,7 +592,7 @@ mod bridge_tests {
         runtime
             .registerHostJavaScriptAsyncJsonFunction(
                 "request",
-                Arc::new(|_, _| Err(HostError::new("submission failure"))),
+                Arc::new(|_, _, _| Err(HostError::new("submission failure"))),
             )
             .unwrap();
         runtime
@@ -588,7 +610,7 @@ mod bridge_tests {
         );
         assert!(runtime.promises.borrow().is_empty());
         runtime
-            .registerHostJavaScriptAsyncJsonFunction("pending", Arc::new(|_, _| Ok(())))
+            .registerHostJavaScriptAsyncJsonFunction("pending", Arc::new(|_, _, _| Ok(())))
             .unwrap();
         runtime
             .evaluateHostJavaScriptVoid("test", "pending('scope',{});")

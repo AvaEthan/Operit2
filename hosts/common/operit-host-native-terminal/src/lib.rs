@@ -36,6 +36,7 @@ pub struct NativePtyTerminalHost {
 
 #[derive(Clone)]
 struct PtyCommandSpec {
+    openPty: Arc<dyn Fn(PtySize) -> HostResult<portable_pty::PtyPair> + Send + Sync>,
     program: String,
     controllingTty: bool,
     args: Vec<String>,
@@ -99,6 +100,7 @@ impl PtyCommandSpec {
     /// Builds the default interactive bash command configuration.
     fn nativeBash() -> Self {
         Self {
+            openPty: Arc::new(openNativePty),
             program: if cfg!(target_os = "macos") {
                 "/bin/bash"
             } else {
@@ -125,6 +127,7 @@ impl PtyCommandSpec {
     /// Builds the privileged system POSIX sh command configuration.
     fn systemShell() -> Self {
         Self {
+            openPty: Arc::new(openNativePty),
             program: "/bin/sh".to_string(),
             controllingTty: !cfg!(target_os = "macos"),
             args: vec!["-i".to_string()],
@@ -161,6 +164,7 @@ impl PtyCommandSpec {
             )));
         }
         Ok(Self {
+            openPty: Arc::new(openNativePty),
             program,
             controllingTty: !cfg!(target_os = "macos"),
             args: command.arguments,
@@ -256,6 +260,11 @@ impl PtySession {
 }
 
 impl NativePtyTerminalHost {
+    /// Uses an explicit host PTY implementation while retaining the shared shell protocol.
+    pub fn withPtyFactory(mut self, factory: impl Fn(PtySize) -> HostResult<portable_pty::PtyPair> + Send + Sync + 'static) -> Self {
+        Arc::make_mut(&mut self.commandSpec).openPty = Arc::new(factory);
+        self
+    }
     /// Creates a separate configured shell while preserving this host's PTY and command protocol.
     pub fn withProfile(&self, profile: &operit_host_api::TerminalProfile) -> HostResult<Self> {
         let program = profile.options.get("executable").ok_or_else(|| HostError::new("Custom terminal requires executable"))?;
@@ -856,60 +865,40 @@ impl operit_host_api::TerminalCommand::TerminalCommandExecution for CooperativeC
         expired: bool,
         onOutput: &mut dyn FnMut(&[u8]) -> HostResult<()>,
     ) -> std::task::Poll<HostResult<TerminalCommandOutput>> {
-        let result = (|| -> HostResult<Option<TerminalCommandOutput>> {
-            let previousLength = self.collected.len();
-            let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
-            if self.collected.len() > previousLength {
-                onOutput(&self.collected[previousLength..])?;
-            }
-            if self.timeoutMs == 0 && self.collected.len() > PTY_OUTPUT_LIMIT {
-                self.collected
-                    .drain(..self.collected.len() - PTY_OUTPUT_LIMIT);
-            }
-            let (output, exitCode, timedOut) =
-                if let Some(marker) = findLastPtyPromptMarker(&self.collected)? {
-                    let output = ptyCommandOutputText(
-                        &self.collected,
-                        &self.commandEcho,
-                        Some(&marker.workingDir),
-                        self.commandProtocol,
-                    );
-                    self.workingDir = Some(marker.workingDir);
-                    (output, marker.exitCode, false)
-                } else {
-                    if let Some(error) = readerError {
-                        return Err(error);
-                    }
-                    if !expired {
-                        return Ok(None);
-                    }
-                    (
-                        ptyCommandOutputText(
-                            &self.collected,
-                            &self.commandEcho,
-                            None,
-                            self.commandProtocol,
-                        ),
-                        -1,
-                        true,
-                    )
-                };
-            Ok(Some(TerminalCommandOutput {
-                command: self.command.clone(),
-                output,
-                exitCode,
-                sessionId: self.sessionId.clone(),
-                platform: PLATFORM.to_string(),
-                terminal: TERMINAL.to_string(),
-                terminalType: self.terminalType.clone(),
-                timedOut,
-            }))
-        })();
-        match result {
-            Ok(Some(receipt)) => std::task::Poll::Ready(Ok(receipt)),
-            Ok(None) => std::task::Poll::Pending,
-            Err(error) => std::task::Poll::Ready(Err(error)),
+        let previousLength = self.collected.len();
+        let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
+        if self.collected.len() > previousLength {
+            onOutput(&self.collected[previousLength..])?;
         }
+        if self.timeoutMs == 0 && self.collected.len() > PTY_OUTPUT_LIMIT {
+            self.collected
+                .drain(..self.collected.len() - PTY_OUTPUT_LIMIT);
+        }
+        let (exitCode, timedOut) =
+            if let Some(marker) = findLastPtyPromptMarker(&self.collected)? {
+                self.workingDir = Some(marker.workingDir);
+                (marker.exitCode, false)
+            } else {
+                if let Some(error) = readerError {
+                    return std::task::Poll::Ready(Err(error));
+                }
+                if !expired {
+                    return std::task::Poll::Pending;
+                }
+                (-1, true)
+            };
+        std::task::Poll::Ready(Ok(TerminalCommandOutput {
+            command: self.command.clone(),
+            output: ptyCommandOutputText(
+                &self.collected, &self.commandEcho, self.workingDir.as_deref(), self.commandProtocol,
+            ),
+            exitCode,
+            sessionId: self.sessionId.clone(),
+            platform: PLATFORM.to_string(),
+            terminal: TERMINAL.to_string(),
+            terminalType: self.terminalType.clone(),
+            timedOut,
+        }))
     }
 
     /// Keeps execution lifetime independent from the foreground observation deadline.
@@ -942,27 +931,20 @@ impl operit_host_api::TerminalCommand::TerminalCommandExecution for CooperativeC
         context: &mut std::task::Context<'_>,
         expired: bool,
     ) -> std::task::Poll<HostResult<()>> {
-        let result = (|| -> HostResult<Option<()>> {
-            let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
-            if let Some(marker) = findLastPtyPromptMarker(&self.collected)? {
-                self.workingDir = Some(marker.workingDir);
-                return Ok(Some(()));
-            }
-            if let Some(error) = readerError {
-                return Err(error);
-            }
-            if expired {
-                return Err(HostError::new(
-                    "Timed out waiting for the interrupted terminal to become ready",
-                ));
-            }
-            Ok(None)
-        })();
-        match result {
-            Ok(Some(())) => std::task::Poll::Ready(Ok(())),
-            Ok(None) => std::task::Poll::Pending,
-            Err(error) => std::task::Poll::Ready(Err(error)),
+        let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
+        if let Some(marker) = findLastPtyPromptMarker(&self.collected)? {
+            self.workingDir = Some(marker.workingDir);
+            return std::task::Poll::Ready(Ok(()));
         }
+        if let Some(error) = readerError {
+            return std::task::Poll::Ready(Err(error));
+        }
+        if expired {
+            return std::task::Poll::Ready(Err(HostError::new(
+                "Timed out waiting for the interrupted terminal to become ready",
+            )));
+        }
+        std::task::Poll::Pending
     }
 
     /// Releases the busy flag only after completion, or closes an unresponsive session.
@@ -972,17 +954,12 @@ impl operit_host_api::TerminalCommand::TerminalCommandExecution for CooperativeC
         settled: HostResult<()>,
     ) -> HostResult<TerminalCommandOutput> {
         let mut state = self.host.lockState()?;
-        if let Err(error) = settled {
+        if result.is_err() || settled.is_err() {
             removeSessionMappings(&mut state, &self.sessionId);
             let removed = state.ptySessions.remove(&self.sessionId);
             drop(state);
             drop(removed);
-            return Err(HostError::new(format!(
-                "Terminal session {} closed because its command could not be interrupted: {}",
-                self.sessionId, error.message
-            )));
-        }
-        if let Some(session) = state.ptySessions.get_mut(&self.sessionId) {
+        } else if let Some(session) = state.ptySessions.get_mut(&self.sessionId) {
             session.commandRunning = false;
             if let Some(workingDir) = &self.workingDir {
                 session.workingDir = workingDir.clone();
@@ -1005,15 +982,31 @@ fn createPtySession(
     createPtySessionForProcess(sessionName, terminalType, workingDir, rows, cols, commandSpec, None, true)
 }
 
+/// Opens the operating system PTY selected by the native terminal host.
+fn openNativePty(size: PtySize) -> HostResult<portable_pty::PtyPair> {
+    native_pty_system().openpty(size).map_err(|error| HostError::new(format!("PTY open failed: {error}")))
+}
+
 /// Builds either an uninstrumented interactive shell or a complete command process.
 fn createPtySessionForProcess(
     sessionName: String, terminalType: String, workingDir: String, rows: u16, cols: u16,
     commandSpec: &PtyCommandSpec, script: Option<&str>, managedPrompt: bool,
 ) -> HostResult<PtySession> {
-    let ptySystem = native_pty_system();
-    let pair = ptySystem
-        .openpty(ptySize(rows, cols))
-        .map_err(|error| HostError::new(format!("PTY open failed: {error}")))?;
+    let pair = (commandSpec.openPty)(ptySize(rows, cols))?;
+    let mut command = posixPtyCommand(&workingDir, commandSpec);
+    if !managedPrompt {
+        command.env_remove("PROMPT_COMMAND");
+        command.env_remove("PS1");
+        if let Some(script) = script {
+            command.get_argv_mut().pop();
+            command.args(["-c", script]);
+        }
+    }
+    let child = pair.slave.spawn_command(command).map_err(|error| {
+        HostError::new(format!("PTY shell spawn failed (program={}, cwd={}): {error}", commandSpec.program, workingDir))
+    })?;
+    // The parent must never retain the slave after spawn, including setup failures.
+    drop(pair.slave);
     #[cfg(unix)]
     let (reader, writer) = {
         use std::os::fd::BorrowedFd;
@@ -1026,23 +1019,6 @@ fn createPtySessionForProcess(
     let (mut reader, writer) = (pair.master.try_clone_reader().map_err(|error| HostError::new(error.to_string()))?,
         pair.master.take_writer().map_err(|error| HostError::new(error.to_string()))?);
     let writer = Arc::new(Mutex::new(writer));
-    let mut command = posixPtyCommand(&workingDir, commandSpec);
-    if !managedPrompt {
-        command.env_remove("PROMPT_COMMAND");
-        command.env_remove("PS1");
-        if let Some(script) = script {
-            command.get_argv_mut().pop();
-            command.args(["-c", script]);
-        }
-    }
-    let child = pair.slave.spawn_command(command).map_err(|error| {
-        HostError::new(format!(
-            "PTY shell spawn failed (program={}, cwd={}): {error}",
-            commandSpec.program, workingDir
-        ))
-    })?;
-    // The parent must never retain the slave after spawn, including setup failures.
-    drop(pair.slave);
     let mut process = PtyProcess {
         child,
         master: pair.master,
@@ -1541,6 +1517,28 @@ mod tests {
         assert!(!result.timedOut);
         assert_eq!(result.exitCode, 0);
         assert_eq!(result.output, "327429f1 5c8a733d");
+    }
+
+    /// Reader failure and timeout cleanup retire the hidden shell without losing its result.
+    #[test]
+    fn failed_commands_retire_hidden_sessions() {
+        let host = NativePtyTerminalHost::new();
+        let key = sessionKey(PRIMARY_TERMINAL_TYPE, "failure");
+        for (command, timeout) in [("exit", false), ("exec sleep 8", true)] {
+            host.executeHiddenCommand("printf 'ready\\n'", "failure", 3000).unwrap();
+            let id = host.lockState().unwrap().hiddenExecutorKeyToSessionId[&key].clone();
+            let result = host.executeHiddenCommand(command, "failure", 200);
+            if timeout {
+                assert!(result.unwrap().timedOut);
+            } else {
+                assert!(!result.unwrap_err().message.contains("interrupted"));
+            }
+            assert!(!host.ownsSession(&id).unwrap());
+            assert!(!host.lockState().unwrap().hiddenExecutorKeyToSessionId.contains_key(&key));
+        }
+        let next = host.executeHiddenCommand("printf 'ready\\n'", "failure", 3000).unwrap();
+        assert!(!next.timedOut);
+        assert_eq!(next.output, "ready");
     }
 
     /// Applies the timeout to the complete multiline script and keeps the shell responsive.

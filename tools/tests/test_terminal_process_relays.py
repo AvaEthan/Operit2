@@ -27,7 +27,7 @@ class TermuxProcessTests(unittest.TestCase):
             token = "a" * 32
             process = subprocess.Popen([
                 sys.executable, "-I", "-S", str(ROOT / "hosts/android/src/terminal_termux.py"),
-                str(listener.getsockname()[1]), token, "24", "80", "", "/tmp", "command", command,
+                str(listener.getsockname()[1]), token, "24", "80", "", "/tmp", "command", command, "null",
             ], env={**os.environ, "PREFIX": "/usr"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             streams = {}
             try:
@@ -83,7 +83,7 @@ class BrowserProcessTests(unittest.TestCase):
         """Compile only the small guest relay into an isolated temporary directory."""
         cls.directory = tempfile.TemporaryDirectory(prefix="operit-relay-")
         cls.executable = Path(cls.directory.name) / "relay"
-        subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", str(ROOT / "tools/web-runtime/operit-runtime-terminal.c"),
+        subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", str(ROOT / "tools/runtime/web/operit-runtime-terminal.c"),
                         "-o", str(cls.executable), "-lutil"], check=True)
 
     @classmethod

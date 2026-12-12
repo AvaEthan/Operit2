@@ -1,3 +1,5 @@
+import 'package:operit2/l10n/AppLocalization.dart';
+
 // ignore_for_file: file_names
 
 class WorkspaceUserscriptCapability {
@@ -196,16 +198,30 @@ class WorkspaceUserscriptCapabilityRegistry {
     final reasons = <String>[];
     final unknown = unknownGrants(grants);
     if (unknown.isNotEmpty) {
-      reasons.add('未知 grant：${unknown.join(', ')}');
+      reasons.add(
+        AppLocalizationContext.current
+            .uiWorkspaceUserscriptCapabilityRegistryWarningReasons(
+              (unknown.join(', ')).toString(),
+            ),
+      );
     }
     if (canonicalGrants.contains('none') && canonicalGrants.length > 1) {
-      reasons.add('@grant none 不能和其他 grant 同时使用');
+      reasons.add(
+        AppLocalizationContext
+            .current
+            .uiWorkspaceUserscriptCapabilityRegistryWarningReasons2,
+      );
     }
     final highRisk = canonicalGrants
         .where((grant) => _capabilityByCanonical[grant]?.highRisk == true)
         .toList(growable: false);
     if (highRisk.isNotEmpty) {
-      reasons.add('高危能力：${highRisk.join(', ')}');
+      reasons.add(
+        AppLocalizationContext.current
+            .uiWorkspaceUserscriptCapabilityRegistryWarningReasons3(
+              (highRisk.join(', ')).toString(),
+            ),
+      );
     }
     return reasons;
   }

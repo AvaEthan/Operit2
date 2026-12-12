@@ -15,6 +15,41 @@ final _reviewFixture =
 
 /// Exercises the native overview layout and its existing workspace callbacks.
 void main() {
+  testWidgets(
+    'paired named directories show storage tags and prevent a third internal area',
+    (tester) async {
+      final fixture = _HomeFixture();
+      addTearDown(fixture.dispose);
+      const shared = WorkspaceMountedFolder(
+        name: '仓库',
+        path: '/operitapp/workspaces/仓库',
+        relativePath: '仓库',
+      );
+      const local = WorkspaceMountedFolder(
+        name: '仓库（非共享）',
+        path: 'owner://operitapp/data/data/local_workspaces/仓库',
+        relativePath: '仓库（非共享）',
+      );
+      await tester.pumpWidget(fixture.app(folders: [shared, local]));
+      await tester.pumpAndSettle();
+      expect(find.text('仓库'), findsNWidgets(2));
+      expect(find.text('共享'), findsOneWidget);
+      expect(find.text('非共享'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('挂载文件夹'));
+      await tester.tap(find.byTooltip('挂载文件夹'));
+      await tester.pumpAndSettle();
+      final item = find.widgetWithText(
+        PopupMenuItem<WorkspaceFolderAction>,
+        '创建内部工作区',
+      );
+      expect(
+        tester.widget<PopupMenuItem<WorkspaceFolderAction>>(item).enabled,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final width in <double>[280, 400]) {
     testWidgets('device surface actions fit a narrow home at $width', (
       tester,
@@ -139,7 +174,7 @@ void main() {
           expect(find.text('当前对话未绑定工作区'), findsNothing);
           for (final (action, call) in <(Finder, String)>[
             (find.widgetWithText(FilledButton, '创建工作区'), 'create'),
-            (find.widgetWithText(TextButton, '选择工作区'), 'choose'),
+            (find.widgetWithText(TextButton, '选择现有工作区'), 'choose'),
             (find.byTooltip('新建终端'), 'terminal'),
             (find.byTooltip('新建浏览器页面'), 'browser'),
           ]) {
@@ -190,7 +225,7 @@ void main() {
       expect(find.text('Standalone terminal'), findsOneWidget);
       expect(find.text('终端工件'), findsOneWidget);
       expect(find.text('浏览器工件'), findsOneWidget);
-      await tester.tap(find.text('切换'));
+      await tester.tap(find.text('Standalone terminal'));
       await tester.tap(find.text('管理全部'));
       await tester.tap(find.byTooltip('新建终端'));
       await tester.tap(find.byTooltip('新建浏览器页面'));
@@ -240,6 +275,9 @@ void main() {
     await tester.tap(folder);
     await tester.ensureVisible(addFolder);
     await tester.tap(addFolder);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('挂载存储目录'));
+    await tester.pumpAndSettle();
     expect(fixture.calls, <String>['folder', 'mount']);
     expect(tester.takeException(), isNull);
   });
@@ -310,6 +348,9 @@ void main() {
       final addFolder = find.byTooltip('挂载文件夹');
       await tester.ensureVisible(addFolder);
       await tester.tap(addFolder);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('挂载存储目录'));
+      await tester.pumpAndSettle();
       expect(fixture.calls, <String>['mount']);
       expect(tester.takeException(), isNull);
     });
@@ -341,7 +382,8 @@ void main() {
       expect(find.byTooltip('新建终端'), findsOneWidget);
       expect(find.text('session-2'), findsOneWidget);
       expect(find.text('session-3'), findsNothing);
-      await tester.tap(find.text('切换').first);
+      expect(find.text('切换'), findsNothing);
+      await tester.tap(find.text('session-0'));
       await tester.tap(find.byIcon(Icons.close_rounded).first);
       expect(find.text('4 个终端'), findsNothing);
       expect(find.text('管理全部'), findsOneWidget);
@@ -447,7 +489,7 @@ class _HomeFixture {
             openedFolder = folder;
             calls.add('folder');
           },
-          onAddFolder: () => calls.add('mount'),
+          onAddFolder: (_) => calls.add('mount'),
           onCreateWorkspace: () => calls.add('create'),
           onChooseExistingWorkspace: () => calls.add('choose'),
           onUnbindWorkspace: () => calls.add('unbind'),

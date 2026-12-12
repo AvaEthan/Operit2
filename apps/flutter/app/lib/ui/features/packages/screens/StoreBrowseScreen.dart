@@ -1,8 +1,10 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
@@ -58,7 +60,7 @@ class _StoreBrowseScreenState extends State<StoreBrowseScreen> {
         overflow: TextOverflow.ellipsis,
         style: Theme.of(
           context,
-        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+        ).textTheme.titleSmall?.copyWith(fontWeight: OperitFontWeight.bold),
       ),
       actions: (context) => <Widget>[
         MarketSortMenu(
@@ -237,7 +239,7 @@ class _StoreMarketListingState extends State<StoreMarketListing> {
     final dated = widget.sort == MarketSortOption.updated;
     String date(core_proxy.MarketEntrySummary entry) =>
         entry.updatedAt.trim().isEmpty
-        ? '更早'
+        ? context.l10n.uiStoreBrowseScreenEntrySlivers
         : formatMarketDate(entry.updatedAt);
     final groups = <List<core_proxy.MarketEntrySummary>>[];
     for (final entry in _items) {
@@ -254,7 +256,7 @@ class _StoreMarketListingState extends State<StoreMarketListing> {
             child: Text(
               date(group.first),
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: OperitFontWeight.bold,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
@@ -316,11 +318,11 @@ class _StoreMarketListingState extends State<StoreMarketListing> {
                     child: StoreNoticeCard(
                       icon: Icons.cloud_off_rounded,
                       tone: StoreNoticeTone.error,
-                      title: '市场暂时无法连接',
+                      title: context.l10n.uiMarketPaneTitle2,
                       message: _error,
                       action: TextButton(
                         onPressed: _reload,
-                        child: const Text('重试'),
+                        child: Text(context.l10n.retry),
                       ),
                     ),
                   ),
@@ -330,7 +332,7 @@ class _StoreMarketListingState extends State<StoreMarketListing> {
                   hasScrollBody: false,
                   child: Center(
                     child: Text(
-                      '没有符合筛选条件的内容',
+                      context.l10n.uiStoreBrowseScreenChild,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),

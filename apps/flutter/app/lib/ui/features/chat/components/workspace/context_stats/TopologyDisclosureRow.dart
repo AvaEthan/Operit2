@@ -1,8 +1,9 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
-import '../../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 
 /// A compact expand and collapse control inside the topology menu.
 class TopologyDisclosureRow extends StatelessWidget {
@@ -23,7 +24,7 @@ class TopologyDisclosureRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final radius = BorderRadius.circular(8);
     final rtl = Directionality.of(context) == TextDirection.rtl;
     return Semantics(
@@ -64,7 +65,7 @@ class TopologyDisclosureRow extends StatelessWidget {
                     style: theme.textTheme.labelSmall?.copyWith(
                       fontSize: 11.5,
                       color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: OperitFontWeight.medium,
                     ),
                   ),
                 ),

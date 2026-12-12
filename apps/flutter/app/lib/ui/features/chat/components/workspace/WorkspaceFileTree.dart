@@ -5,8 +5,9 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../viewmodel/WorkspaceFileModels.dart';
 import 'WorkspaceFileIcon.dart';
 import 'WorkspaceFileRenameDialog.dart';
@@ -280,7 +281,7 @@ class _WorkspaceFileTreeState extends State<WorkspaceFileTree> {
     if (!_hasActionsFor(entry) || _mutating || _menuOpen) return;
     _menuOpen = true;
     if (entry != null) setState(() => _selected = entry.relativePath);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final generation = _generation;
     final mutable =
         entry != null &&
@@ -396,7 +397,7 @@ class _WorkspaceFileTreeState extends State<WorkspaceFileTree> {
   Future<void> _delete(WorkspaceFileEntry entry) async {
     final generation = _generation;
     if (entry.isDirectory) {
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = context.l10n;
       final confirmed = await showDialog<bool>(
         context: context,
         useRootNavigator: false,
@@ -442,8 +443,7 @@ class _WorkspaceFileTreeState extends State<WorkspaceFileTree> {
         var index = 1;
         String name;
         do {
-          name =
-              '${AppLocalizations.of(context)!.workspaceFileCopyName(stem, index++)}$suffix';
+          name = '${context.l10n.workspaceFileCopyName(stem, index++)}$suffix';
         } while (names.contains(name));
         destination = _joinPath(directory, name);
       }
@@ -499,9 +499,7 @@ class _WorkspaceFileTreeState extends State<WorkspaceFileTree> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          AppLocalizations.of(
-            context,
-          )!.workspaceFileOperationFailed(error.toString()),
+          context.l10n.workspaceFileOperationFailed(error.toString()),
         ),
       ),
     );
@@ -563,7 +561,7 @@ class _WorkspaceFileTreeState extends State<WorkspaceFileTree> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                   ),
@@ -622,7 +620,7 @@ class _WorkspaceFileTreeState extends State<WorkspaceFileTree> {
 
   Widget _buildRow(BuildContext context, _TreeRow row) {
     final colors = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final entry = row.entry;
     final selected = entry != null && _selected == row.path;
     final opened = entry != null && _expanded.contains(row.path);

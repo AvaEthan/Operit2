@@ -241,7 +241,7 @@ fn production_sync_memory_budget() {
         journal.appendOperations(&[op]).unwrap();
     }
     let registry = new_registry(journal.clone());
-    let (page, export_peak) = measured("registry_export_32MiB", || registry.export(&SyncReceipt::default(), &[], 512, None).unwrap().0);
+    let (page, export_peak) = measured("registry_export_32MiB", || registry.export(&SyncReceipt::default(), &[], 512, None, Ok).unwrap().0);
     println!("SYNC_MEMORY registry_export returned_records={}", page.len());
     drop(page);
     drop(registry);
@@ -268,7 +268,7 @@ fn production_sync_memory_budget() {
     }).unwrap();
     let dataset = |store| operit_store::Transaction::SqlDataset { store, owner: Owner { backend: Backend::Sql,
         path: operit_util::RuntimeStorageLayout::SQLITE_DATABASE_PATH.into(), format: 1, layout: 1 }, node: "probe".into(), tables: &["probe"],
-        revisions: "SELECT CAST(id AS TEXT),0,'probe',id FROM probe", cleanup: "", restore_schema: None };
+        revisions: "SELECT CAST(id AS TEXT),0,'probe',id FROM probe", cleanup: "", migrations: &[], restore_schema: None };
     println!("SYNC_MEMORY sql_fixture_mib={sql_mib}");
     let ((wire, source_digest), snapshot_peak) = measured("sql_initialization_export_from_database", || {
         let source_data = dataset(&source).snapshot().unwrap();
@@ -298,8 +298,11 @@ fn production_sync_memory_budget() {
     for owner in 0..16 {
         let path = format!("runtime/config/preferences/probe-{owner}.json");
         let source = path.clone();
+        let manifest_source = path.clone();
         registry.register(Participant { path, prepare: Box::new(||Ok(())), validate:None, apply:Box::new(|_,_|Ok(BTreeMap::new())), project:None,
-            snapshot:Some(Box::new(move || Ok(snapshot(&source, 2 * 1024 * 1024)))), definition:None, coverage:Box::new(||Ok(BTreeSet::new())), content_summary:Snapshot::content_summary, repair:None }).unwrap();
+            snapshot:Some(Box::new(move || Ok(snapshot(&source, 2 * 1024 * 1024)))),
+            manifest:Some(Box::new(move || snapshot(&manifest_source, 2 * 1024 * 1024).manifest())),
+            definition:None, coverage:Box::new(||Ok(BTreeSet::new())), content_summary:Snapshot::content_summary, repair:None }).unwrap();
     }
     let ((manifests, _, errors), manifest_peak) = measured("sixteen_2MiB_manifests", || registry.manifests().unwrap());
     assert_eq!(manifests.len(), 16); assert!(errors.is_empty());

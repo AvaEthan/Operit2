@@ -3,7 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:operit_ui/operit_ui.dart';
 
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../theme/OperitGlassSurface.dart';
 import '../../../../theme/OperitTheme.dart';
 import '../../../../main/layout/SidebarDockController.dart';
@@ -32,7 +32,7 @@ class WorkspaceTabStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final useTermuxTabs =
         MediaQuery.sizeOf(context).width < workspaceTabletBreakpoint;
     if (useTermuxTabs) {
@@ -101,7 +101,7 @@ class WorkspaceTabStrip extends StatelessWidget {
   Widget _wrapTab(BuildContext context, WorkspaceTab tab, Widget child) {
     return Tooltip(
       message:
-          '${_tabTitle(AppLocalizations.of(context)!, tab)}${tab.owner == null ? '' : '\n${tab.owner!.label}'}',
+          '${_tabTitle(context.l10n, tab)}${tab.owner == null ? '' : '\n${tab.owner!.label}'}',
       triggerMode: _openWithAction(tab) != null
           ? TooltipTriggerMode.manual
           : null,
@@ -128,7 +128,7 @@ class WorkspaceTabStrip extends StatelessWidget {
   ) async {
     final index = tabs.indexOf(tab);
     if (index < 0) return;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     // Capture objects before opening the menu: tab indices can change meanwhile.
     final targets = <List<WorkspaceTab>>[
       if (tab.closable) [tab] else [],
@@ -421,7 +421,7 @@ class _TermuxWorkspaceTabButton extends StatelessWidget {
                       style: Theme.of(context).textTheme.bodyMedium!.copyWith(
                         height: 1.0,
                         letterSpacing: 0,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                         color: textColor,
                       ),
                     ),
@@ -518,7 +518,9 @@ class _WorkspaceTabButton extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: contentColor,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontWeight: selected
+                        ? OperitFontWeight.bold
+                        : OperitFontWeight.medium,
                     fontSize: 11.5,
                   ),
                 ),
@@ -573,7 +575,7 @@ class _OpenWithButton extends StatelessWidget {
     dimension: size,
     child: IconButton(
       padding: EdgeInsets.zero,
-      tooltip: AppLocalizations.of(context)!.workspaceOpenWith,
+      tooltip: context.l10n.workspaceOpenWith,
       iconSize: iconSize,
       icon: Icon(Icons.more_vert, color: color),
       onPressed: onPressed,
@@ -599,12 +601,12 @@ String _tabTitle(AppLocalizations l10n, WorkspaceTab tab) {
     case WorkspaceTabKind.browser:
       return l10n.browser;
     case WorkspaceTabKind.deviceSurface:
-      return '设备界面';
+      return l10n.uiWorkspaceTabStripMessage;
     case WorkspaceTabKind.webVisit:
       return 'visit_web';
     case WorkspaceTabKind.filePreview:
       return l10n.filePreview;
     case WorkspaceTabKind.plugin:
-      return '插件';
+      return l10n.settingsToolsPlugins;
   }
 }

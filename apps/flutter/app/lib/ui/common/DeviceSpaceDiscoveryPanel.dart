@@ -8,12 +8,13 @@ import 'PeerQrCodeDialog.dart';
 import 'PairingErrorText.dart';
 import 'PeerErrorText.dart';
 import 'package:flutter/services.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../core/logging/ClientLogger.dart';
 import '../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../core/proxy/generated/CoreProxyModels.g.dart' as generated;
 import '../../core/runtime/PeerEndpointTransport.dart';
-import '../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../features/settings/runtime/PeerListenerSettings.dart';
 import '../theme/OperitFormStyles.dart';
 import 'components/OperitDialog.dart';
@@ -95,7 +96,7 @@ class _DeviceSpaceDiscoveryPanelState extends State<DeviceSpaceDiscoveryPanel> {
   }
 
   Future<void> _secondary(_DeviceSpaceAction action) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     if (action == _DeviceSpaceAction.requests) {
       await showDialog<void>(
         context: context,
@@ -127,7 +128,7 @@ class _DeviceSpaceDiscoveryPanelState extends State<DeviceSpaceDiscoveryPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -282,13 +283,16 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
   Future<void> _pair([
     generated.DiscoveredPeer? peer,
     String? connectionCode,
+    generated.PairedPeer? icePeer,
   ]) async {
     if (_busy) return;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     _setBusy(true);
     try {
       final _RemotePairResult? result;
-      if (connectionCode != null) {
+      if (icePeer != null) {
+        result = _RemotePairResult(peer: icePeer);
+      } else if (connectionCode != null) {
         final paired = await widget.clients.server.runtimeRemoteLinkService
             .startPairingFromCode(code: connectionCode);
         result = _RemotePairResult(peer: paired);
@@ -369,17 +373,21 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
     if (_busy) return;
     _setBusy(true);
     String? code;
+    generated.PairedPeer? icePeer;
     try {
       code = await showPeerQrCodeDialog(
         context,
         clients: widget.clients,
         mode: mode,
         onlyNodeId: widget.onlyNodeId,
+        onIcePaired: (peer) => icePeer = peer,
       );
     } finally {
       _setBusy(false);
     }
-    if (mounted && code != null) await _pair(null, code);
+    if (mounted && (code != null || icePeer != null)) {
+      await _pair(null, code, icePeer);
+    }
   }
 
   Widget _qrActions(AppLocalizations l10n) {
@@ -474,7 +482,7 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
 
   /// Builds a compact device card with a single pairing action.
   Widget _buildDeviceCard(BuildContext context, generated.DiscoveredPeer peer) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final radius = BorderRadius.circular(16);
@@ -514,7 +522,7 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -549,7 +557,7 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
   Widget _buildEmptyState(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -618,7 +626,7 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
   /// Builds the shared dialog shell with one header and a unified action bar.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     return OperitDialogScaffold(
       title: widget.title ?? l10n.deviceSpaceAddDevice,
@@ -738,7 +746,7 @@ Future<generated.CoreSpace?> confirmAndJoinPairedDeviceSpace({
   required String deviceId,
   required String deviceName,
 }) async {
-  final l10n = AppLocalizations.of(context)!;
+  final l10n = context.l10n;
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -807,7 +815,7 @@ class _RemotePairDialogState extends State<_RemotePairDialog> {
 
   /// Starts manual pairing from an explicit address using code confirmation.
   Future<void> _start() async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final baseUrl = _baseUrlController.text.trim();
     if (baseUrl.isEmpty) {
       setState(() {
@@ -842,7 +850,7 @@ class _RemotePairDialogState extends State<_RemotePairDialog> {
     if (pairing == null) {
       return;
     }
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final pairingCode = _codeController.text.trim();
     if (!RegExp(r'^\d{6}$').hasMatch(pairingCode)) {
       setState(() {
@@ -877,7 +885,7 @@ class _RemotePairDialogState extends State<_RemotePairDialog> {
   /// Builds the two-stage manual pairing dialog.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final pairing = _pairing;
     return AlertDialog(
       title: Text(l10n.settingsRuntimePairRemote),
@@ -993,7 +1001,7 @@ class _RemotePairCodeDialogState extends State<_RemotePairCodeDialog> {
 
   /// Completes pairing with the discovered device.
   Future<void> _finish() async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final pairingCode = _codeController.text.trim();
     if (!RegExp(r'^\d{6}$').hasMatch(pairingCode)) {
       setState(() {
@@ -1028,7 +1036,7 @@ class _RemotePairCodeDialogState extends State<_RemotePairCodeDialog> {
   /// Builds the discovered-device pairing confirmation dialog.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return AlertDialog(
       title: Text(l10n.settingsRuntimePairRemote),
       content: SizedBox(
@@ -1093,7 +1101,7 @@ class _LinkTransportSelector extends StatelessWidget {
   /// the auto-detected carrier from the address alone.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return OperitFormStyles.dropdownButtonFormField<generated.PeerTransport?>(
       context,
       initialValue: value,

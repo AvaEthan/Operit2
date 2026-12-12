@@ -1,10 +1,10 @@
+use operit_util::stream::Stream::Stream;
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::json;
 
 use super::{
     ExtendedTokenCounts, OpenAIProvider, ResponsesStreamProtocol, StreamingState, TokenCounts,
-    ToolCallState,
 };
 use crate::chat::llmprovider::AIService::SendMessageRequest;
 use crate::chat::llmprovider::MediaLinkBuilder::MediaLinkBuilder;
@@ -13,10 +13,60 @@ use operit_model::PromptTurn::{PromptTurn, PromptTurnKind};
 use operit_util::ChatMarkupRegex::ChatMarkupRegex;
 use operit_util::ImagePoolManager::ImagePoolManager;
 
+/// Sends argument fragments as deltas without repeatedly publishing the growing parameter body.
+#[test]
+fn native_argument_stream_publishes_only_new_fragments() {
+    use operit_model::AiResponseStream::AiResponseEvent;
+    use operit_model::MessagePart::MessagePartKind;
+    let provider = testProvider();
+    let mut state = streamingState();
+    let fragments = ["{\"content\":\"", "中", "🌟", "text", "\"}"];
+    for (index, text) in fragments.iter().enumerate() {
+        let mut call = json!({"index":0,"function":{"arguments":text}});
+        if index == 0 { call["id"] = json!("call"); call["function"]["name"] = json!("write_file"); }
+        provider.process_streaming_line(&format!("data: {}", json!({"choices":[{"delta":{"tool_calls":[call]}}]})), &mut state, None).unwrap();
+    }
+    assert_eq!(state.chunks.iter().filter(|event| matches!(event, AiResponseEvent::Part(_))).count(), 1);
+    let deltas: Vec<_> = state.chunks.iter().filter_map(|event| match event {
+        AiResponseEvent::TextDelta { kind: MessagePartKind::ToolCall, text, .. } => Some(text.as_str()), _ => None,
+    }).collect();
+    assert_eq!(deltas, fragments[1..]);
+    let partial = crate::chat::llmprovider::ProviderResponse::response_parts(state.chunks.clone());
+    assert_eq!(partial.last().unwrap().content, fragments.concat());
+    provider.process_streaming_line("data: [DONE]", &mut state, None).unwrap();
+    let parts = crate::chat::llmprovider::ProviderResponse::response_parts(state.chunks);
+    assert_eq!(parts.last().unwrap().arguments.as_ref().unwrap().string("content"), Some("中🌟text"));
+}
+
+/// Missing names, partial names and every JSON prefix stay persistable without executable calls.
+#[test]
+fn interrupted_native_calls_are_published_before_their_fields_are_complete() {
+    use operit_model::AiResponseStream::{AiResponseEvent, AiResponseState};
+    let provider = testProvider();
+    let raw = "{\"content\":\"中文🌙unfinished";
+    for (end, _) in raw.char_indices() {
+        let mut state = streamingState();
+        provider.processToolCallChunk(0, &json!({"id":"call"}), &mut state, None, false);
+        provider.processToolCallChunk(0, &json!({"function":{"name":"write_"}}), &mut state, None, false);
+        provider.processToolCallChunk(0, &json!({"function":{"name":"file"}}), &mut state, None, false);
+        for ch in raw[..end].chars() {
+            provider.processToolCallChunk(0, &json!({"function":{"arguments":ch.to_string()}}), &mut state, None, false);
+        }
+        let mut accepted = AiResponseState::default();
+        for event in &state.chunks { accepted.apply(event).unwrap(); }
+        assert_eq!(accepted.parts().last().unwrap().content, raw[..end]);
+        assert!(accepted.parts().last().unwrap().incomplete);
+        provider.closeToolCallIfOpen(0, &mut state);
+        assert!(state.decodingError.is_some());
+        assert!(accepted.apply(&AiResponseEvent::RoundCommitted).is_err());
+    }
+}
+
 /// Creates isolated state for one OpenAI-compatible streaming response.
 fn streamingState() -> StreamingState {
     StreamingState {
         chunks: Vec::new(),
+        decodingError: None,
         usage: TokenCounts {
             input: 0,
             cached_input: 0,
@@ -36,7 +86,6 @@ fn streamingState() -> StreamingState {
         regularContentBytes: 0,
         nativeToolCallDeltaCount: 0,
         accumulatedToolCalls: Default::default(),
-        toolCallState: ToolCallState::default(),
         lastProcessedToolIndex: None,
         responsesWebSearchItems: BTreeMap::new(),
         responsesOutputTextBuffers: HashMap::new(),
@@ -240,7 +289,7 @@ fn nativeToolCallsPreserveAccompanyingAssistantContent() {
             None,
         )
         .expect("content delta must be accepted");
-    assert_eq!(state.chunks, vec![assistantContent.to_string()]);
+    assert_eq!(state.chunks, vec![operit_model::AiResponseStream::AiResponseEvent::text(assistantContent)]);
 
     provider
         .processResponseChunk(
@@ -265,10 +314,11 @@ fn nativeToolCallsPreserveAccompanyingAssistantContent() {
         )
         .expect("native tool call must be accepted");
 
-    let nativeToolMarkup = state.chunks.iter().skip(1).cloned().collect::<String>();
-    let toolCalls = ChatMarkupRegex::tool_call_matches(&nativeToolMarkup);
-    assert_eq!(toolCalls.len(), 1);
-    assert_eq!(toolCalls[0].name, "package_proxy");
+    let parts = crate::chat::llmprovider::ProviderResponse::response_parts(state.chunks);
+    let calls: Vec<_> = parts.iter().filter(|part| part.kind == operit_model::MessagePart::MessagePartKind::ToolCall).collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].toolName.as_deref(), Some("package_proxy"));
+    assert_eq!(parts[0].content, assistantContent);
 }
 
 /// Verifies a text-only response emits each content delta without buffering.
@@ -291,7 +341,7 @@ fn textResponseEmitsContentDeltasImmediately() {
         .expect("content delta must be accepted");
     assert_eq!(
         state.chunks,
-        vec!["\"quoted\" & <literal> response".to_string()]
+        vec![operit_model::AiResponseStream::AiResponseEvent::text("\"quoted\" & <literal> response")]
     );
 }
 
@@ -380,9 +430,9 @@ fn responsesStreamCompletesAndDeduplicatesWebSearch() {
         .expect("done marker must be accepted");
     assert!(state.streamCompletionConfirmed);
     assert!(state.streamEndReceived);
-    let rendered = state.chunks.concat();
-    assert_eq!(rendered.matches("<search ").count(), 1);
-    assert_eq!(rendered.matches("responses_output_item").count(), 1);
+    let parts = crate::chat::llmprovider::ProviderResponse::response_parts(state.chunks);
+    assert_eq!(parts.iter().filter(|part| part.kind == operit_model::MessagePart::MessagePartKind::Status).count(), 1);
+    assert_eq!(parts.iter().filter(|part| !part.providerData.responsesOutputItems.is_empty()).count(), 1);
 }
 
 /// Verifies a completed event does not discard later DeepSeek reasoning replay metadata.
@@ -431,9 +481,8 @@ fn responsesStreamAcceptsReasoningItemAfterCompletedEvent() {
         )
         .expect("reasoning item after completed must be accepted");
 
-    let rendered = state.chunks.concat();
-    assert!(rendered.contains("Replay this reasoning on the next request."));
-    assert!(rendered.contains("openai:responses_reasoning"));
+    let parts = crate::chat::llmprovider::ProviderResponse::response_parts(state.chunks.clone());
+    assert!(parts.iter().any(|part| !part.providerData.responsesReasoning.is_empty()));
 
     provider
         .process_streaming_line("data: [DONE]", &mut state, None)
@@ -452,19 +501,16 @@ async fn terminal_request_failure_reaches_the_response_consumer() {
         ResponseStreamItem, RevisableTextStream, RevisableTextStreamLike,
     };
 
-    let output = SharedAiResponseStream::new_ordered(
-        mutable_shared_stream(usize::MAX),
-        mutable_shared_stream(usize::MAX),
-    );
-    let mut response: Box<dyn RevisableTextStreamLike> = Box::new(output.clone());
-    output.emit_chunk("unfinished answer".to_string());
+    let output = SharedAiResponseStream::new();
+    let mut response: Box<dyn operit_model::AiResponseStream::AiResponseStream> = Box::new(output.clone());
+    output.emit(operit_model::AiResponseStream::AiResponseEvent::text("unfinished answer"));
     let error = AiServiceError::ConnectionFailed("transport closed".to_string());
     super::finish_response_stream(&output, Err(error.clone()));
     let mut items = Vec::new();
-    response.collect_ordered(&mut |item| items.push(item)).await;
+    response.collect(&mut |item| items.push(item)).await;
     assert_eq!(
         items,
-        vec![ResponseStreamItem::Chunk("unfinished answer".to_string())]
+        vec![operit_model::AiResponseStream::AiResponseEvent::text("unfinished answer")]
     );
     assert_eq!(
         ensure_response_completed(response.as_ref()),
@@ -472,7 +518,7 @@ async fn terminal_request_failure_reaches_the_response_consumer() {
     );
 }
 
-/// Does not record user cancellation or successful empty completion as a transport failure.
+/// Distinguishes cancelled partial output from a successfully completed empty response.
 #[tokio::test]
 async fn cancelled_and_successful_requests_do_not_report_terminal_failure() {
     use crate::chat::llmprovider::AIService::{
@@ -482,12 +528,10 @@ async fn cancelled_and_successful_requests_do_not_report_terminal_failure() {
     use operit_util::stream::RevisableTextStream::RevisableTextStream;
 
     for result in [Ok(()), Err(AiServiceError::RequestCancelled)] {
-        let mut output = SharedAiResponseStream::new_ordered(
-            mutable_shared_stream(usize::MAX),
-            mutable_shared_stream(usize::MAX),
-        );
+        let expected = result.as_ref().err().map(|error| AiServiceError::RequestFailed(error.to_string()));
+        let mut output = SharedAiResponseStream::new();
         super::finish_response_stream(&output, result);
-        output.collect_ordered(&mut |_| {}).await;
-        assert_eq!(ensure_response_completed(&output), Ok(()));
+        output.collect(&mut |_| {}).await;
+        assert_eq!(ensure_response_completed(&output), expected.map_or(Ok(()), Err));
     }
 }

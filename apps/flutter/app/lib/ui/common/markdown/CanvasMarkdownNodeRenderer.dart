@@ -178,7 +178,7 @@ class _MarkdownTextState extends State<_MarkdownText>
   void _animateRevealTo(int targetLength, double previousValue) {
     final controller = _controller ??= AnimationController(
       vsync: this,
-      duration: _streamRenderInterval,
+      duration: markdownStreamRenderInterval,
     );
     final current = previousValue.clamp(0, targetLength).toDouble();
     _revealAnimation = Tween<double>(
@@ -397,7 +397,7 @@ class _MarkdownHeading extends StatelessWidget {
     final effectiveLevel = headerLevel ?? 1;
     final style = _markdownHeaderStyle(theme, effectiveLevel)?.copyWith(
       color: color,
-      fontWeight: FontWeight.w700,
+      fontWeight: OperitFontWeight.bold,
       height: markdownLineHeight,
       letterSpacing: markdownLetterSpacing,
     );

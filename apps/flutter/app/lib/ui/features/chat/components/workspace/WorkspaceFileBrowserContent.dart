@@ -3,7 +3,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../viewmodel/WorkspaceFileModels.dart';
 import 'WorkspacePathBar.dart';
 import 'WorkspaceFileIcon.dart';
@@ -22,7 +22,6 @@ class WorkspaceFileBrowserContent extends StatefulWidget {
     this.onMutateWorkspaceFile,
     this.fileClipboard,
     this.onSelectCurrentDirectory,
-    this.onPickLocalDirectory,
   });
 
   final WorkspaceFileMutation? onMutateWorkspaceFile;
@@ -36,7 +35,6 @@ class WorkspaceFileBrowserContent extends StatefulWidget {
   final Future<void> Function(WorkspaceFileEntry entry) onOpenFile;
   final Future<void> Function(String path)? onOpenWorkspaceFile;
   final Future<void> Function(String path)? onSelectCurrentDirectory;
-  final Future<void> Function()? onPickLocalDirectory;
 
   @override
   State<WorkspaceFileBrowserContent> createState() =>
@@ -87,7 +85,7 @@ class _WorkspaceFileBrowserContentState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         children: <Widget>[
@@ -211,15 +209,11 @@ class _WorkspaceFileBrowserContentState
                                             theme.colorScheme.onSurfaceVariant,
                                       )
                                     : null,
-                                onTap: _selectingCurrentDirectory
-                                    ? null
-                                    : () {
-                                        if (entry.isDirectory) {
-                                          _openDirectory(entry.relativePath);
-                                          return;
-                                        }
-                                        widget.onOpenFile(entry);
-                                      },
+                                onTap:
+                                    entry.isDirectory &&
+                                        !_selectingCurrentDirectory
+                                    ? () => _openDirectory(entry.relativePath)
+                                    : null,
                               );
                             },
                           ),
@@ -246,7 +240,9 @@ class _WorkspaceFileBrowserContentState
     final entries = Future<List<WorkspaceFileEntry>>.sync(() {
       if (!_directorySelectionEnabled &&
           !_isWorkspaceRelativePath(_currentPath)) {
-        throw StateError('工作区目录路径必须是相对路径');
+        throw StateError(
+          context.l10n.uiWorkspaceFileBrowserContentLoadCurrentPath,
+        );
       }
       return widget.onListWorkspaceFiles(_currentPath);
     });
@@ -259,7 +255,9 @@ class _WorkspaceFileBrowserContentState
 
   Future<List<WorkspaceFileEntry>> _listTreeDirectory(String path) {
     if (!_isWorkspaceRelativePath(path)) {
-      return Future.error(StateError('工作区目录路径必须是相对路径'));
+      return Future.error(
+        StateError(context.l10n.uiWorkspaceFileBrowserContentLoadCurrentPath),
+      );
     }
     return widget.onListWorkspaceFiles(path);
   }
@@ -271,7 +269,7 @@ class _WorkspaceFileBrowserContentState
     }
     if (!_directorySelectionEnabled && !_isWorkspaceRelativePath(path)) {
       setState(() {
-        _pathError = '工作区目录路径必须是相对路径';
+        _pathError = context.l10n.uiWorkspaceFileBrowserContentLoadCurrentPath;
       });
       return;
     }
@@ -321,7 +319,7 @@ class _WorkspaceFileBrowserContentState
     if (normalizedPath == null) {
       setState(() {
         _editingPath = false;
-        _pathError = '路径必须位于当前工作区内';
+        _pathError = context.l10n.uiWorkspaceFileBrowserContentSubmitEditedPath;
       });
       return;
     }
@@ -388,7 +386,7 @@ class _WorkspaceFileBrowserContentState
   /// Keeps selection actions visible while long errors scroll within the footer.
   Widget _buildDirectorySelectionBar(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
@@ -411,32 +409,18 @@ class _WorkspaceFileBrowserContentState
               ),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                FilledButton.icon(
-                  onPressed: _selectingCurrentDirectory
-                      ? null
-                      : _selectCurrentDirectory,
-                  icon: _selectingCurrentDirectory
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check),
-                  label: Text(l10n.workspaceBindExistingTitle),
-                ),
-                if (widget.onPickLocalDirectory != null)
-                  OutlinedButton.icon(
-                    onPressed: _selectingCurrentDirectory
-                        ? null
-                        : _pickLocalDirectory,
-                    icon: const Icon(Icons.folder_open),
-                    label: Text(l10n.workspacePickLocalFolder),
-                  ),
-              ],
+            FilledButton.icon(
+              onPressed: _selectingCurrentDirectory
+                  ? null
+                  : _selectCurrentDirectory,
+              icon: _selectingCurrentDirectory
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check),
+              label: Text(l10n.workspaceMountFolder),
             ),
             if (_selectionError != null) ...<Widget>[
               const SizedBox(height: 6),
@@ -455,25 +439,6 @@ class _WorkspaceFileBrowserContentState
         ),
       ),
     );
-  }
-
-  Future<void> _pickLocalDirectory() async {
-    final picker = widget.onPickLocalDirectory;
-    if (picker == null || _selectingCurrentDirectory) return;
-    setState(() {
-      _selectingCurrentDirectory = true;
-      _selectionError = null;
-    });
-    try {
-      await picker();
-    } catch (error, stackTrace) {
-      debugPrint(
-        'Local workspace folder selection failed: $error\n$stackTrace',
-      );
-      if (mounted) setState(() => _selectionError = error.toString());
-    } finally {
-      if (mounted) setState(() => _selectingCurrentDirectory = false);
-    }
   }
 
   Future<void> _selectCurrentDirectory() async {

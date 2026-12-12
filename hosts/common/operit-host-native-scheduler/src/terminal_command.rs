@@ -46,7 +46,7 @@ pub fn runTerminalCommandSynchronously(
     let result = waitForTerminalEvent(execution.timeoutMs(), |context, expired| {
         execution.pollOutput(context, expired, onOutput)
     });
-    let settled = if result.as_ref().map_or(true, |receipt| receipt.timedOut) {
+    let settled = if result.as_ref().is_ok_and(|receipt| receipt.timedOut) {
         execution.beginInterrupt().and_then(|()| {
             waitForTerminalEvent(3000, |context, expired| {
                 execution.pollInterrupt(context, expired)

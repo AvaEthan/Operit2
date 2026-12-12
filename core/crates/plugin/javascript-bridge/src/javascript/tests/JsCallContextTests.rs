@@ -324,7 +324,7 @@ async fn webview_callback_reads_its_page_resources_after_await() {
     let engine = newTestJsEngine(host.clone());
     let params = page_params();
     let script = r#"
-        __operitNativeComposeWebViewControllerCommand = function(command) {
+        __operitNativeComposeWebViewControllerCommandSuspend = async function(_owner, command) {
             globalThis.resourceInterfaceCommand = command;
             return {success: true, data: null};
         };
@@ -506,6 +506,6 @@ async fn cancelled_action_reads_its_snapshot_during_cleanup() {
     ).await, "cancelled action cleanup result");
     assert_eq!(result, "[\"cancelled-action\",\"cancelled-action\"]");
     assert_eq!(host.toolPkgTextResourceReads.load(Ordering::Relaxed), 0);
-    finishGatedTool(&host);
+    assertGatedToolCancelled(&host).await;
     engine.destroy();
 }

@@ -135,7 +135,13 @@ impl NativeHostJavaScriptRuntime {
         let (context, bindings, microtasks, interrupt) = {
             let mut isolate = engine.isolate.borrow_mut();
             let _entry = IsolateEntry::new(&isolate);
-            let interrupt = JavaScriptInterrupt::new(isolate.thread_safe_handle(), engine.active.clone())?;
+            let terminate = isolate.thread_safe_handle();
+            let resume = terminate.clone();
+            let interrupt = JavaScriptInterrupt::new(
+                Arc::new(move || { terminate.terminate_execution(); }),
+                Arc::new(move || { resume.cancel_terminate_execution(); }),
+                engine.active.clone(),
+            )?;
             let microtasks = v8::MicrotaskQueue::new(&mut isolate, v8::MicrotasksPolicy::Explicit);
             v8::scope!(let scope, &mut *isolate);
             let context = v8::Context::new(scope, Default::default());
@@ -577,11 +583,11 @@ fn dispatch<'s>(
             bindings.promises.borrow_mut().insert(
                 id,
                 NativePendingPromise {
-                    scope: owner,
+                    scope: owner.clone(),
                     resolver: v8::Global::new(scope, resolver),
                 },
             );
-            if let Err(error) = callback(id, values) {
+            if let Err(error) = callback(id, owner, values) {
                 let pending = bindings
                     .promises
                     .borrow_mut()

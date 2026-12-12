@@ -3,157 +3,59 @@
 // found in the LICENSE_ODID file.
 
 import picker from '@ohos.file.picker';
+import fileUri from '@ohos.file.fileuri';
+import uniformTypeDescriptor from '@ohos.data.uniformTypeDescriptor';
 import common from '@ohos.app.ability.common';
 import { FileTypes } from './GeneratedFileSelectorApi';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { Log } from '@ohos/flutter_ohos';
 
-const TAG = "FileSelectorUtil";
-enum PhotoViewMIMETypes {
-  IMAGE_TYPE = 'image/*',
-  VIDEO_TYPE = 'video/*',
-  IMAGE_VIDEO_TYPE = '*/*',
-  INVALID_TYPE = ''
-}
-
-
-const PHOTO_VIEW_MIME_TYPE_MAP = new Map([
-  [PhotoViewMIMETypes.IMAGE_TYPE, 'FILTER_MEDIA_TYPE_IMAGE'],
-  [PhotoViewMIMETypes.VIDEO_TYPE, 'FILTER_MEDIA_TYPE_VIDEO'],
-  [PhotoViewMIMETypes.IMAGE_VIDEO_TYPE, 'FILTER_MEDIA_TYPE_ALL'],
-]);
-
-
-interface  ConfigText {
-   action: string;
-   type: string;
-   parameters: ESObject;
-}
-export async function photoPickerSelect(option: picker.PhotoSelectOptions, context: common.UIAbilityContext): Promise<ESObject> {
-  let config: ConfigText = {
-    action: 'ohos.want.action.photoPicker',
-    type: 'multipleselect',
-    parameters: {
-      uri: 'multipleselect',
-      maxSelectCount: 5,
-      filterMediaType: '*/*'
-    },
+/// Combines explicit extensions and system-registered MIME suffixes for picker filtering.
+export function pickerFileSuffixes(allowedTypes: FileTypes): Array<string> {
+  if (allowedTypes.mimeTypes.some((value: string): boolean => value.toLowerCase() === '*/*')) return [];
+  const suffixes = new Set<string>();
+  for (const extension of allowedTypes.extensions) {
+    suffixes.add(extension.startsWith('.') ? extension : `.${extension}`);
   }
-
-  if (option.maxSelectNumber != null && option.maxSelectNumber > 0) {
-    let select = (option.maxSelectNumber === 1) ? 'singleselect' : 'multipleselect';
-    config.type = select;
-    config.parameters.uri = select;
-    config.parameters.maxSelectCount = option.maxSelectNumber;
-  }
-  if (option.MIMEType != null && option.MIMEType.length > 0 && PHOTO_VIEW_MIME_TYPE_MAP.has(option.MIMEType)) {
-    config.parameters.filterMediaType = PHOTO_VIEW_MIME_TYPE_MAP.get(option.MIMEType);
-  }
-
-  try {
-    let result = await context.startAbilityForResult(config, {displayId: 1});
-    console.log('[picker] result: ' + JSON.stringify(result));
-    let uris: ESObject = null;
-    let isOrigin: ESObject = null;
-    if (result.want?.parameters != null) {
-      uris = result.want.parameters['select-item-list'];
-      isOrigin = result.want.parameters['isOriginal'];
-    }
-    let selectResult: ESObject  = new picker.PhotoSelectResult();
-    if (result.resultCode === -1) {
-      result.resultCode = 0;
-      uris = [];
-      selectResult = null;
-    } else {
-      selectResult.photoUris = uris as Array<string>;
-      selectResult.isOriginalPhoto = isOrigin as boolean;
-    }
-
-    return new Promise<picker.PhotoSelectResult>((resolve, reject) => {
-      if (result.resultCode === 0) {
-        resolve(selectResult);
-      } else {
-        console.log('[picker] err: ' + result.resultCode);
-        reject(result.resultCode);
+  for (const input of allowedTypes.mimeTypes) {
+    const mime = input.toLowerCase();
+    const wildcard = mime.endsWith('/*');
+    const ids = wildcard
+      ? Object.values(uniformTypeDescriptor.UniformDataType)
+      : uniformTypeDescriptor.getUniformDataTypesByMIMEType(mime);
+    let matched = false;
+    for (const id of ids) {
+      const descriptor = uniformTypeDescriptor.getTypeDescriptor(id);
+      if (descriptor == null || !descriptor.mimeTypes.some((value: string): boolean => wildcard
+        ? value.toLowerCase().startsWith(mime.slice(0, -1)) : value.toLowerCase() === mime)) continue;
+      for (const extension of descriptor.filenameExtensions) {
+        if (extension.length === 0) continue;
+        suffixes.add(extension.startsWith('.') ? extension : `.${extension}`);
+        matched = true;
       }
-    })
-  } catch (error) {
-    console.log('[picker] error: ' + error);
+    }
+    if (!matched) throw new Error(`OpenHarmony cannot filter MIME type: ${input}`);
   }
-  return undefined;
+  return Array.from(suffixes);
 }
 
-interface ConfigParameters {
-  action: string;
-  parameters: ESObject;
-}
-
-export async function documentPickerSelect(option: picker.DocumentSelectOptions, context: common.UIAbilityContext): Promise<ESObject> {
-  let config: ConfigParameters = {
-    action: 'ohos.want.action.OPEN_FILE',
-    parameters: {
-      startMode: 'choose',
-      key_file_suffix_filter: [".txt", ".json"],
-      key_pick_dir_path: ''
-
-    }
-  }
-
-  if (option.maxSelectNumber != null && option.maxSelectNumber > 0) {
-    config.parameters.key_pick_num = option.maxSelectNumber;
-  }
-
-  if (option.defaultFilePathUri != null) {
-      config.parameters.key_pick_dir_path = option.defaultFilePathUri;
-    }
-
-    let file_suffix: string[] = [];
-    if (option.fileSuffixFilters != null) {
-      for (let extensionType of option.fileSuffixFilters) {
-        file_suffix.push("." + extensionType);
+/// Opens the document picker and validates wildcard selections against registered suffixes.
+export async function filePicker(context: common.UIAbilityContext, initialDirectory: string | null,
+  allowedTypes: FileTypes, selectorNumber?: number): Promise<Array<string>> {
+  const options = new picker.DocumentSelectOptions();
+  if (initialDirectory != null) options.defaultFilePathUri = new fileUri.FileUri(initialDirectory).toString();
+  if (selectorNumber != undefined) options.maxSelectNumber = selectorNumber;
+  const suffixes = pickerFileSuffixes(allowedTypes);
+  const wildcard = suffixes.length > 0 &&
+    allowedTypes.mimeTypes.some((value: string): boolean => value.endsWith('/*'));
+  if (!wildcard && suffixes.length > 100) throw new Error('OpenHarmony supports at most 100 picker suffixes');
+  if (!wildcard && suffixes.length > 0) options.fileSuffixFilters = [suffixes.join(',')];
+  const selected = await new picker.DocumentViewPicker(context).select(options);
+  if (wildcard) {
+    for (const uri of selected) {
+      const name = new fileUri.FileUri(uri).name.toLowerCase();
+      if (!suffixes.some((suffix: string): boolean => name.endsWith(suffix.toLowerCase()))) {
+        throw new Error('Selected file does not match the requested file types');
       }
-      config.parameters.key_file_suffix_filter = file_suffix;
-    }
-
-  try {
-    let result = await context.startAbilityForResult(config, {displayId: 1});
-    let select_item_list: ESObject = result.want?.parameters?.['ability.params.stream'];
-    let uris: ESObject = select_item_list.valueOf();
-
-    return new Promise<ESObject>((resolve, reject) => {
-      if (result.resultCode === 0) {
-        resolve(uris);
-      } else {
-        console.error('[picker] err: ' + result.resultCode +  "message" + result.want?.parameters?.message);
-        reject(result.resultCode);
-      }
-    })
-  } catch (err) {
-    console.error(`Invoke documentViewPicker.select failed, code is ${err.code}, message is ${err.message}`);
-  }
-  return undefined;
-}
-
-export async function filePicker(initialDirectory: string, allowedTypes: FileTypes, selectorNumber?: number): Promise<ESObject> {
-  let documentSelectOptions = new picker.DocumentSelectOptions();
-  documentSelectOptions.defaultFilePathUri = initialDirectory;
-  if (selectorNumber != undefined) {
-    documentSelectOptions.maxSelectNumber = selectorNumber;
-  }
-  let file_suffix: Array<string> = [];
-  if (allowedTypes.extensions != null) {
-    for (let extensionType of allowedTypes.extensions) {
-      file_suffix.push("." + extensionType);
     }
   }
-  documentSelectOptions.fileSuffixFilters = file_suffix;
-  try {
-    const documentViewPicker = new picker.DocumentViewPicker();
-    let documentSelectResult = await documentViewPicker.select(documentSelectOptions);
-    Log.i(TAG, "documentViewPicker select file succeed.");
-    return new Promise<ESObject> ((resolve) => {resolve(documentSelectResult)});
-  } catch (err) {
-    Log.e(TAG, "documentViewPicker select file failed.")
-    return new Promise<ESObject> ((resolve) => {resolve(undefined)});
-  }
+  return selected;
 }

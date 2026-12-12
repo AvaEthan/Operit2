@@ -4,12 +4,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../../core/proxy/generated/CoreProxyClients.g.dart';
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../common/ChatAvatarImage.dart';
 import '../../../../common/contributions/EmbeddedContributionDialog.dart';
+import '../../../../main/components/SidebarMoreMenu.dart';
 import 'browser/WorkspaceBrowserViewStore.dart';
 import 'terminal/WorkspaceTerminalSessions.dart';
 import 'WorkspaceOverviewModels.dart';
@@ -26,6 +28,7 @@ class WorkspaceHomeContent extends StatefulWidget {
     required this.browserSessionCountListenable,
     this.terminalSessionsListenable,
     required this.onOpenFolder,
+    this.onUnmountFolder,
     required this.onAddFolder,
     required this.onCreateWorkspace,
     required this.onChooseExistingWorkspace,
@@ -55,7 +58,8 @@ class WorkspaceHomeContent extends StatefulWidget {
   final ValueListenable<List<WorkspaceTerminalSessionInfo>>?
   terminalSessionsListenable;
   final ValueChanged<WorkspaceMountedFolder> onOpenFolder;
-  final VoidCallback onAddFolder;
+  final ValueChanged<WorkspaceMountedFolder>? onUnmountFolder;
+  final ValueChanged<WorkspaceFolderAction> onAddFolder;
   final VoidCallback onCreateWorkspace;
   final VoidCallback onChooseExistingWorkspace;
   final VoidCallback onUnbindWorkspace;
@@ -90,7 +94,7 @@ class _WorkspaceHomeContentState extends State<WorkspaceHomeContent> {
         (boundWorkspaceName != null && boundWorkspaceName.isNotEmpty);
     final title = boundWorkspaceName != null && boundWorkspaceName.isNotEmpty
         ? boundWorkspaceName
-        : '工作区总览';
+        : context.l10n.uiWorkspaceHomeContentBuild;
     final outputDirectory = widget.fileDirectory?.trim();
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -123,13 +127,13 @@ class _WorkspaceHomeContentState extends State<WorkspaceHomeContent> {
           _WorkspaceFolderTile(
             key: const ValueKey('chat-output-directory'),
             folder: WorkspaceMountedFolder(
-              name: '对话产出',
+              name: context.l10n.uiWorkspaceHomeContentName,
               path: outputDirectory,
               relativePath: '',
             ),
             onTap: () => widget.onOpenFolder(
               WorkspaceMountedFolder(
-                name: '对话产出',
+                name: context.l10n.uiWorkspaceHomeContentName,
                 path: outputDirectory,
                 relativePath: '',
               ),
@@ -163,6 +167,7 @@ class _WorkspaceHomeContentState extends State<WorkspaceHomeContent> {
           _WorkspaceFoldersCard(
             workspaceUsage: widget.workspaceUsage,
             onOpenFolder: widget.onOpenFolder,
+            onUnmountFolder: widget.onUnmountFolder,
             onAddFolder: widget.onAddFolder,
           ),
         ],
@@ -192,14 +197,14 @@ class _WorkspaceUnboundContent extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            '工作区（可选）',
+            context.l10n.uiWorkspaceHomeContentChildren,
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w500,
+              fontWeight: OperitFontWeight.medium,
             ),
           ),
           const SizedBox(height: 6),
           Text(
-            AppLocalizations.of(context)!.workspaceUnboundProjectHint,
+            context.l10n.workspaceUnboundProjectHint,
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
               height: 1.6,
@@ -220,7 +225,7 @@ class _WorkspaceUnboundContent extends StatelessWidget {
                   ),
                 ),
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('创建工作区'),
+                label: Text(context.l10n.workspaceCreateTitle),
               ),
               TextButton.icon(
                 onPressed: onChooseExistingWorkspace,
@@ -233,7 +238,7 @@ class _WorkspaceUnboundContent extends StatelessWidget {
                   ),
                 ),
                 icon: const Icon(Icons.folder_open_outlined, size: 18),
-                label: const Text('选择工作区'),
+                label: const Text('选择现有工作区'),
               ),
             ],
           ),
@@ -375,25 +380,25 @@ class _DeviceSurfaceWorkstationCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '设备界面工件',
+                    context.l10n.uiWorkspaceHomeContentChild,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontWeight: OperitFontWeight.medium,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 IconButton(
                   onPressed: onOpen,
-                  tooltip: '打开本设备',
+                  tooltip: context.l10n.uiWorkspaceHomeContentTooltip,
                   visualDensity: VisualDensity.compact,
                   color: colors.onSurfaceVariant,
                   icon: const Icon(Icons.add_rounded, size: 18),
                 ),
                 IconButton(
                   onPressed: onChoose,
-                  tooltip: '设备空间界面',
+                  tooltip: context.l10n.uiWorkspaceHomeContentTooltip2,
                   visualDensity: VisualDensity.compact,
                   color: colors.onSurfaceVariant,
                   icon: const Icon(Icons.arrow_drop_down_rounded, size: 18),
@@ -405,7 +410,7 @@ class _DeviceSurfaceWorkstationCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                  '暂无打开的设备界面',
+                  context.l10n.uiWorkspaceHomeContentChild2,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant.withValues(alpha: .65),
                     fontSize: 11.5,
@@ -440,7 +445,7 @@ class _DeviceSurfaceWorkstationCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: colors.onSurface,
-                                  fontWeight: FontWeight.w500,
+                                  fontWeight: OperitFontWeight.medium,
                                   fontSize: 11,
                                 ),
                               ),
@@ -467,11 +472,11 @@ class _DeviceSurfaceWorkstationCard extends StatelessWidget {
                               vertical: 3,
                             ),
                             child: Text(
-                              '切换',
+                              context.l10n.runtimeIdentityActivate,
                               style: TextStyle(
                                 color: colors.onSurfaceVariant,
                                 fontSize: 11,
-                                fontWeight: FontWeight.w500,
+                                fontWeight: OperitFontWeight.medium,
                               ),
                             ),
                           ),
@@ -521,7 +526,6 @@ class _TerminalWorkstationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final accentColor = colorScheme.onSurfaceVariant;
 
     return Card.filled(
       margin: EdgeInsets.zero,
@@ -542,25 +546,25 @@ class _TerminalWorkstationCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '终端工件',
+                    context.l10n.uiWorkspaceHomeContentChild3,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontWeight: OperitFontWeight.medium,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 IconButton(
                   onPressed: onOpenTerminal,
-                  tooltip: '新建终端',
+                  tooltip: context.l10n.uiWorkspaceDeviceSessionPickerLabel,
                   visualDensity: VisualDensity.compact,
                   color: colorScheme.onSurfaceVariant,
                   icon: const Icon(Icons.add_rounded, size: 18),
                 ),
                 IconButton(
                   onPressed: onChooseTerminal,
-                  tooltip: '设备空间终端',
+                  tooltip: context.l10n.uiWorkspaceHomeContentTooltip3,
                   visualDensity: VisualDensity.compact,
                   color: colorScheme.onSurfaceVariant,
                   icon: const Icon(Icons.arrow_drop_down_rounded, size: 18),
@@ -581,7 +585,7 @@ class _TerminalWorkstationCard extends StatelessWidget {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
-                      '暂无运行中的终端会话',
+                      context.l10n.uiWorkspaceHomeContentChild4,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant.withValues(
                           alpha: 0.65,
@@ -596,11 +600,7 @@ class _TerminalWorkstationCard extends StatelessWidget {
                     for (final session in sessions.take(3))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
+                        child: Ink(
                           decoration: BoxDecoration(
                             color: colorScheme.surface.withValues(alpha: 0.5),
                             borderRadius: BorderRadius.circular(6),
@@ -610,69 +610,67 @@ class _TerminalWorkstationCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      session.title.isNotEmpty
-                                          ? session.title
-                                          : '终端会话',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: colorScheme.onSurface,
-                                            fontWeight: FontWeight.w500,
-                                            fontSize: 11,
+                          child: InkWell(
+                            onTap: () => onSelectSession?.call(session),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 5,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          session.title.isNotEmpty
+                                              ? session.title
+                                              : '终端会话',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: colorScheme.onSurface,
+                                                fontWeight:
+                                                    OperitFontWeight.medium,
+                                                fontSize: 11,
+                                              ),
+                                        ),
+                                        if (session.workingDir.isNotEmpty)
+                                          Text(
+                                            '${session.owner?.label ?? '本设备 · ${session.platform}'}\n${session.workingDir}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: colorScheme
+                                                      .onSurfaceVariant,
+                                                  fontSize: 9.5,
+                                                ),
                                           ),
+                                      ],
                                     ),
-                                    if (session.workingDir.isNotEmpty)
-                                      Text(
-                                        '${session.owner?.label ?? '本设备 · ${session.platform}'}\n${session.workingDir}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color:
-                                                  colorScheme.onSurfaceVariant,
-                                              fontSize: 9.5,
-                                            ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  if (onCloseSession != null)
+                                    InkWell(
+                                      onTap: () =>
+                                          onCloseSession?.call(session),
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 13,
+                                        ),
                                       ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              InkWell(
-                                onTap: () => onSelectSession?.call(session),
-                                borderRadius: BorderRadius.circular(4),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 3,
-                                  ),
-                                  child: Text(
-                                    '切换',
-                                    style: TextStyle(
-                                      color: accentColor,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w500,
                                     ),
-                                  ),
-                                ),
+                                ],
                               ),
-                              if (onCloseSession != null)
-                                InkWell(
-                                  onTap: () => onCloseSession?.call(session),
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(2),
-                                    child: Icon(Icons.close_rounded, size: 13),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -688,8 +686,8 @@ class _TerminalWorkstationCard extends StatelessWidget {
                             visualDensity: VisualDensity.compact,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text(
-                            '管理全部',
+                          child: Text(
+                            context.l10n.uiWorkspaceHomeContentChild5,
                             style: TextStyle(fontSize: 11.5),
                           ),
                         ),
@@ -726,7 +724,6 @@ class _BrowserWorkstationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final accentColor = colorScheme.onSurfaceVariant;
     final browserStore = WorkspaceBrowserViewStore.instance;
 
     return Card.filled(
@@ -748,25 +745,25 @@ class _BrowserWorkstationCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '浏览器工件',
+                    context.l10n.uiWorkspaceHomeContentChild6,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontWeight: OperitFontWeight.medium,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 IconButton(
                   onPressed: onOpenBrowser,
-                  tooltip: '新建浏览器页面',
+                  tooltip: context.l10n.uiWorkspaceHomeContentTooltip4,
                   visualDensity: VisualDensity.compact,
                   color: colorScheme.onSurfaceVariant,
                   icon: const Icon(Icons.add_rounded, size: 18),
                 ),
                 IconButton(
                   onPressed: onOpenBrowserSessions,
-                  tooltip: '设备空间浏览器',
+                  tooltip: context.l10n.uiWorkspaceHomeContentTooltip5,
                   visualDensity: VisualDensity.compact,
                   color: colorScheme.onSurfaceVariant,
                   icon: const Icon(Icons.arrow_drop_down_rounded, size: 18),
@@ -786,7 +783,7 @@ class _BrowserWorkstationCard extends StatelessWidget {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
-                      '暂无打开的浏览器页面',
+                      context.l10n.uiWorkspaceHomeContentChild7,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant.withValues(
                           alpha: 0.65,
@@ -801,11 +798,7 @@ class _BrowserWorkstationCard extends StatelessWidget {
                     for (final tab in tabs.take(3))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
+                        child: Ink(
                           decoration: BoxDecoration(
                             color: colorScheme.surface.withValues(alpha: 0.5),
                             borderRadius: BorderRadius.circular(6),
@@ -815,69 +808,67 @@ class _BrowserWorkstationCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      tab.title.isNotEmpty
-                                          ? tab.title
-                                          : '浏览器页面',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: colorScheme.onSurface,
-                                            fontWeight: FontWeight.w500,
-                                            fontSize: 11,
+                          child: InkWell(
+                            onTap: () => onSelectBrowserTab?.call(tab),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 5,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          tab.title.isNotEmpty
+                                              ? tab.title
+                                              : '浏览器页面',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: colorScheme.onSurface,
+                                                fontWeight:
+                                                    OperitFontWeight.medium,
+                                                fontSize: 11,
+                                              ),
+                                        ),
+                                        if (tab.url.isNotEmpty)
+                                          Text(
+                                            '${tab.owner?.label ?? ''}\n${tab.url}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: colorScheme
+                                                      .onSurfaceVariant,
+                                                  fontSize: 9.5,
+                                                ),
                                           ),
+                                      ],
                                     ),
-                                    if (tab.url.isNotEmpty)
-                                      Text(
-                                        '${tab.owner?.label ?? ''}\n${tab.url}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color:
-                                                  colorScheme.onSurfaceVariant,
-                                              fontSize: 9.5,
-                                            ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  if (onCloseBrowserSession != null)
+                                    InkWell(
+                                      onTap: () =>
+                                          onCloseBrowserSession?.call(tab),
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 13,
+                                        ),
                                       ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              InkWell(
-                                onTap: () => onSelectBrowserTab?.call(tab),
-                                borderRadius: BorderRadius.circular(4),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 3,
-                                  ),
-                                  child: Text(
-                                    '切换',
-                                    style: TextStyle(
-                                      color: accentColor,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w500,
                                     ),
-                                  ),
-                                ),
+                                ],
                               ),
-                              if (onCloseBrowserSession != null)
-                                InkWell(
-                                  onTap: () => onCloseBrowserSession?.call(tab),
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(2),
-                                    child: Icon(Icons.close_rounded, size: 13),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -893,8 +884,8 @@ class _BrowserWorkstationCard extends StatelessWidget {
                             visualDensity: VisualDensity.compact,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text(
-                            '管理全部',
+                          child: Text(
+                            context.l10n.uiWorkspaceHomeContentChild5,
                             style: TextStyle(fontSize: 11.5),
                           ),
                         ),
@@ -915,18 +906,21 @@ class _WorkspaceFoldersCard extends StatelessWidget {
   const _WorkspaceFoldersCard({
     required this.workspaceUsage,
     required this.onOpenFolder,
+    required this.onUnmountFolder,
     required this.onAddFolder,
   });
 
   final WorkspaceOverviewUsage workspaceUsage;
   final ValueChanged<WorkspaceMountedFolder> onOpenFolder;
-  final VoidCallback onAddFolder;
+  final ValueChanged<WorkspaceMountedFolder>? onUnmountFolder;
+  final ValueChanged<WorkspaceFolderAction> onAddFolder;
 
   /// Lists mounted folders below the workstations with one trailing add action.
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final l10n = context.l10n;
 
     return Card.filled(
       margin: EdgeInsets.zero,
@@ -947,32 +941,52 @@ class _WorkspaceFoldersCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '文件夹',
+                    context.l10n.uiWorkspaceHomeContentChild8,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontWeight: OperitFontWeight.medium,
                     ),
                   ),
                 ),
-                IconButton(
-                  onPressed: onAddFolder,
-                  tooltip: '挂载文件夹',
-                  visualDensity: VisualDensity.compact,
+                SidebarMoreMenuButton<WorkspaceFolderAction>(
+                  onSelected: onAddFolder,
                   color: colorScheme.onSurfaceVariant,
-                  icon: const Icon(Icons.add_rounded, size: 18),
+                  tooltip: l10n.workspaceMountFolder,
+                  compact: true,
+                  actions: [
+                    SidebarMenuAction(
+                      value: WorkspaceFolderAction.external,
+                      icon: Icons.drive_folder_upload_outlined,
+                      label: '挂载外部文件夹',
+                    ),
+                    SidebarMenuAction(
+                      value: WorkspaceFolderAction.storage,
+                      icon: Icons.storage_rounded,
+                      label: '挂载存储目录',
+                    ),
+                    SidebarMenuAction(
+                      value: WorkspaceFolderAction.internal,
+                      icon: Icons.create_new_folder_outlined,
+                      label: '创建内部工作区',
+                      enabled:
+                          !(workspaceUsage.mountedFolders.any(
+                                (folder) => folder.shared == true,
+                              ) &&
+                              workspaceUsage.mountedFolders.any(
+                                (folder) => folder.shared == false,
+                              )),
+                    ),
+                  ],
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 18,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            Text(
-              AppLocalizations.of(context)!.workspaceMountStorageHint,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 8),
             if (workspaceUsage.mountedFoldersLoading)
-              const Text('正在加载文件夹…')
+              Text(context.l10n.uiWorkspaceHomeContentChildren2)
             else if (workspaceUsage.mountedFoldersError != null)
               Text(
                 workspaceUsage.mountedFoldersError!,
@@ -982,7 +996,7 @@ class _WorkspaceFoldersCard extends StatelessWidget {
               )
             else if (workspaceUsage.mountedFolders.isEmpty)
               Text(
-                '暂无挂载的文件夹',
+                context.l10n.uiWorkspaceHomeContentChildren3,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -992,6 +1006,23 @@ class _WorkspaceFoldersCard extends StatelessWidget {
                 _WorkspaceFolderTile(
                   folder: folder,
                   onTap: () => onOpenFolder(folder),
+                  actions: onUnmountFolder == null
+                      ? null
+                      : SidebarMoreMenuButton<bool>(
+                          onSelected: (_) => onUnmountFolder!(folder),
+                          color: colorScheme.onSurfaceVariant,
+                          compact: true,
+                          actions: [
+                            SidebarMenuAction<bool>(
+                              value: true,
+                              icon: Icons.folder_off_outlined,
+                              enabled: workspaceUsage.mountedFolders.length > 1,
+                              label: workspaceUsage.mountedFolders.length > 1
+                                  ? l10n.workspaceUnmountFolder
+                                  : l10n.workspaceKeepOneFolder,
+                            ),
+                          ],
+                        ),
                 ),
           ],
         ),
@@ -1047,75 +1078,95 @@ class _WorkspaceFolderTile extends StatelessWidget {
     super.key,
     required this.folder,
     required this.onTap,
+    this.actions,
   });
 
   final WorkspaceMountedFolder folder;
   final VoidCallback onTap;
+  final Widget? actions;
 
-  /// Shows each folder name and path once with an end-aligned navigation cue.
+  /// Shows each folder name and path with a compact optional action.
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final path = folder.path.trim();
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: Row(
-            children: <Widget>[
-              Icon(
-                Icons.folder_outlined,
-                size: 14,
-                color: colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      folder.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurface,
-                        fontWeight: FontWeight.w500,
-                        fontSize: 12,
-                      ),
-                    ),
-                    if (path.isNotEmpty)
-                      Tooltip(
-                        message: path,
-                        waitDuration: const Duration(milliseconds: 400),
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              Icons.folder_outlined,
+              size: 14,
+              color: colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Row(
+                    children: [
+                      Expanded(
                         child: Text(
-                          path,
+                          folder.displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant.withValues(
-                              alpha: 0.7,
-                            ),
-                            fontSize: 10.5,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurface,
+                            fontWeight: OperitFontWeight.medium,
+                            fontSize: 12,
                           ),
                         ),
                       ),
-                  ],
-                ),
+                      if (folder.shared != null)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 6),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                folder.shared! ? '共享' : '非共享',
+                                style: theme.textTheme.labelSmall,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (path.isNotEmpty)
+                    Tooltip(
+                      message: path,
+                      waitDuration: const Duration(milliseconds: 400),
+                      child: Text(
+                        path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant.withValues(
+                            alpha: 0.7,
+                          ),
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Icon(
-                Icons.arrow_forward_ios_rounded,
-                size: 11,
-                color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-              ),
-            ],
-          ),
+            ),
+            ?actions,
+          ],
         ),
       ),
     );
@@ -1182,7 +1233,7 @@ class _WorkspaceMenuAnchorState extends State<_WorkspaceMenuAnchor> {
               borderRadius: BorderRadius.circular(6),
             ),
           ),
-          child: const Text('解除绑定'),
+          child: Text(context.l10n.uiWorkspaceHomeContentChild9),
         ),
       ],
     );
@@ -1289,14 +1340,14 @@ class _WorkspaceContributionStateNotice extends StatelessWidget {
       case WorkspaceContributionsLoading():
         status = _WorkspaceInlineState(
           icon: Icons.sync,
-          text: '正在读取工作区贡献项',
+          text: context.l10n.uiWorkspaceHomeContentText,
           progress: true,
           color: colors.onSurfaceVariant,
         );
       case WorkspaceContributionsFailed(:final error):
         status = _WorkspaceInlineState(
           icon: Icons.error_outline,
-          text: '工作区贡献项加载失败：$error',
+          text: context.l10n.uiWorkspaceHomeContentText2((error).toString()),
           color: colors.error,
         );
     }
@@ -1338,9 +1389,13 @@ class _WorkspaceContributionAvatarState
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('贡献项预览失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.uiWorkspaceHomeContentContent((error).toString()),
+          ),
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _presenting = false);
@@ -1353,7 +1408,10 @@ class _WorkspaceContributionAvatarState
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final usage = widget.usage;
-    final label = '${usage.title} · ${usage.conversationCount} 个对话';
+    final label = context.l10n.uiWorkspaceHomeContentBuild2(
+      (usage.title).toString(),
+      (usage.conversationCount).toString(),
+    );
     return Tooltip(
       message: label,
       waitDuration: const Duration(milliseconds: 450),

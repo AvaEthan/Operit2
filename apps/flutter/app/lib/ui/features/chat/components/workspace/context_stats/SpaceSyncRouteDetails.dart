@@ -1,9 +1,10 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../../../core/proxy/generated/CoreProxyModels.g.dart';
-import '../../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../../common/PeerErrorText.dart';
 import 'TopologyDisclosureRow.dart';
 
@@ -80,7 +81,7 @@ class SyncRouteMarker extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final color = progress.color(colors);
     final percent = progress.fraction == null
         ? null
@@ -119,7 +120,7 @@ class SyncRouteMarker extends StatelessWidget {
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: color,
                         fontSize: 10,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: OperitFontWeight.bold,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     )
@@ -233,7 +234,7 @@ class _SpaceSyncRouteDetailsState extends State<SpaceSyncRouteDetails> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final progress = widget.progress;
     final item = progress.item;
     final color = progress.color(colors);
@@ -289,7 +290,7 @@ class _SpaceSyncRouteDetailsState extends State<SpaceSyncRouteDetails> {
   /// Labels the current stage and shows its confirmed progress when available.
   Widget _currentStage(BuildContext context) {
     final style = Theme.of(context).textTheme.labelSmall;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final progress = widget.progress;
     final item = progress.item;
     final totalRecords = item.totalRecords;

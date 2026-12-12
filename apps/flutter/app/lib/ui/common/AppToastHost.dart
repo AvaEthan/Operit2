@@ -5,9 +5,10 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../core/host/AppToastController.dart';
-import '../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import 'ApiErrorText.dart';
 import 'OperitLogoMark.dart';
 
@@ -366,7 +367,7 @@ class _MacNoticeCard extends StatelessWidget {
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: onSurface.withValues(alpha: 0.62),
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: OperitFontWeight.bold,
                             height: 1.2,
                           ),
                         ),
@@ -439,7 +440,7 @@ class _NoticeBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final message = apiErrorHttpStatus(notice.text) == null
         ? notice.text
-        : apiErrorText(notice.text, AppLocalizations.of(context)!);
+        : apiErrorText(notice.text, context.l10n);
     return LayoutBuilder(
       builder: (context, constraints) {
         final painter = TextPainter(
@@ -455,11 +456,9 @@ class _NoticeBody extends StatelessWidget {
         if (!needsExpansion) {
           return text;
         }
-        final l10n = AppLocalizations.of(context);
-        final useChinese = Localizations.localeOf(context).languageCode == 'zh';
-        final label = expanded
-            ? l10n?.noticeCollapse ?? (useChinese ? '收起' : 'Collapse')
-            : l10n?.noticeExpand ?? (useChinese ? '展开全文' : 'Expand');
+        final l10n = context.l10n;
+
+        final label = expanded ? l10n.noticeCollapse : l10n.noticeExpand;
         final expandedHeight = (MediaQuery.sizeOf(context).height * 0.5).clamp(
           _maxBodyHeight,
           420.0,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { readSdkScript, wrapComposeScript } from '../../../../../tools/runtime/compose_scripts.mjs';
+import { readSdkScript, wrapComposeScript } from '../../../../tools/compose_scripts.mjs';
 import { composeStreamFixture } from '../../../../../tools/tests/support/compose_stream_fixture.mjs';
 
 /** Bundles current package source for isolated execution without replacing its implementation. */
@@ -48,7 +48,7 @@ export function host(responses = [], environment = {}) {
     } }) };
     return builder;
   }
-  return { tools, environment, requests, writes, uploads, clipboard, globals: { console, Tools: tools, OkHttp: { newBuilder }, getEnv: key => environment[key], getPluginConfigDir: () => '/operitapp/plugins/image_workbench', Date: class extends Date { static now() { return now; } } } };
+  return { tools, environment, requests, writes, uploads, clipboard, globals: { console, Tools: tools, OkHttp: { newBuilder }, getEnv: key => environment[key], getLang: () => 'zh-CN', getPluginConfigDir: () => '/operitapp/plugins/image_workbench', Date: class extends Date { static now() { return now; } } } };
 }
 
 /** Executes the actual unified tools with the provided Host IO boundary. */
@@ -59,8 +59,8 @@ export async function toolRuntime(io) {
 }
 
 /** Runs the workbench through the production Compose compiler and streamed-tree protocol. */
-export async function screen(io, state = {}, toolCall = async () => { throw new Error('Unexpected tool call'); }) {
-  const context = vm.createContext({ console, Tools: io.tools, module: { exports: {} }, toolCall });
+export async function screen(io, state = {}, toolCall = async () => { throw new Error('Unexpected tool call'); }, lang = 'zh-CN') {
+  const context = vm.createContext({ console, Tools: io.tools, module: { exports: {} }, toolCall, getLang: () => lang });
   vm.runInContext(readSdkScript('ToolPkgComposeDslBridge.rs'), context);
   vm.runInContext(wrapComposeScript(await bundle('../src/ui/workbench.ui.ts')), context);
   const fixture = composeStreamFixture(context);

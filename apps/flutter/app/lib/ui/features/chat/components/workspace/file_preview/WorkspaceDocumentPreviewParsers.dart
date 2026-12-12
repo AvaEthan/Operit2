@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:convert';
@@ -10,7 +11,9 @@ String workspaceDocxPreviewText(Uint8List bytes) {
   final archive = ZipDecoder().decodeBytes(bytes);
   final document = archive.findFile('word/document.xml');
   if (document == null) {
-    throw const FormatException('无法读取 Word 文档内容');
+    throw FormatException(
+      AppLocalizationContext.current.uiWorkspaceDocumentPreviewParsersMessage,
+    );
   }
   final xml = XmlDocument.parse(utf8.decode(document.content as List<int>));
   final paragraphs = xml
@@ -32,7 +35,9 @@ String workspacePptxPreviewText(Uint8List bytes) {
           .toList(growable: false)
         ..sort((a, b) => a.name.compareTo(b.name));
   if (slideFiles.isEmpty) {
-    throw const FormatException('无法读取 PowerPoint 幻灯片内容');
+    throw FormatException(
+      AppLocalizationContext.current.uiWorkspaceDocumentPreviewParsersMessage2,
+    );
   }
   final buffer = StringBuffer();
   for (var index = 0; index < slideFiles.length; index++) {
@@ -50,7 +55,11 @@ String workspacePptxPreviewText(Uint8List bytes) {
     if (buffer.isNotEmpty) {
       buffer.writeln();
     }
-    buffer.writeln('幻灯片 ${index + 1}');
+    buffer.writeln(
+      AppLocalizationContext.current.uiWorkspaceDocumentPreviewParsersMessage3(
+        (index + 1).toString(),
+      ),
+    );
     buffer.write(lines.join('\n'));
   }
   return buffer.toString();
@@ -71,7 +80,9 @@ List<List<String>> workspaceSpreadsheetPreviewRows(
   final sharedStrings = _xlsxSharedStrings(archive);
   final sheet = archive.findFile('xl/worksheets/sheet1.xml');
   if (sheet == null) {
-    throw const FormatException('无法读取 Excel 工作表');
+    throw FormatException(
+      AppLocalizationContext.current.uiWorkspaceDocumentPreviewParsersMessage4,
+    );
   }
   final xml = XmlDocument.parse(utf8.decode(sheet.content as List<int>));
   return xml

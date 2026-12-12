@@ -10,7 +10,7 @@ import '../../../../../core/application/AppVisibilityService.dart';
 import '../../../../../core/logging/ClientLogger.dart';
 import '../../../../../core/proxy/generated/CoreProxyModels.g.dart'
     as core_proxy;
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../common/device/DeviceSpaceState.dart';
 import '../../../../main/navigation/AppNavigationModels.dart';
 import '../../../../main/screens/OperitScreens.dart';
@@ -289,8 +289,16 @@ class _ChatContextStatsTopBarButtonState
         _loading = false;
         _loadFailed = false;
       });
-    } catch (_) {
+    } catch (error, stackTrace) {
       if (!mounted || epoch != _requestEpoch) return;
+      if (!_loadFailed) {
+        ClientLogger.e(
+          'Failed to load chat context summary chatId=${widget.currentChatId}',
+          tag: 'ChatContextStats',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
       // Keep the last snapshot; the panel displays the refresh error alongside it.
       setState(() {
         _loading = false;
@@ -345,7 +353,8 @@ class _ChatContextStatsTopBarButtonState
       if (!mounted || epoch != _requestEpoch) return;
       if (!compacted) {
         setState(() {
-          _compactError = '当前暂无可压缩的上下文历史';
+          _compactError =
+              context.l10n.uiChatContextStatsTopBarButtonTriggerCompaction;
         });
         return;
       }
@@ -371,7 +380,12 @@ class _ChatContextStatsTopBarButtonState
       });
     } catch (error) {
       if (!mounted || epoch != _requestEpoch) return;
-      setState(() => _compactError = '压缩失败：$error');
+      setState(
+        () => _compactError = context.l10n
+            .uiChatContextStatsTopBarButtonTriggerCompaction2(
+              (error).toString(),
+            ),
+      );
     } finally {
       if (mounted && epoch == _requestEpoch) {
         setState(() => _compacting = false);
@@ -402,6 +416,7 @@ class _ChatContextStatsTopBarButtonState
       if (!mounted || epoch != _requestEpoch) return;
       final targetLabel = shortDeviceLabel(
         device,
+        l10n: context.l10n,
         isLocal: device.deviceId == _topology?.currentDeviceId,
       );
       setState(() {
@@ -416,7 +431,12 @@ class _ChatContextStatsTopBarButtonState
       unawaited(_loadAllData());
     } catch (error) {
       if (!mounted || epoch != _requestEpoch) return;
-      setState(() => _switchError = '切换失败：$error');
+      setState(
+        () => _switchError = context.l10n
+            .uiChatContextStatsTopBarButtonSwitchExecutionDevice(
+              (error).toString(),
+            ),
+      );
     } finally {
       if (mounted && epoch == _requestEpoch) {
         setState(() => _switchingDeviceId = null);
@@ -462,7 +482,7 @@ class _ChatContextStatsTopBarButtonState
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final colorScheme = Theme.of(context).colorScheme;
     final mediaQuery = MediaQuery.of(context);
     final processingState = _processingState;

@@ -264,6 +264,16 @@ pub(crate) struct GatewayDeviceStatus {
     /// Assembled identity Cores hosted by this gateway.
     #[serde(default)]
     pub identities: Vec<GatewayIdentityStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed_activity: Option<ManagedActivity>,
+}
+
+/// Reports active chat turns and a revision that changes even between status probes.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedActivity {
+    busy: bool,
+    revision: u64,
 }
 
 /// One identity's assembled Core as reported by device status.
@@ -389,6 +399,7 @@ impl GatewayDeviceGuard {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 commands: 0,
                 identities: Vec::new(),
+                managed_activity: None,
             },
         );
         status.mutate(|_| ())?;
@@ -619,6 +630,29 @@ impl IdentityCores {
             .collect()
     }
 
+    /// Samples the authoritative state of every assembled managed chat runtime without waiting on it.
+    fn managed_activity(&self) -> Option<ManagedActivity> {
+        if std::env::var_os("OPERIT_MANAGED_RELAY_FILE").is_none() {
+            return None;
+        }
+        let _assembly = self.assembly.try_lock().ok()?;
+        let cores = self.cores.borrow();
+        if cores.is_empty() {
+            return None;
+        }
+        let mut activity = ManagedActivity { busy: false, revision: cores.len() as u64 };
+        for core in cores.values() {
+            let holder = core.client.chatRuntimeHolder();
+            let runtime = holder.try_lock().ok()?;
+            for chat in runtime.cores.values() {
+                let (states, revision) = chat.messageProcessingDelegate.executionStateByChatIdFlow().versionedValue();
+                activity.busy |= states.values().any(|state| state.isProcessing());
+                activity.revision = activity.revision.wrapping_add(revision);
+            }
+        }
+        Some(activity)
+    }
+
     /// Shuts every assembled Core down and releases the per-identity locks.
     async fn shutdown_all(&self) {
         for (_, application) in self.applications.borrow_mut().drain() {
@@ -638,8 +672,12 @@ async fn assemble_identity_core(
     identity_id: &str,
     options: &RunOptions,
 ) -> Result<(IdentityCore, operit_core_application::CoreApplication), String> {
-    let (identity, identity_root, _) = crate::bootstrap::resolve_cli_identity(identity_id)?;
+    let (identity, identity_root, workspace_root) = crate::bootstrap::resolve_cli_identity(identity_id)?;
     let guard = IdentityCoreGuard::acquire(&identity, &identity_root)?;
+    let managed_relay = std::env::var_os("OPERIT_MANAGED_RELAY_FILE");
+    if managed_relay.is_some() {
+        std::fs::create_dir_all(workspace_root).map_err(|error| format!("Create managed workspace: {error}"))?;
+    }
     let assembled = async {
         let application =
             crate::bootstrap::create_cli_core_application_for_identity(identity_id, |local_core| {
@@ -648,6 +686,13 @@ async fn assemble_identity_core(
             })
             .await?;
         start_listeners(&application, options).await?;
+        if let Some(path) = managed_relay {
+            let result = configure_managed_relay(&application, Path::new(&path)).await;
+            if let Err(error) = result {
+                application.shutdown().await;
+                return Err(error);
+            }
+        }
         join_gateway_paired_nodes(&application, &options.join_nodes).await;
         let client = application.localClient();
         let link = crate::cli::link::LinkCommandContext::new(&application);
@@ -686,6 +731,26 @@ async fn assemble_identity_core(
         );
     }
     assembled
+}
+
+/// Applies the manager-issued tenant grant while reusing the persisted receiver identity.
+async fn configure_managed_relay(
+    application: &operit_core_application::CoreApplication,
+    path: &Path,
+) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Grant {
+        server: String,
+        access_token: String,
+        discovery_token: String,
+    }
+    let data = std::fs::read(path).map_err(|error| format!("Read managed relay grant: {error}"))?;
+    let grant: Grant = serde_json::from_slice(&data).map_err(|error| format!("Invalid managed relay grant: {error}"))?;
+    if !grant.server.starts_with("wss://") || grant.access_token.is_empty() || grant.discovery_token.is_empty() {
+        return Err("Managed relay grant requires WSS and both credentials".into());
+    }
+    application.accessServices().configureRelay(grant.server, grant.access_token, grant.discovery_token).await
 }
 
 /// Accepts control connections while the owning Core is alive. Every command
@@ -939,6 +1004,7 @@ async fn serve_gateway_connection(
             let mut snapshot = status.snapshot();
             snapshot.commands = commands.load(Ordering::Relaxed);
             snapshot.identities = identities.statuses();
+            snapshot.managed_activity = identities.managed_activity();
             respond(stream, ControlResponse::typed(snapshot)).await;
         }
         "protocol" => respond(stream, protocol_response(&request)).await,
@@ -1666,6 +1732,10 @@ async fn query_device_status(
 /// Root entry point for `operit2 gateway ...`.
 pub(crate) async fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
+        Some("managed-version") => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some("run") => run_foreground(&args[1..]).await,
         Some("start") => start_background(&args[1..], true).await,
         Some("restart") => {
@@ -1696,6 +1766,7 @@ fn print_usage() {
     println!("operit2 gateway start [--no-listen] [--link-listen <transport>[,<transport>...]] [--link-join <node-id>]");
     println!("operit2 gateway restart [--no-listen] [--link-listen <transport>[,<transport>...]] [--link-join <node-id>]");
     println!("operit2 gateway status [--json]");
+    println!("operit2 gateway managed-version");
     println!("operit2 gateway stop [--json]");
     println!();
     println!("run      Run in the foreground (use this under systemd).");
@@ -2418,6 +2489,7 @@ mod tests {
             output_log: "/run/user/1000/operit2/gateway.out".to_string(),
             version: "0.0.0".to_string(),
             commands: 5,
+            managed_activity: None,
             identities: vec![GatewayIdentityStatus {
                 identity_id: "identity-a".to_string(),
                 identity_name: "A".to_string(),

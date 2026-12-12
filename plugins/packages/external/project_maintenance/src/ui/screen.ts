@@ -1,4 +1,4 @@
-import type { ComposeDslContext, ComposeNode } from "../../../../../types/compose-dsl.js";
+import type { ComposeDslContext, ComposeNode } from "../../../../../types/v201/compose-dsl.js";
 import { call } from "../client.js";
 import type { Request } from "../model.js";
 const ORIGIN = "https://maintenance.operit.local/";
@@ -8,10 +8,10 @@ export default function screen(ctx: ComposeDslContext): ComposeNode {
   const controller = ctx.createWebViewController("maintenance-control");
   const [file, setFile] = ctx.useState("maintenance-web-file", "");
   const [error, setError] = ctx.useState("maintenance-web-error", "");
-  ctx.useEffect("maintenance-web-cleanup", () => () => controller.removeJavascriptInterface("MaintenanceHost"), []);
+  ctx.useEffect("maintenance-web-cleanup", () => () => { void controller.removeJavascriptInterface("MaintenanceHost").catch(ctx.reportError); }, []);
   async function initialize(): Promise<void> {
     try {
-      controller.addJavascriptInterface("MaintenanceHost", {
+      await controller.addJavascriptInterface("MaintenanceHost", {
         request: async (...args: unknown[]) => {
           // Action failures must return through the WebView, not escape into Compose.
           try {
@@ -33,5 +33,7 @@ export default function screen(ctx: ComposeDslContext): ComposeNode {
     domStorageEnabled: false, supportZoom: false, useWideViewPort: true,
     onShouldOverrideUrlLoading: r => r.url === ORIGIN ? {action: "allow"} : {action: "cancel"},
     onInterceptRequest: r => r.url === ORIGIN ? {action: "respond", response: {mimeType: "text/html", encoding: "utf-8", statusCode: 200, reasonPhrase: "OK", filePath: file}} : {action: "block"},
-  }) : ctx.UI.Text({text: error || "正在加载维护中控…", padding: 24}));
+  }) : ctx.UI.Text({text: error || (russianPluginUi() ? "Загрузка панели обслуживания…" : "正在加载维护中控…"), padding: 24}));
 }
+
+function russianPluginUi(): boolean { const language = (globalThis as { getLang?: () => string }).getLang; return typeof language === "function" && /^ru(?:[-_]|$)/i.test(language()); }
