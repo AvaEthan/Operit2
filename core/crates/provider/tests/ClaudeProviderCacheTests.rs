@@ -22,7 +22,19 @@ fn provider(one_hour: bool) -> ClaudeProvider {
         Vec::new(),
         true,
     )
-    .with_claude_1h_prompt_cache(one_hour)
+    .with_anthropic_prompt_cache_policy(AnthropicPromptCachePolicy::from_legacy(one_hour))
+}
+
+use operit_model::ModelConfigData::AnthropicPromptCachePolicy;
+
+#[test]
+fn disabled_cache_preserves_caller_breakpoints_only() {
+    let disabled =
+        provider(false).with_anthropic_prompt_cache_policy(AnthropicPromptCachePolicy::Disabled);
+    let mut body = json!({"tools":[{"cache_control":{"type":"ephemeral"}}],"system":[{"type":"text","text":"s"}],"messages":[{"content":[{"type":"text","text":"x"}]}]});
+    let original = body.clone();
+    disabled.apply_stable_cache_breakpoints(body.as_object_mut().unwrap());
+    assert_eq!(body, original);
 }
 
 fn request() -> crate::chat::llmprovider::AIService::SendMessageRequest {
@@ -247,6 +259,7 @@ fn factory_forwards_one_hour_setting_for_official_and_generic_claude() {
             request: ModelRequestSpec {
                 supportsStructuredTools: true,
                 enableClaude1hPromptCache: true,
+                anthropicPromptCachePolicy: None,
             },
             parameters: Vec::new(),
             thinking: Default::default(),
@@ -264,7 +277,7 @@ fn factory_forwards_one_hour_setting_for_official_and_generic_claude() {
         assert!(matches!(
             spec.params,
             ProviderCreateParams::ClaudeProvider {
-                enable_claude_1h_prompt_cache: true,
+                anthropic_prompt_cache_policy: AnthropicPromptCachePolicy::OneHour,
                 ..
             }
         ));
@@ -407,4 +420,31 @@ fn rolling_cache_anchors_respect_caller_breakpoint_budget() {
     assert_eq!(request["tools"][0]["cache_control"]["ttl"], "5m");
     let once = request.clone(); provider(false).apply_stable_cache_breakpoints(&mut request);
     assert_eq!(request, once);
+}
+
+#[test]
+fn non_stream_response_preserves_native_thinking_and_original_tool_id() {
+    let provider = provider(false);
+    let markup = provider.parse_anthropic_non_streaming(&json!({"content":[
+        {"type":"thinking","thinking":"private","signature":"sig"},
+        {"type":"redacted_thinking","data":"opaque"},
+        {"type":"tool_use","id":"toolu/raw:id","name":"read_file","input":{"path":"a"}}
+    ]}));
+    let body = provider
+        .create_request_body(&send_request(vec![PromptTurn::new(
+            PromptTurnKind::ASSISTANT,
+            markup,
+        )]))
+        .unwrap();
+    let blocks = body["messages"][0]["content"].as_array().unwrap();
+    assert_eq!(
+        blocks[0],
+        json!({"type":"thinking","thinking":"private","signature":"sig"})
+    );
+    assert_eq!(
+        blocks[1],
+        json!({"type":"redacted_thinking","data":"opaque"})
+    );
+    assert_eq!(blocks[2]["type"], "tool_use");
+    assert_eq!(blocks[2]["id"], "toolu/raw:id");
 }

@@ -2704,11 +2704,16 @@ class AppLocalizationsFr extends AppLocalizations {
   String get settingsModelCapabilityVideo => 'Vidéo';
 
   @override
-  String get settingsModelClaudeCache => 'Cache Claude 1 h';
+  String get settingsModelPromptCaching => 'Cache des prompts Anthropic';
 
   @override
-  String get settingsModelClaudeCacheDescription =>
-      'Définit un TTL d\'une heure sur les points de cache explicites ; désactivé, le TTL par défaut s\'applique.';
+  String get settingsModelCacheOff => 'Désactivé';
+
+  @override
+  String get settingsModelCacheTtl5Minutes => '5 minutes';
+
+  @override
+  String get settingsModelCacheTtl1Hour => '1 heure'; désactivé, le TTL par défaut s\'applique.';
 
   @override
   String get settingsModelSummaryThresholdDescription =>

@@ -1448,6 +1448,7 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
         requestOverride: const core.ModelRequestOverrides(
           supportsStructuredTools: null,
           enableClaude1HPromptCache: null,
+          anthropicPromptCachePolicy: null,
         ),
         listed: null,
         thinkingOverride: null,
@@ -1462,6 +1463,7 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
   core.ProviderProfile get provider =>
       savedProvider ??
       core.ProviderProfile(
+        anthropicPromptCachePolicy: core.AnthropicPromptCachePolicy.fiveMinutes,
         id: binding.providerId,
         name: 'Test Provider',
         providerTypeId: 'OPENAI',

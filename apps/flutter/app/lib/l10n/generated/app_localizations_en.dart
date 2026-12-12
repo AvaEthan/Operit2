@@ -2657,11 +2657,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsModelCapabilityVideo => 'Video';
 
   @override
-  String get settingsModelClaudeCache => 'Claude 1h cache';
+  String get settingsModelPromptCaching => 'Anthropic prompt caching';
 
   @override
-  String get settingsModelClaudeCacheDescription =>
-      'Sets a 1-hour TTL on explicit cache breakpoints; when off, the default TTL applies.';
+  String get settingsModelCacheOff => 'Off';
+
+  @override
+  String get settingsModelCacheTtl5Minutes => '5 minutes';
+
+  @override
+  String get settingsModelCacheTtl1Hour => '1 hour'; when off, the default TTL applies.';
 
   @override
   String get settingsModelSummaryThresholdDescription =>

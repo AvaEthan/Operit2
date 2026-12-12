@@ -181,6 +181,7 @@ class ModelSettingsPanelState extends State<ModelSettingsPanel>
           id: '',
           name: result.name,
           providerTypeId: result.providerTypeId,
+          anthropicPromptCachePolicy: result.cachePolicy,
           providerType: _apiProviderTypeForId(result.providerTypeId),
           authMethodId: result.authMethodId,
           endpoint: result.endpoint,
@@ -436,6 +437,7 @@ mixin _ModelSettingsActions<T extends StatefulWidget> on State<T> {
           id: provider.id,
           name: saveResult.name,
           providerTypeId: saveResult.providerTypeId,
+          anthropicPromptCachePolicy: saveResult.cachePolicy,
           providerType: _apiProviderTypeForId(saveResult.providerTypeId),
           authMethodId: saveResult.authMethodId,
           endpoint: saveResult.endpoint,
@@ -757,8 +759,48 @@ sealed class _ProviderEditResult {
   const _ProviderEditResult();
 }
 
+class _PromptCacheSelector extends StatelessWidget {
+  const _PromptCacheSelector({required this.value, required this.onChanged});
+
+  final core_proxy.AnthropicPromptCachePolicy value;
+  final ValueChanged<core_proxy.AnthropicPromptCachePolicy> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final labels = {
+      core_proxy.AnthropicPromptCachePolicy.disabled: l10n.settingsModelCacheOff,
+      core_proxy.AnthropicPromptCachePolicy.fiveMinutes:
+          l10n.settingsModelCacheTtl5Minutes,
+      core_proxy.AnthropicPromptCachePolicy.oneHour:
+          l10n.settingsModelCacheTtl1Hour,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(l10n.settingsModelPromptCaching),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final entry in labels.entries)
+              ChoiceChip(
+                label: Text(entry.value),
+                selected: value == entry.key,
+                onSelected: (selected) {
+                  if (selected) onChanged(entry.key);
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _ProviderEditSaveResult extends _ProviderEditResult {
   const _ProviderEditSaveResult({
+    required this.cachePolicy,
     required this.name,
     required this.providerTypeId,
     required this.authMethodId,
@@ -776,6 +818,7 @@ class _ProviderEditSaveResult extends _ProviderEditResult {
   final String providerTypeId;
   final String? authMethodId;
   final String? signInAfterSave;
+  final core_proxy.AnthropicPromptCachePolicy cachePolicy;
   final String endpoint;
   final String apiKey;
   final bool useMultipleApiKeys;
@@ -858,6 +901,7 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
   final _advancedController = ExpansibleController();
   late final TextEditingController _nameController;
   late final TextEditingController _endpointController;
+  late core_proxy.AnthropicPromptCachePolicy _providerCache;
   late final TextEditingController _apiKeyController;
   late final TextEditingController _customHeadersController;
   late final TextEditingController _requestLimitController;
@@ -884,6 +928,8 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
     super.initState();
     final provider = widget.provider;
     _selectingProvider = provider == null;
+    _providerCache = provider?.anthropicPromptCachePolicy ??
+        core_proxy.AnthropicPromptCachePolicy.fiveMinutes;
     _keyPool = _accountsOf(provider);
     _nameController = TextEditingController(text: provider?.name ?? '');
     _endpointController = TextEditingController(text: provider?.endpoint ?? '');
@@ -1347,6 +1393,7 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
         name: _nameController.text.trim(),
         providerTypeId: _selectedProviderTypeId!,
         providerType: _apiProviderTypeForId(_selectedProviderTypeId!),
+        anthropicPromptCachePolicy: _providerCache,
         authMethodId: _authMethodId,
         endpoint: _draftEndpoint,
         apiKey: _isLocalProvider ? _apiKeyController.text : _primaryKey,
@@ -1401,6 +1448,7 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
     }
     Navigator.of(context).pop(
       _ProviderEditSaveResult(
+        cachePolicy: _providerCache,
         name: accountTarget == null
             ? _nameController.text.trim()
             : _availableProviderName(accountTarget.name),
@@ -1618,6 +1666,15 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
                                     : _showEndpointOptionsDialog,
                               )),
                 ),
+                if (_selectedProviderTypeId == 'ANTHROPIC' ||
+                    _selectedProviderTypeId == 'ANTHROPIC_GENERIC')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _PromptCacheSelector(
+                      value: _providerCache,
+                      onChanged: (value) => setState(() => _providerCache = value),
+                    ),
+                  ),
                 if (!_addingAccount &&
                     selectedCatalog.pluginPackageName != null &&
                     (selectedCatalog.authMethods.length > 1 ||
@@ -5775,7 +5832,7 @@ class _ModelInlineSettingsFormState extends State<_ModelInlineSettingsForm> {
   late bool _directImage;
   late bool _directAudio;
   late bool _directVideo;
-  late bool _claude1hPromptCache;
+  late core_proxy.AnthropicPromptCachePolicy _cachePolicy;
   late List<core_proxy.ModelBuiltinTool> _builtinTools;
   late core_proxy.ModelThinkingSettings _thinking;
 
@@ -5800,7 +5857,10 @@ class _ModelInlineSettingsFormState extends State<_ModelInlineSettingsForm> {
     super.initState();
     final config = widget.initialConfig;
     _applyCapabilities(config.capabilities);
-    _claude1hPromptCache = config.request.enableClaude1HPromptCache;
+    _cachePolicy = config.request.anthropicPromptCachePolicy ??
+        (config.request.enableClaude1HPromptCache
+            ? core_proxy.AnthropicPromptCachePolicy.oneHour
+            : widget.provider.anthropicPromptCachePolicy);
     _builtinTools = config.builtinTools;
     _thinking = widget.initialThinking;
     _savedContext = _contextLengthInputText(config.context.maxContextTokens);
@@ -5901,10 +5961,9 @@ class _ModelInlineSettingsFormState extends State<_ModelInlineSettingsForm> {
     );
   }
 
-  void _setClaudeCache(bool enabled) {
-    setState(() {
-      _claude1hPromptCache = enabled;
-    });
+  void _setClaudeCache(core_proxy.AnthropicPromptCachePolicy policy) {
+    final previous = _cachePolicy;
+    setState(() => _cachePolicy = policy);
     _persist(
       () => widget.clients.preferencesModelConfigManager.updateRequestForModel(
         providerId: widget.provider.id,
@@ -5912,11 +5971,13 @@ class _ModelInlineSettingsFormState extends State<_ModelInlineSettingsForm> {
         request: core_proxy.ModelRequestSpec(
           supportsStructuredTools:
               widget.initialConfig.request.supportsStructuredTools,
-          enableClaude1HPromptCache: enabled,
+          enableClaude1HPromptCache:
+              policy == core_proxy.AnthropicPromptCachePolicy.oneHour,
+          anthropicPromptCachePolicy: policy,
         ),
       ),
       undo: () {
-        _claude1hPromptCache = !enabled;
+        _cachePolicy = previous;
       },
     );
   }
@@ -6345,13 +6406,7 @@ class _ModelInlineSettingsFormState extends State<_ModelInlineSettingsForm> {
           }),
         ),
         if (_supportsClaudePromptCache)
-          _CapabilityToggleChip(
-            title: l10n.settingsModelClaudeCache,
-            tooltip: l10n.settingsModelClaudeCacheDescription,
-            icon: Icons.cached_outlined,
-            checked: _claude1hPromptCache,
-            onChanged: _setClaudeCache,
-          ),
+          _PromptCacheSelector(value: _cachePolicy, onChanged: _setClaudeCache),
       ],
     );
   }

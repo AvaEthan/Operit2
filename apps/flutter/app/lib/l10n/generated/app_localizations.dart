@@ -4826,17 +4826,17 @@ abstract class AppLocalizations {
   /// **'Video'**
   String get settingsModelCapabilityVideo;
 
-  /// No description provided for @settingsModelClaudeCache.
-  ///
-  /// In en, this message translates to:
-  /// **'Claude 1h cache'**
-  String get settingsModelClaudeCache;
+  /// Anthropic prompt caching
+  String get settingsModelPromptCaching;
 
-  /// No description provided for @settingsModelClaudeCacheDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Sets a 1-hour TTL on explicit cache breakpoints; when off, the default TTL applies.'**
-  String get settingsModelClaudeCacheDescription;
+  /// Off
+  String get settingsModelCacheOff;
+
+  /// 5 minutes
+  String get settingsModelCacheTtl5Minutes;
+
+  /// 1 hour
+  String get settingsModelCacheTtl1Hour;
 
   /// No description provided for @settingsModelSummaryThresholdDescription.
   ///

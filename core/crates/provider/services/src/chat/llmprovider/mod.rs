@@ -10,6 +10,8 @@ pub mod ApiKeyPoolAvailabilityTester;
 pub mod ApiKeyProvider;
 #[path = "ClaudeProvider.rs"]
 pub mod ClaudeProvider;
+#[path = "AnthropicThinkingCodec.rs"]
+mod AnthropicThinkingCodec;
 #[path = "CodexOAuth.rs"]
 pub mod CodexOAuth;
 #[path = "DeepseekProvider.rs"]

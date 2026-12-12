@@ -1,3 +1,4 @@
+use super::AnthropicThinkingCodec::{AnthropicHistoryBlock, AnthropicThinkingCodec};
 use super::ApiKeyProvider::KeyGetter;
 use super::FirstOutputDeadline::FirstOutputDeadline;
 use super::ProviderHttp::KeyAuthentication;
@@ -19,6 +20,7 @@ use crate::chat::llmprovider::AIService::{
 use crate::chat::llmprovider::MediaLinkParser::MediaLinkParser;
 use operit_host_api::HostManager::defaultHostRuntimeTaskSchedulerHost;
 use operit_host_api::HostRuntimeTaskSchedulerHost;
+use operit_model::ModelConfigData::AnthropicPromptCachePolicy;
 use operit_model::PromptTurn::{PromptTurn, PromptTurnKind};
 use operit_model::ToolPrompt::ToolPrompt;
 use operit_util::stream::RevisableTextStream::{
@@ -38,7 +40,7 @@ pub struct ClaudeProvider {
     pub provider_type: String,
     pub enable_tool_call: bool,
     pub custom_headers: Vec<(String, String)>,
-    enable_claude_1h_prompt_cache: bool,
+    anthropic_prompt_cache_policy: AnthropicPromptCachePolicy,
     gateway_binding: Option<String>,
     state: Arc<Mutex<ClaudeProviderState>>,
     cancel_signal: tokio::sync::watch::Sender<bool>,
@@ -57,6 +59,7 @@ struct ClaudeProviderState {
 
 /// Collects one Anthropic tool's arguments before publishing its tool markup.
 struct ClaudeToolBlock {
+    id: Option<String>,
     name: String,
     input: Option<Value>,
     arguments: String,
@@ -82,6 +85,9 @@ impl ClaudeToolBlock {
         };
         let mut markup = String::new();
         append_anthropic_tool_markup(&mut markup, &self.name, Some(&arguments));
+        if let Some(id) = self.id {
+            markup = AnthropicThinkingCodec::attachToolId(&markup, &id);
+        }
         chunks.push(markup);
     }
 }
@@ -89,19 +95,28 @@ impl ClaudeToolBlock {
 /// Tracks concurrent tool blocks and publishes complete calls in content-block order.
 #[derive(Default)]
 struct ClaudeToolBlocks {
+    thinking: Option<(Option<u64>, Value)>,
     pending: BTreeMap<Option<u64>, ClaudeToolBlock>,
     seen: BTreeSet<u64>,
 }
 
 impl ClaudeToolBlocks {
     /// Opens a block once, including after a previously emitted indexed block is replayed.
-    fn start(&mut self, index: Option<u64>, tool_name: &str, input: Option<&Value>) -> bool {
-        if index.is_some_and(|index| !self.seen.insert(index)) || self.pending.contains_key(&index) {
+    fn start(
+        &mut self,
+        index: Option<u64>,
+        tool_name: &str,
+        input: Option<&Value>,
+        id: Option<&str>,
+    ) -> bool {
+        if index.is_some_and(|index| !self.seen.insert(index)) || self.pending.contains_key(&index)
+        {
             return false;
         }
         self.pending.insert(
             index,
             ClaudeToolBlock {
+                id: id.map(str::to_owned),
                 name: tool_name.to_owned(),
                 input: input.cloned(),
                 arguments: String::new(),
@@ -186,7 +201,7 @@ impl ClaudeProvider {
             provider_type,
             enable_tool_call,
             custom_headers,
-            enable_claude_1h_prompt_cache: false,
+            anthropic_prompt_cache_policy: AnthropicPromptCachePolicy::default(),
             gateway_binding: None,
             state: Arc::new(Mutex::new(ClaudeProviderState::default())),
             cancel_signal: tokio::sync::watch::channel(false).0,
@@ -199,9 +214,12 @@ impl ClaudeProvider {
         self
     }
 
-    /// Matches Kotlin enableClaude1hPromptCache; existing callers keep the default TTL.
-    pub fn with_claude_1h_prompt_cache(mut self, enabled: bool) -> Self {
-        self.enable_claude_1h_prompt_cache = enabled;
+    /// Sets the automatic breakpoint policy without changing caller-supplied controls.
+    pub fn with_anthropic_prompt_cache_policy(
+        mut self,
+        policy: AnthropicPromptCachePolicy,
+    ) -> Self {
+        self.anthropic_prompt_cache_policy = policy;
         self
     }
 
@@ -362,6 +380,19 @@ impl ClaudeProvider {
         let mut next_tool_use_ordinal = 0usize;
         let mut open_tool_calls: Vec<OpenToolCall> = Vec::new();
         for turn in provider_ready_history {
+            let replay_native_turn = matches!(
+                &turn.kind,
+                PromptTurnKind::ASSISTANT | PromptTurnKind::TOOL_CALL
+            );
+            let (history_text, native_blocks) = AnthropicThinkingCodec::recover(
+                &turn.content,
+                &self.provider_type,
+                &self.model_name,
+                &self.api_endpoint,
+                replay_native_turn,
+            );
+            let mut native_blocks_by_marker: BTreeMap<usize, AnthropicHistoryBlock> =
+                native_blocks.into_iter().enumerate().collect();
             if turn.kind != PromptTurnKind::TOOL_RESULT && !open_tool_calls.is_empty() {
                 let content =
                     Self::missing_tool_result_blocks(&mut open_tool_calls, "assistant_boundary");
@@ -369,32 +400,37 @@ impl ClaudeProvider {
             }
             match turn.kind {
                 PromptTurnKind::SYSTEM => {
-                    system_parts.push(strip_responses_protocol_markup(&turn.content))
+                    system_parts.push(strip_responses_protocol_markup(&history_text))
                 }
                 PromptTurnKind::SUMMARY => messages.push(json!({
                     "role": "user",
-                    "content": self.build_content_array(&turn.content),
+                    "content": self.build_content_array(&history_text),
                 })),
                 PromptTurnKind::USER => messages.push(
-                    json!({"role": "user", "content": self.build_content_array(&turn.content)}),
+                    json!({"role": "user", "content": self.build_content_array(&history_text)}),
                 ),
                 PromptTurnKind::ASSISTANT | PromptTurnKind::TOOL_CALL => {
                     let content = if self.enable_tool_call {
                         self.build_assistant_content_blocks(
-                            &turn.content,
+                            &history_text,
                             &mut next_tool_use_ordinal,
                             &mut open_tool_calls,
                         )?
                     } else {
-                        self.build_content_array(&turn.content)
+                        self.build_content_array(&history_text)
+                    };
+                    let content = if replay_native_turn {
+                        self.merge_native_history_blocks(content, &mut native_blocks_by_marker)
+                    } else {
+                        content
                     };
                     messages.push(json!({"role": "assistant", "content": content}))
                 }
                 PromptTurnKind::TOOL_RESULT => {
                     let content = if self.enable_tool_call {
-                        self.build_tool_result_blocks(&turn.content, &mut open_tool_calls)
+                        self.build_tool_result_blocks(&history_text, &mut open_tool_calls)
                     } else {
-                        self.build_content_array(&turn.content)
+                        self.build_content_array(&history_text)
                     };
                     messages.push(json!({"role": "user", "content": content}))
                 }
@@ -413,8 +449,52 @@ impl ClaudeProvider {
         Ok((system, messages))
     }
 
+    /// Restores exact content blocks at markers retained in the normalized transcript.
+    fn merge_native_history_blocks(
+        &self,
+        content: Value,
+        native_blocks: &mut BTreeMap<usize, AnthropicHistoryBlock>,
+    ) -> Value {
+        let Some(blocks) = content.as_array() else {
+            return content;
+        };
+        let mut restored = Vec::new();
+        for block in blocks {
+            let Some(text) = block.get("text").and_then(Value::as_str) else {
+                restored.push(block.clone());
+                continue;
+            };
+            let mut cursor = 0usize;
+            while cursor < text.len() {
+                let next = native_blocks
+                    .keys()
+                    .filter_map(|index| {
+                        let marker = AnthropicThinkingCodec::marker(*index);
+                        text[cursor..]
+                            .find(&marker)
+                            .map(|position| (cursor + position, *index, marker.len()))
+                    })
+                    .min_by_key(|item| item.0);
+                let Some((position, index, marker_len)) = next else {
+                    break;
+                };
+                if position > cursor {
+                    restored.push(json!({"type":"text", "text":&text[cursor..position]}));
+                }
+                if let Some(native) = native_blocks.remove(&index) {
+                    restored.extend(native.blocks);
+                }
+                cursor = position + marker_len;
+            }
+            if cursor < text.len() {
+                restored.push(json!({"type":"text", "text":&text[cursor..]}));
+            }
+        }
+        Value::Array(restored)
+    }
+
     fn cache_control_object(&self) -> Value {
-        if self.enable_claude_1h_prompt_cache {
+        if self.anthropic_prompt_cache_policy == AnthropicPromptCachePolicy::OneHour {
             json!({"type": "ephemeral", "ttl": "1h"})
         } else {
             json!({"type": "ephemeral"})
@@ -424,6 +504,9 @@ impl ClaudeProvider {
     /// Adds tools/system and two recent-message anchors within the four-breakpoint budget.
     /// Existing caller policies retain their exact values and consume slots first.
     pub fn apply_stable_cache_breakpoints(&self, request_object: &mut Map<String, Value>) {
+        if self.anthropic_prompt_cache_policy == AnthropicPromptCachePolicy::Disabled {
+            return;
+        }
         fn count(value: &Value) -> usize {
             match value {
                 Value::Object(map) => usize::from(map.contains_key("cache_control")) + map.values().map(count).sum::<usize>(),
@@ -443,8 +526,20 @@ impl ClaudeProvider {
         if let Some(messages) = request_object.get_mut("messages").and_then(Value::as_array_mut) {
             let mut selected = 0;
             for message in messages.iter_mut().rev() {
-                let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else { continue; };
-                if let Some(block) = content.iter_mut().rev().find_map(Value::as_object_mut) {
+                let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
+                    continue;
+                };
+                if let Some(block) = content
+                    .iter_mut()
+                    .rev()
+                    .filter_map(Value::as_object_mut)
+                    .find(|block| {
+                        !matches!(
+                            block.get("type").and_then(Value::as_str),
+                            Some("thinking" | "redacted_thinking")
+                        )
+                    })
+                {
                     if !block.contains_key("cache_control") && remaining > 0 {
                         block.insert("cache_control".into(), self.cache_control_object()); remaining -= 1;
                     }
@@ -587,24 +682,27 @@ impl ClaudeProvider {
         next_tool_use_ordinal: &mut usize,
         open_tool_calls: &mut Vec<OpenToolCall>,
     ) -> Result<Value, AiServiceError> {
-        let (text_content, calls) = StructuredToolCallBridge::parseXmlToolCalls(content);
-        let Some(calls) = calls.filter(|calls| !calls.is_empty()) else {
-            return Ok(self.build_content_array(content));
-        };
         let mut blocks = Vec::new();
-        if !text_content.trim().is_empty() {
-            blocks.extend(
-                self.build_content_array(&text_content)
-                    .as_array()
-                    .unwrap()
-                    .clone(),
-            );
-        }
-        for call in calls {
+        let mut cursor = 0;
+        for tag in ChatMarkupRegex::tool_call_matches(content) {
+            let raw = &content[tag.start..tag.end];
+            let (_, calls) = StructuredToolCallBridge::parseXmlToolCalls(raw);
+            let Some(call) = calls.and_then(|mut calls| calls.pop()) else {
+                continue;
+            };
+            let before = content[cursor..tag.start].trim_end_matches('\n');
+            if !before.trim().is_empty() {
+                if let Value::Array(text) = self.build_content_array(before) {
+                    blocks.extend(text);
+                }
+            }
+            cursor = tag.end;
             let function = &call["function"];
             let input: Value = serde_json::from_str(function["arguments"].as_str().unwrap_or("{}"))
                 .map_err(|error| AiServiceError::RequestFailed(error.to_string()))?;
-            let call_id = generated_tool_use_id(*next_tool_use_ordinal);
+            let call_id = operit_util::ChatMarkupRegex::attr_value(raw, "call_id")
+                .filter(|id| !id.trim().is_empty())
+                .unwrap_or_else(|| generated_tool_use_id(*next_tool_use_ordinal));
             *next_tool_use_ordinal += 1;
             open_tool_calls.push(OpenToolCall {
                 id: call_id.clone(),
@@ -617,6 +715,12 @@ impl ClaudeProvider {
                 "name": function["name"],
                 "input": input,
             }));
+        }
+        let tail = &content[cursor..];
+        if !tail.trim().is_empty() {
+            if let Value::Array(text) = self.build_content_array(tail) {
+                blocks.extend(text);
+            }
         }
         Ok(Value::Array(blocks))
     }
@@ -1261,12 +1365,35 @@ impl ClaudeProvider {
                             .and_then(Value::as_str)
                             .unwrap_or("");
                         if !tool_name.is_empty() {
-                            has_output =
-                                tool_blocks.start(block_index, tool_name, content_block.get("input"));
+                            has_output = tool_blocks.start(
+                                block_index,
+                                tool_name,
+                                content_block.get("input"),
+                                content_block.get("id").and_then(Value::as_str),
+                            );
+                        }
+                    }
+                    "text" => {
+                        if let Some(text) = content_block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .filter(|v| !v.is_empty())
+                        {
+                            chunks.push(text.to_owned());
+                            has_output = true;
+                        }
+                    }
+                    "redacted_thinking" => {
+                        let mut meta = String::new();
+                        self.append_thinking_meta(&mut meta, content_block);
+                        if !meta.is_empty() {
+                            chunks.push(meta);
+                            has_output = true;
                         }
                     }
                     "thinking" => {
-                        chunks.push("\n<think>".to_string());
+                        tool_blocks.thinking = Some((block_index, content_block.clone()));
+                        chunks.push("<think>".to_string());
                         *is_in_thinking_block = true;
                         if let Some(thinking) =
                             content_block.get("thinking").and_then(Value::as_str)
@@ -1284,6 +1411,20 @@ impl ClaudeProvider {
                 let delta = json_response.get("delta").unwrap_or(&Value::Null);
                 let block_index = json_response.get("index").and_then(Value::as_u64);
                 let delta_type = delta.get("type").and_then(Value::as_str).unwrap_or("");
+                if let Some((index, block)) = tool_blocks.thinking.as_mut() {
+                    if *index == block_index {
+                        for field in ["thinking", "signature"] {
+                            if let Some(fragment) = delta.get(field).and_then(Value::as_str) {
+                                if block.get(field).is_none() {
+                                    block[field] = json!("");
+                                }
+                                if let Value::String(value) = &mut block[field] {
+                                    value.push_str(fragment);
+                                }
+                            }
+                        }
+                    }
+                }
                 if delta_type == "text_delta" || delta.get("text").is_some() {
                     if let Some(content) = delta.get("text").and_then(Value::as_str) {
                         if !content.is_empty() {
@@ -1308,8 +1449,17 @@ impl ClaudeProvider {
             }
             "content_block_stop" => {
                 let block_index = json_response.get("index").and_then(Value::as_u64);
-                if !tool_blocks.stop(block_index, chunks) && *is_in_thinking_block {
-                    chunks.push("</think>\n".to_string());
+                if !tool_blocks.stop(block_index, chunks)
+                    && tool_blocks
+                        .thinking
+                        .as_ref()
+                        .is_some_and(|(index, _)| *index == block_index)
+                {
+                    let mut closing = "</think>".to_owned();
+                    if let Some((_, block)) = tool_blocks.thinking.take() {
+                        self.append_thinking_meta(&mut closing, &block);
+                    }
+                    chunks.push(closing);
                     *is_in_thinking_block = false;
                 }
             }
@@ -1324,6 +1474,25 @@ impl ClaudeProvider {
             _ => {}
         }
         Ok(has_output)
+    }
+
+    fn append_thinking_meta(&self, output: &mut String, block: &Value) {
+        let field = if block["type"] == "thinking" {
+            "signature"
+        } else {
+            "data"
+        };
+        if !block[field].as_str().is_some_and(|value| !value.is_empty()) {
+            return;
+        }
+        AnthropicThinkingCodec::appendHistoryMeta(
+            output,
+            &self.provider_type,
+            &self.model_name,
+            &self.api_endpoint,
+            block["thinking"].as_str().unwrap_or_default(),
+            block,
+        );
     }
 
     fn parse_anthropic_non_streaming(&self, json_response: &Value) -> String {
@@ -1343,19 +1512,22 @@ impl ClaudeProvider {
                     }
                 }
                 "thinking" => {
-                    if let Some(thinking) = block.get("thinking").and_then(Value::as_str) {
-                        if !thinking.is_empty() {
-                            full_text.push_str("\n<think>");
-                            full_text.push_str(thinking);
-                            full_text.push_str("</think>\n");
-                        }
-                    }
+                    full_text.push_str("<think>");
+                    full_text.push_str(block["thinking"].as_str().unwrap_or_default());
+                    full_text.push_str("</think>");
+                    self.append_thinking_meta(&mut full_text, block);
                 }
+                "redacted_thinking" => self.append_thinking_meta(&mut full_text, block),
                 "tool_use" if self.enable_tool_call => {
                     let tool_name = block.get("name").and_then(Value::as_str).unwrap_or("");
                     if !tool_name.is_empty() {
                         let input = block.get("input").map(Value::to_string);
-                        append_anthropic_tool_markup(&mut full_text, tool_name, input.as_deref());
+                        let mut markup = String::new();
+                        append_anthropic_tool_markup(&mut markup, tool_name, input.as_deref());
+                        if let Some(id) = block["id"].as_str() {
+                            markup = AnthropicThinkingCodec::attachToolId(&markup, id);
+                        }
+                        full_text.push_str(&markup);
                     }
                 }
                 _ => {}

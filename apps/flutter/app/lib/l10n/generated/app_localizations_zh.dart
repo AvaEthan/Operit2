@@ -2553,11 +2553,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsModelCapabilityVideo => '视频';
 
   @override
-  String get settingsModelClaudeCache => 'Claude 1 小时缓存';
+  String get settingsModelPromptCaching => 'Anthropic 提示词缓存';
 
   @override
-  String get settingsModelClaudeCacheDescription =>
-      '为显式缓存断点设置 1 小时 TTL；关闭时使用默认 TTL。';
+  String get settingsModelCacheOff => '关闭';
+
+  @override
+  String get settingsModelCacheTtl5Minutes => '5 分钟';
+
+  @override
+  String get settingsModelCacheTtl1Hour => '1 小时';
 
   @override
   String get settingsModelSummaryThresholdDescription =>

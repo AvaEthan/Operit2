@@ -274,3 +274,67 @@ fn assert_no_unclosed_tool_tags(markup: &str) {
     }
     assert!(stack.is_empty(), "unclosed tool tags {stack:?} in {markup}");
 }
+
+#[test]
+fn native_thinking_signature_redacted_and_raw_tool_id_round_trip_through_request_body() {
+    let mut native_provider = provider();
+    let mut chunks = Vec::new();
+    let mut usage = Map::new();
+    let mut tools = ClaudeToolBlocks::default();
+    let mut in_thinking = false;
+    let mut completed = false;
+    for event in [
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"reason","signature":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" more"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"raw"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque"}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"content_block_start","index":2,"content_block":{"type":"text","text":"answer"}}),
+        json!({"type":"content_block_stop","index":2}),
+        json!({"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu/raw:id","name":"read_file","input":{}}}),
+        tool_delta(3, &json!({"path":"a"}).to_string()),
+        block_stop(3),
+        message_stop(),
+    ] {
+        native_provider
+            .process_streaming_event(
+                &event.to_string(),
+                &mut chunks,
+                &mut usage,
+                &mut tools,
+                &mut in_thinking,
+                &mut completed,
+            )
+            .unwrap();
+    }
+    assert!(completed);
+    let markup = chunks.join("");
+    assert_eq!(markup.matches("<think>").count(), 1, "{markup}");
+    assert_eq!(markup.matches("answer").count(), 1, "{markup}");
+    assert!(markup.contains("toolu/raw:id"), "{markup}");
+    let request = native_provider
+        .create_request_body(
+            &crate::chat::llmprovider::ProviderMediaTestSupport::send_request(vec![
+                operit_model::PromptTurn::PromptTurn::new(
+                    operit_model::PromptTurn::PromptTurnKind::ASSISTANT,
+                    markup,
+                ),
+            ]),
+        )
+        .unwrap();
+    let blocks = request["messages"][0]["content"].as_array().unwrap();
+    assert_eq!(
+        blocks[0],
+        json!({"type":"thinking","thinking":"reason more","signature":"sig-raw"})
+    );
+    assert_eq!(
+        blocks[1],
+        json!({"type":"redacted_thinking","data":"opaque"})
+    );
+    assert_eq!(blocks[2]["text"], "answer");
+    assert_eq!(blocks[3]["type"], "tool_use");
+    assert_eq!(blocks[3]["id"], "toolu/raw:id");
+    assert_eq!(blocks[3]["input"], json!({"path":"a"}));
+}
