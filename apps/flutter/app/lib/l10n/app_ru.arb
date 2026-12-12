@@ -2039,7 +2039,7 @@
   "settingsDataDetailedStatsModels": "Модели",
   "settingsDataDetailedStatsUnknownTokenRecords": "Записи с неизвестными токенами",
   "settingsDataDetailedStatsHeatmapTitle": "Использование тепловой карты",
-  "settingsDataDetailedStatsHeatmapSubtitle": "Ежедневная интенсивность токенов в выбранном диапазоне",
+  "settingsDataDetailedStatsHeatmapSubtitle": "Ежедневное использование за календарный год",
   "settingsDataDetailedStatsHeatmapTapHint": "Нажмите на ячейку, чтобы просмотреть детали",
   "settingsDataDetailedStatsHeatmapDayDetail": "{date} используется {tokens} токены · {requests} запросы",
   "@settingsDataDetailedStatsHeatmapDayDetail": {
@@ -4379,14 +4379,6 @@
   "@settingsQuotaSummaryAlertCount": {
     "placeholders": {
       "count": {
-        "type": "int"
-      }
-    }
-  },
-  "settingsUsageHeatmapSubtitle": "Ежедневное использование в течение последних {weeks} недель",
-  "@settingsUsageHeatmapSubtitle": {
-    "placeholders": {
-      "weeks": {
         "type": "int"
       }
     }

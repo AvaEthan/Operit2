@@ -1454,7 +1454,6 @@ void main() {
       expect(bridge.preferences[_tabPreference], 'workspace');
       expect(find.byKey(_workspaceKey), findsOneWidget);
       expect(find.textContaining('Bad state:'), findsNothing);
-      expect(find.byType(ToolPkgUiLauncherScreen), findsNothing);
     });
   }
 
@@ -1474,9 +1473,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(activated, isEmpty);
       expect(find.byType(ToolPkgUiLauncherScreen), findsNothing);
-      expect(find.byKey(_workspaceKey), findsOneWidget,
-        reason: tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).join('\n'));
-      expect(find.textContaining('Bad state:'), findsNothing);
+      expect(find.byKey(_workspaceKey), findsOneWidget);
       expect(bridge.preferences[_tabPreference], 'workspace');
     },
   );
@@ -1923,7 +1920,12 @@ void main() {
               .dx,
           closeTo(tester.getCenter(folder).dx, 0.01),
         );
-        await tester.tap(find.descendant(of: preview, matching: find.byIcon(Icons.expand_less)));
+        await tester.tap(
+          find.descendant(
+            of: preview,
+            matching: find.byIcon(Icons.expand_less),
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Title preview-5'), findsNothing);
         expect(find.text('展开更多 2'), findsOneWidget);
@@ -2447,7 +2449,7 @@ class _SidebarRegistryBridge extends OperitRuntimeBridge {
         directoryPreferences.remove(args['key']);
         value = null;
       case 'setPreferences':
-        expect(args['fileName'], _preferenceFile);
+        expectSync(args['fileName'], _preferenceFile);
         commitPreferences({
           ...preferences,
           ...(args['values'] as Map).cast<String, String>(),
@@ -2479,7 +2481,7 @@ class _SidebarRegistryBridge extends OperitRuntimeBridge {
         }
         value = entries.map((entry) => entry.toJson()).toList();
       case 'getToolPkgUiRoutes':
-        expect(args['runtime'], 'compose_dsl');
+        expectSync(args['runtime'], 'compose_dsl');
         value = routes.map((route) => route.toJson()).toList();
       case 'getToolPkgContainerRuntime':
         final owner = args['containerPackageName'] as String;

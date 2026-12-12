@@ -2032,7 +2032,7 @@
   "settingsDataDetailedStatsModels": "Modèles",
   "settingsDataDetailedStatsUnknownTokenRecords": "Relevés avec tokens inconnus",
   "settingsDataDetailedStatsHeatmapTitle": "Carte thermique d'utilisation",
-  "settingsDataDetailedStatsHeatmapSubtitle": "Intensité quotidienne des tokens sur la période sélectionnée",
+  "settingsDataDetailedStatsHeatmapSubtitle": "Utilisation quotidienne par année civile",
   "settingsDataDetailedStatsHeatmapTapHint": "Touchez une cellule pour afficher les détails",
   "settingsDataDetailedStatsHeatmapDayDetail": "{date} : {tokens} tokens utilisés · {requests} requêtes",
   "@settingsDataDetailedStatsHeatmapDayDetail": {
@@ -3912,7 +3912,6 @@
   "settingsQuotaSummaryTotalRemaining": "Solde suivi",
   "settingsQuotaSummaryProviders": "{ready} actifs · {total} configurés",
   "settingsQuotaSummaryAlertCount": "{count} alertes",
-  "settingsUsageHeatmapSubtitle": "Activité quotidienne sur les {weeks} dernières semaines",
   "settingsUsageHeatmapMetricTokens": "Tokens",
   "settingsUsageHeatmapMetricRequests": "Requêtes",
   "settingsUsageHeatmapMetricCost": "Coût",

@@ -1926,7 +1926,7 @@
   "settingsDataDetailedStatsModels": "模型数",
   "settingsDataDetailedStatsUnknownTokenRecords": "含未知 Token 的记录",
   "settingsDataDetailedStatsHeatmapTitle": "使用热力图",
-  "settingsDataDetailedStatsHeatmapSubtitle": "所选时间范围内每日 Token 消耗强度",
+  "settingsDataDetailedStatsHeatmapSubtitle": "按自然年统计每日用量",
   "settingsDataDetailedStatsHeatmapTapHint": "点击方格查看详细数据",
   "settingsDataDetailedStatsHeatmapDayDetail": "{date} 使用了 {tokens} Token · {requests} 次请求",
   "@settingsDataDetailedStatsHeatmapDayDetail": {
@@ -3806,7 +3806,6 @@
   "settingsQuotaSummaryTotalRemaining": "已探测总余额",
   "settingsQuotaSummaryProviders": "{ready} 项正常 · 共 {total} 个供应商",
   "settingsQuotaSummaryAlertCount": "{count} 项预警",
-  "settingsUsageHeatmapSubtitle": "最近 {weeks} 周的每日用量",
   "settingsUsageHeatmapMetricTokens": "Token",
   "settingsUsageHeatmapMetricRequests": "请求",
   "settingsUsageHeatmapMetricCost": "费用",

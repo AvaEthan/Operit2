@@ -2046,7 +2046,7 @@
   "settingsDataDetailedStatsModels": "Models",
   "settingsDataDetailedStatsUnknownTokenRecords": "Records with unknown tokens",
   "settingsDataDetailedStatsHeatmapTitle": "Usage heatmap",
-  "settingsDataDetailedStatsHeatmapSubtitle": "Daily token intensity across the selected range",
+  "settingsDataDetailedStatsHeatmapSubtitle": "Daily usage by calendar year",
   "settingsDataDetailedStatsHeatmapTapHint": "Tap a cell to view details",
   "settingsDataDetailedStatsHeatmapDayDetail": "{date} used {tokens} tokens · {requests} requests",
   "@settingsDataDetailedStatsHeatmapDayDetail": {
@@ -4411,14 +4411,6 @@
   "@settingsQuotaSummaryAlertCount": {
     "placeholders": {
       "count": {
-        "type": "int"
-      }
-    }
-  },
-  "settingsUsageHeatmapSubtitle": "Daily usage over the last {weeks} weeks",
-  "@settingsUsageHeatmapSubtitle": {
-    "placeholders": {
-      "weeks": {
         "type": "int"
       }
     }
