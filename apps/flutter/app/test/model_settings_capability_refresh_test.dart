@@ -780,6 +780,47 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('deleting a full model selection sends one request', (
+    tester,
+  ) async {
+    final bridge = _ModelSettingsBridge();
+    final extras = List.generate(
+      373,
+      (index) => bridge.buildModel('extra-$index'),
+    );
+    bridge.overrideModels = [bridge.model, ...extras];
+    final key = GlobalKey<ModelSettingsPanelState>();
+    await _pumpModelSettings(tester, bridge, key);
+    final l10n = AppLocalizations.of(key.currentContext!)!;
+    await tester.tap(find.text('Test Provider'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.settingsModelSelect));
+    await tester.pumpAndSettle();
+    final toolbar = find
+        .ancestor(
+          of: find.text(l10n.settingsModelCheckAll),
+          matching: find.byType(Row),
+        )
+        .first;
+    await tester.tap(
+      find.descendant(of: toolbar, matching: find.byType(InkWell)).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.delete).last);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.settingsModelDeleteModelsTitle(373)), findsOneWidget);
+    expect(
+      find.text(l10n.settingsModelDeleteModelsKept(1, bridge.model.id)),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, l10n.delete));
+    await tester.pumpAndSettle();
+    expect(bridge.deletedModelBatches, [
+      extras.map((model) => model.id).toList(),
+    ]);
+    expect(bridge.provider.models.single.id, bridge.model.id);
+    expect(find.text(l10n.settingsModelDeletedCount(373)), findsOneWidget);
+  });
   testWidgets(
     'sync provider models replaces stale non-custom models and preserves custom models',
     (tester) async {
@@ -1372,6 +1413,7 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
   String? requestedModelChatId;
   List<core.ModelProfile>? overrideModels;
   core.ProviderModelSyncResult Function(String providerId)? syncHandler;
+  final deletedModelBatches = <List<String>>[];
   String? syncModelsError;
   int syncModelsCalls = 0;
   final List<(String, String)> createdCustomModels = [];
@@ -1593,6 +1635,16 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
           buildModel(addedModelId, custom: true),
         ];
         result = addedModelId;
+      case 'deleteModels':
+        final args = request.args as Map;
+        expect(args['providerId'], provider.id);
+        final ids = (args['modelIds'] as List).cast<String>();
+        deletedModelBatches.add(ids);
+        final before = provider.models.length;
+        overrideModels = provider.models
+            .where((model) => !ids.contains(model.id))
+            .toList();
+        result = before - overrideModels!.length;
       case 'getModelBindingForFunction':
         if (missingChatBinding) throw StateError('No chat model binding');
         result = chatBinding.toJson();
@@ -1820,6 +1872,7 @@ class _ModelSettingsBridge extends OperitRuntimeBridge {
           for (final type in core.FunctionType.values) type: chatBinding,
         });
       case 'createProviderModel':
+      case 'deleteModels':
       case 'addProviderModelFromAvailable':
       case 'updateProviderProfile':
       case 'updateCapabilitiesForModel':

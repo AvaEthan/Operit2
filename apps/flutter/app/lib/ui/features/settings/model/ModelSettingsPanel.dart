@@ -511,9 +511,10 @@ mixin _ModelSettingsActions<T extends StatefulWidget> on State<T> {
       if (!mounted) {
         return;
       }
-      await _DeleteProviderBlockedDialog.show(
-        context: context,
-        functionTypes: boundFunctions,
+      await _showDeleteBlocked(
+        context,
+        boundFunctions,
+        context.l10n.settingsModelDeleteProviderBlocked,
       );
       return;
     }
@@ -655,36 +656,6 @@ mixin _ModelSettingsActions<T extends StatefulWidget> on State<T> {
         providerName: provider.name,
       );
     }
-  }
-
-  /// Deletes an unbound model and refreshes the active settings surface.
-  Future<void> _deleteModel(
-    core_proxy.ProviderProfile provider,
-    core_proxy.ModelProfile model,
-  ) async {
-    final bindings = await clients.preferencesFunctionalConfigManager
-        .functionModelBindingFlow()
-        .first;
-    final boundFunctions = _boundFunctionTypesForModel(
-      bindings,
-      provider.id,
-      model.id,
-    );
-    if (boundFunctions.isNotEmpty) {
-      if (!mounted) {
-        return;
-      }
-      await _DeleteModelBlockedDialog.show(
-        context: context,
-        functionTypes: boundFunctions,
-      );
-      return;
-    }
-    await clients.preferencesModelConfigManager.deleteModel(
-      providerId: provider.id,
-      modelId: model.id,
-    );
-    _reload();
   }
 }
 
@@ -1805,7 +1776,7 @@ class _ModernCheckbox extends StatelessWidget {
 
   /// Whether only some of what the box stands for is checked; the box shows a dash.
   final bool partial;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -3282,6 +3253,8 @@ class _ModelTestResult {
   final String? note;
 }
 
+enum _ModelDeletion { preparing, deleting }
+
 class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
     with _ModelSettingsActions<_ProviderDetailScreen> {
   /// Uses the runtime clients retained by the detail route.
@@ -3311,6 +3284,7 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
   bool _selecting = false;
   bool _addingModels = false;
   bool _syncingModels = false;
+  _ModelDeletion? _modelDeletion;
   bool _batchRunning = false;
   bool _batchStopping = false;
   int _batchDone = 0;
@@ -3424,8 +3398,11 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
   }
 
   /// Keeps model list actions disabled until the current operation is reflected in the list.
-  bool get _modelActionsBusy =>
-      _addingModels || _syncingModels || _batchRunning;
+  bool get _modelActionsBusy => _providerActionsBusy || _batchRunning;
+
+  /// Keeps provider edits out of pending model list mutations.
+  bool get _providerActionsBusy =>
+      _addingModels || _syncingModels || _modelDeletion != null;
 
   /// Adds selected or manually entered models and refreshes the provider's list.
   Future<void> _addModels(
@@ -3552,7 +3529,11 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
     });
   }
 
+  /// Toggles a model while the selection is editable.
   void _toggleChecked(String modelId) {
+    if (_modelDeletion != null) {
+      return;
+    }
     setState(() {
       if (!_checkedModelIds.remove(modelId)) {
         _checkedModelIds.add(modelId);
@@ -3769,77 +3750,68 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
     unawaited(_testModels(provider, models));
   }
 
-  /// Deletes the checked models once the user confirms; models a function uses are kept.
-  Future<void> _deleteChecked(core_proxy.ProviderProfile provider) async {
+  /// Deletes an individual model or confirms and deletes the checked models in one request.
+  Future<void> _deleteModels(
+    core_proxy.ProviderProfile provider, {
+    String? modelId,
+  }) async {
+    final selected = modelId == null ? _checkedModelIds.toSet() : {modelId};
+    if (selected.isEmpty || _providerActionsBusy) {
+      return;
+    }
     final l10n = context.l10n;
-    final chosen = _checkedModels(provider);
-    if (chosen.isEmpty) {
-      return;
-    }
-    final bindings = await widget.clients.preferencesFunctionalConfigManager
-        .functionModelBindingFlow()
-        .first;
-    if (!mounted) {
-      return;
-    }
-    final kept = <core_proxy.ModelProfile>[];
-    final keptFunctions = <core_proxy.FunctionType>{};
-    final deletable = <core_proxy.ModelProfile>[];
-    for (final model in chosen) {
-      final functions = _boundFunctionTypesForModel(
-        bindings,
-        provider.id,
-        model.id,
-      );
-      if (functions.isEmpty) {
-        deletable.add(model);
-      } else {
-        kept.add(model);
-        keptFunctions.addAll(functions);
-      }
-    }
-    if (deletable.isEmpty) {
-      await _DeleteModelBlockedDialog.show(
-        context: context,
-        functionTypes: keptFunctions.toList(growable: false),
-        several: true,
-      );
-      return;
-    }
-    final confirmed = await _DeleteModelsConfirmDialog.show(
-      context: context,
-      count: deletable.length,
-      keptModelIds: kept.map((model) => model.id).toList(growable: false),
-    );
-    if (confirmed != true || !mounted) {
-      return;
-    }
-    var deleted = 0;
-    Object? failure;
-    for (final model in deletable) {
-      try {
-        await widget.clients.preferencesModelConfigManager.deleteModel(
-          providerId: provider.id,
-          modelId: model.id,
-        );
-        deleted += 1;
-      } catch (error) {
-        failure = error;
-        break;
-      }
-    }
-    if (!mounted) {
-      return;
-    }
     setState(() {
-      _selecting = false;
-      _checkedModelIds.clear();
+      _modelDeletion = _ModelDeletion.preparing;
+      _expandedModelId = null;
     });
-    await _refresh();
-    if (failure != null) {
-      _notify('${l10n.failed}: ${_errorMessage(failure)}', error: true);
-    } else {
-      _notify(l10n.settingsModelDeletedCount(deleted));
+    try {
+      final bindings = await clients.preferencesFunctionalConfigManager
+          .functionModelBindingFlow()
+          .first;
+      if (!mounted) {
+        return;
+      }
+      final bound = bindings.entries.where(
+        (entry) =>
+            entry.value.providerId == provider.id &&
+            selected.contains(entry.value.modelId),
+      );
+      final kept = bound.map((entry) => entry.value.modelId).toSet();
+      final deletable = selected.difference(kept).toList();
+      if (deletable.isEmpty) {
+        await _showDeleteBlocked(
+          context,
+          bound.map((entry) => entry.key),
+          modelId == null
+              ? l10n.settingsModelDeleteModelsBlocked
+              : l10n.settingsModelDeleteBlocked,
+        );
+        return;
+      }
+      if (modelId == null &&
+          await _confirmDeleteModels(context, deletable.length, kept) != true) {
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() => _modelDeletion = _ModelDeletion.deleting);
+      final deleted = await clients.preferencesModelConfigManager.deleteModels(
+        providerId: provider.id,
+        modelIds: deletable,
+      );
+      await _refresh();
+      if (mounted && modelId == null) {
+        _stopSelecting();
+        _notify(l10n.settingsModelDeletedCount(deleted));
+      }
+    } catch (error) {
+      await _refresh();
+      _notifySaveFailure(error);
+    } finally {
+      if (mounted) {
+        setState(() => _modelDeletion = null);
+      }
     }
   }
 
@@ -3975,7 +3947,7 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
                       _CapsuleActionButton(
                         label: l10n.edit,
                         tooltip: l10n.settingsModelEditProvider,
-                        onTap: _addingModels || _syncingModels
+                        onTap: _providerActionsBusy
                             ? null
                             : () => _editOpenedProvider(provider),
                       ),
@@ -3983,7 +3955,7 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
                       _CapsuleActionButton(
                         label: l10n.delete,
                         tooltip: l10n.settingsModelDeleteProviderConfirmAction,
-                        onTap: _addingModels || _syncingModels
+                        onTap: _providerActionsBusy
                             ? null
                             : () => _deleteProvider(provider),
                       ),
@@ -4021,6 +3993,7 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
                   _ModelListToolbar(
                     addAction: addAction,
                     actionsEnabled: !_modelActionsBusy,
+                    deleting: _modelDeletion == _ModelDeletion.deleting,
                     selecting: _selecting,
                     checkedCount: _checkedModelIds.length,
                     modelCount: provider.models.length,
@@ -4034,7 +4007,7 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
                     onStartSelecting: _startSelecting,
                     onToggleCheckAll: () => _toggleCheckAll(provider),
                     onTestChecked: () => _testChecked(provider),
-                    onDeleteChecked: () => unawaited(_deleteChecked(provider)),
+                    onDeleteChecked: () => unawaited(_deleteModels(provider)),
                     onStopSelecting: _stopSelecting,
                   ),
                 Expanded(
@@ -4067,12 +4040,8 @@ class _ProviderDetailScreenState extends State<_ProviderDetailScreen>
                           checkedModelIds: _checkedModelIds,
                           onToggleChecked: _toggleChecked,
                           onStartSelecting: _startSelecting,
-                          onDeleteModel: (p, m) async {
-                            setState(() {
-                              _expandedModelId = null;
-                            });
-                            await _deleteModel(p, m);
-                          },
+                          onDeleteModel: (p, m) =>
+                              _deleteModels(p, modelId: m.id),
                           onTestModel: _testFromSettings,
                           onModelSettingsSaved: _refresh,
                           onModelSettingsFailed: _notifySaveFailure,
@@ -4126,6 +4095,7 @@ class _ModelListToolbar extends StatelessWidget {
   const _ModelListToolbar({
     required this.addAction,
     required this.actionsEnabled,
+    required this.deleting,
     required this.selecting,
     required this.checkedCount,
     required this.modelCount,
@@ -4144,6 +4114,7 @@ class _ModelListToolbar extends StatelessWidget {
 
   final Widget? addAction;
   final bool actionsEnabled;
+  final bool deleting;
   final bool selecting;
   final int checkedCount;
   final int modelCount;
@@ -4179,7 +4150,7 @@ class _ModelListToolbar extends StatelessWidget {
           _ModernCheckbox(
             checked: checkedCount == modelCount,
             partial: anyChecked && checkedCount < modelCount,
-            onTap: onToggleCheckAll,
+            onTap: actionsEnabled ? onToggleCheckAll : null,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -4196,7 +4167,7 @@ class _ModelListToolbar extends StatelessWidget {
             child: _CapsuleActionButton(
               label: l10n.settingsModelTestModel,
               icon: Icons.speed_rounded,
-              onTap: anyChecked && !batchRunning ? onTestChecked : null,
+              onTap: anyChecked && actionsEnabled ? onTestChecked : null,
             ),
           ),
           const SizedBox(width: 6),
@@ -4205,14 +4176,15 @@ class _ModelListToolbar extends StatelessWidget {
               label: l10n.delete,
               icon: Icons.delete_outline_rounded,
               destructive: true,
-              onTap: anyChecked ? onDeleteChecked : null,
+              loading: deleting,
+              onTap: anyChecked && actionsEnabled ? onDeleteChecked : null,
             ),
           ),
           const SizedBox(width: 6),
           Flexible(
             child: _CapsuleActionButton(
               label: l10n.cancel,
-              onTap: onStopSelecting,
+              onTap: actionsEnabled ? onStopSelecting : null,
             ),
           ),
         ],
@@ -4419,65 +4391,51 @@ class _DialogToastState extends State<_DialogToast> {
   }
 }
 
-/// Asks before deleting several models, naming the ones a function keeps.
-class _DeleteModelsConfirmDialog extends StatelessWidget {
-  const _DeleteModelsConfirmDialog({
-    required this.count,
-    required this.keptModelIds,
-  });
-
-  final int count;
-  final List<String> keptModelIds;
-
-  static Future<bool?> show({
-    required BuildContext context,
-    required int count,
-    required List<String> keptModelIds,
-  }) {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) =>
-          _DeleteModelsConfirmDialog(count: count, keptModelIds: keptModelIds),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    return AlertDialog(
-      title: Text(l10n.settingsModelDeleteModelsTitle(count)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(l10n.settingsModelDeleteModelsMessage),
-          if (keptModelIds.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 10),
-            Text(
-              l10n.settingsModelDeleteModelsKept(
-                keptModelIds.length,
-                keptModelIds.join(' · '),
+/// Confirms bulk deletion and lists the models still used by functions.
+Future<bool?> _confirmDeleteModels(
+  BuildContext context,
+  int count,
+  Set<String> kept,
+) {
+  return showDialog<bool>(
+    context: context,
+    builder: (context) {
+      final l10n = context.l10n;
+      final theme = Theme.of(context);
+      return AlertDialog(
+        title: Text(l10n.settingsModelDeleteModelsTitle(count)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.settingsModelDeleteModelsMessage),
+            if (kept.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                l10n.settingsModelDeleteModelsKept(
+                  kept.length,
+                  kept.join(' · '),
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
+            ],
           ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.delete),
+          ),
         ],
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: Text(l10n.delete),
-        ),
-      ],
-    );
-  }
+      );
+    },
+  );
 }
 
 core_proxy.ModelProfile? _displayedModelForProvider(
@@ -8450,87 +8408,29 @@ class _AddProviderModelErrorDialog extends StatelessWidget {
   }
 }
 
-class _DeleteModelBlockedDialog extends StatelessWidget {
-  const _DeleteModelBlockedDialog({
-    required this.functionTypes,
-    required this.several,
-  });
-
-  final List<core_proxy.FunctionType> functionTypes;
-
-  /// Whether the user tried to delete several models rather than one.
-  final bool several;
-
-  static Future<void> show({
-    required BuildContext context,
-    required List<core_proxy.FunctionType> functionTypes,
-    bool several = false,
-  }) {
-    return showDialog<void>(
-      context: context,
-      builder: (context) => _DeleteModelBlockedDialog(
-        functionTypes: functionTypes,
-        several: several,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final names = functionTypes
-        .map((functionType) => _functionTypeTitle(l10n, functionType))
-        .join(' · ');
-    return AlertDialog(
+/// Explains which function bindings prevent a deletion.
+Future<void> _showDeleteBlocked(
+  BuildContext context,
+  Iterable<core_proxy.FunctionType> functions,
+  String Function(String) message,
+) {
+  final l10n = context.l10n;
+  final names = functions
+      .map((type) => _functionTypeTitle(l10n, type))
+      .join(' · ');
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
       title: Text(l10n.delete),
-      content: Text(
-        several
-            ? l10n.settingsModelDeleteModelsBlocked(names)
-            : l10n.settingsModelDeleteBlocked(names),
-      ),
-      actions: <Widget>[
+      content: Text(message(names)),
+      actions: [
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.ok),
         ),
       ],
-    );
-  }
-}
-
-class _DeleteProviderBlockedDialog extends StatelessWidget {
-  const _DeleteProviderBlockedDialog({required this.functionTypes});
-
-  final List<core_proxy.FunctionType> functionTypes;
-
-  static Future<void> show({
-    required BuildContext context,
-    required List<core_proxy.FunctionType> functionTypes,
-  }) {
-    return showDialog<void>(
-      context: context,
-      builder: (context) =>
-          _DeleteProviderBlockedDialog(functionTypes: functionTypes),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final names = functionTypes
-        .map((functionType) => _functionTypeTitle(l10n, functionType))
-        .join(' · ');
-    return AlertDialog(
-      title: Text(l10n.delete),
-      content: Text(l10n.settingsModelDeleteProviderBlocked(names)),
-      actions: <Widget>[
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.ok),
-        ),
-      ],
-    );
-  }
+    ),
+  );
 }
 
 class _DeleteProviderConfirmDialog extends StatelessWidget {
@@ -8757,21 +8657,6 @@ class _DialogTextField extends StatelessWidget {
       ),
     );
   }
-}
-
-List<core_proxy.FunctionType> _boundFunctionTypesForModel(
-  Map<core_proxy.FunctionType, core_proxy.FunctionModelBinding> bindings,
-  String providerId,
-  String modelId,
-) {
-  final result = <core_proxy.FunctionType>[];
-  for (final entry in bindings.entries) {
-    final binding = entry.value;
-    if (binding.providerId == providerId && binding.modelId == modelId) {
-      result.add(entry.key);
-    }
-  }
-  return result;
 }
 
 List<core_proxy.FunctionType> _boundFunctionTypesForProvider(
