@@ -1,0 +1,649 @@
+name: Operit Nova JS Diagnostics 2081
+
+on:
+  push:
+    branches: [diag/js-poll-2081]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-js-2081-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android-runtime:
+    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/js-poll-2081'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: f350d64a284855f75ac7f13f84c28c2bd9dff2ed
+          persist-credentials: false
+      - &apply_diagnostics
+        name: Apply and verify the Nova 2081 source changes
+        shell: python
+        run: |
+          import hashlib, pathlib, subprocess
+
+          def git(*args):
+              return subprocess.check_output(['git', *args]).decode().strip()
+
+          if git('rev-parse', 'HEAD') != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
+              raise SystemExit('Unexpected Nova source baseline')
+          patch = r'''diff --git a/apps/flutter/app/pubspec.yaml b/apps/flutter/app/pubspec.yaml
+          index e0f483075d85b62e2b6ed5585c0decc5f4f96f85..94f779fca0ccb03bedd2c8f1954b8804d2bafcd5 100644
+          --- a/apps/flutter/app/pubspec.yaml
+          +++ b/apps/flutter/app/pubspec.yaml
+          @@ -19 +19 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+          -version: 2.0.0+2080
+          +version: 2.0.0+2081
+          diff --git a/core/crates/foundation/host-contract/src/JsPollTrace.rs b/core/crates/foundation/host-contract/src/JsPollTrace.rs
+          new file mode 100644
+          index 0000000000000000000000000000000000000000..93be1d7f4d03d10a18d8ec07a9f70bc9ca3e8524
+          --- /dev/null
+          +++ b/core/crates/foundation/host-contract/src/JsPollTrace.rs
+          @@ -0,0 +1,169 @@
+          +//! Diagnostic build only. The scheduler scopes this trace to one actual owner poll.
+          +use std::cell::RefCell;
+          +use std::sync::{Arc, Mutex};
+          +use std::time::Instant;
+          +
+          +thread_local! {
+          +    static ACTIVE: RefCell<Option<JsPollTrace>> = const { RefCell::new(None) };
+          +}
+          +
+          +#[derive(Default)]
+          +struct Snapshot {
+          +    state: u64,
+          +    sequence: u64,
+          +    started: u64,
+          +    completed: u64,
+          +    callbacks: u64,
+          +    last_depth: usize,
+          +    longest: u128,
+          +    active_since: Option<Instant>,
+          +    stage: &'static str,
+          +    call: Option<String>,
+          +}
+          +
+          +/// One trace per state task. A suspended request can continue in another poll.
+          +#[derive(Clone, Default)]
+          +pub struct JsPollTrace(Arc<Mutex<Snapshot>>);
+          +
+          +impl JsPollTrace {
+          +    /// Installs this task only while executing its poll. Restores nested scopes on unwind.
+          +    pub fn poll<R>(&self, run: impl FnOnce() -> R) -> R {
+          +        struct Restore(Option<JsPollTrace>);
+          +        impl Drop for Restore {
+          +            fn drop(&mut self) {
+          +                ACTIVE.with(|slot| slot.replace(self.0.take()));
+          +            }
+          +        }
+          +        if let Ok(mut s) = self.0.lock() {
+          +            s.started = 0;
+          +            s.completed = 0;
+          +            s.longest = 0;
+          +            s.callbacks = 0;
+          +            if s.active_since.is_some() {
+          +                s.active_since = Some(Instant::now());
+          +            }
+          +        }
+          +        let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(self.clone()))));
+          +        run()
+          +    }
+          +
+          +    /// Reports the latest dequeue depth and execution time inside this poll only.
+          +    pub fn summary(&self) -> String {
+          +        let Ok(s) = self.0.lock() else {
+          +            return " trace=unavailable".into();
+          +        };
+          +        let active = s
+          +            .active_since
+          +            .map_or(0, |start| start.elapsed().as_millis());
+          +        format!(" jsDiag=2081 state={} seq={} started={} completed={} maxSliceMs={} activeMs={} lastDepth={} callbacks={} node={} startCall={}",
+          +            s.state, s.sequence, s.started, s.completed, s.longest.max(active), active,
+          +            s.last_depth, s.callbacks, s.stage, s.call.as_deref().unwrap_or("-"))
+          +    }
+          +
+          +    fn update(f: impl FnOnce(&mut Snapshot)) {
+          +        ACTIVE.with(|slot| {
+          +            if let Some(trace) = slot.borrow().as_ref() {
+          +                if let Ok(mut s) = trace.0.lock() {
+          +                    f(&mut s);
+          +                }
+          +            }
+          +        });
+          +    }
+          +
+          +    /// Identifies a state before its factory executes.
+          +    pub fn opening(state: u64) {
+          +        Self::update(|s| {
+          +            s.state = state;
+          +            s.stage = "factory";
+          +        });
+          +    }
+          +
+          +    /// Samples queue depth after removal, with no extra shadow queue or admission counter.
+          +    pub fn begin(depth: usize, kind: &'static str) {
+          +        Self::update(|s| {
+          +            s.sequence += 1;
+          +            s.started += 1;
+          +            s.last_depth = depth;
+          +            s.stage = kind;
+          +            s.active_since = Some(Instant::now());
+          +            s.call = None;
+          +        });
+          +    }
+          +
+          +    /// Retains only the host-generated call ID of a start request, never callback arguments.
+          +    pub fn start_call(id: &str) {
+          +        Self::update(|s| {
+          +            s.call = Some(id.to_owned());
+          +            s.stage = "start";
+          +        });
+          +    }
+          +
+          +    /// Marks the next operation before entering potentially synchronous JavaScript.
+          +    pub fn node(stage: &'static str) {
+          +        Self::update(|s| {
+          +            s.stage = stage;
+          +            if stage == "callback" {
+          +                s.callbacks += 1;
+          +            }
+          +        });
+          +    }
+          +
+          +    /// Finishes the active request without charging time spent suspended between polls.
+          +    pub fn finish() {
+          +        Self::update(|s| {
+          +            if let Some(start) = s.active_since.take() {
+          +                s.longest = s.longest.max(start.elapsed().as_millis());
+          +                s.completed += 1;
+          +            }
+          +        });
+          +    }
+          +}
+          +
+          +#[cfg(test)]
+          +mod tests {
+          +    use super::*;
+          +
+          +    #[test]
+          +    fn reports_a_burst_and_a_suspended_request_separately() {
+          +        let trace = JsPollTrace::default();
+          +        trace.poll(|| {
+          +            JsPollTrace::opening(42);
+          +            for depth in (0..4).rev() {
+          +                JsPollTrace::begin(depth, "enqueue");
+          +                JsPollTrace::finish();
+          +            }
+          +            JsPollTrace::begin(7, "enqueue");
+          +            JsPollTrace::start_call("operit_call_test");
+          +            JsPollTrace::node("callback");
+          +            assert!(trace
+          +                .summary()
+          +                .contains("state=42 seq=5 started=5 completed=4"));
+          +            let sample =
+          +                std::thread::scope(|scope| scope.spawn(|| trace.summary()).join().unwrap());
+          +            assert!(
+          +                sample.contains("lastDepth=7 callbacks=1 node=callback startCall=operit_call_test")
+          +            );
+          +        });
+          +        JsPollTrace::node("outside");
+          +        trace.poll(|| {
+          +            assert!(trace.summary().contains("callbacks=0 node=callback"));
+          +            JsPollTrace::finish();
+          +            assert!(trace.summary().contains("seq=5 started=0 completed=1"));
+          +        });
+          +    }
+          +
+          +    #[test]
+          +    fn nested_owners_restore_the_outer_trace() {
+          +        let outer = JsPollTrace::default();
+          +        let inner = JsPollTrace::default();
+          +        outer.poll(|| {
+          +            JsPollTrace::opening(11);
+          +            inner.poll(|| JsPollTrace::opening(12));
+          +            JsPollTrace::node("invoke");
+          +        });
+          +        assert!(outer.summary().contains("state=11"));
+          +        assert!(outer.summary().contains("node=invoke"));
+          +        assert!(inner.summary().contains("state=12"));
+          +        assert!(inner.summary().contains("node=factory"));
+          +    }
+          +}
+          diff --git a/core/crates/foundation/host-contract/src/lib.rs b/core/crates/foundation/host-contract/src/lib.rs
+          index d2ce2c4c01fa683b294c098d03770dfb1943ac22..b9148942f3c83427d424f6c52b35cc34418856f4 100644
+          --- a/core/crates/foundation/host-contract/src/lib.rs
+          +++ b/core/crates/foundation/host-contract/src/lib.rs
+          @@ -3,0 +4 @@ pub mod AtomicCounter;
+          +pub mod JsPollTrace;
+          diff --git a/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs b/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          index 7a3d913bb4a6a21d507cd3f479c66281958ebbda..4c048a7335d9450e7fa17cd8dba4dc0f16878412 100644
+          --- a/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          +++ b/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          @@ -18,0 +19 @@ use crate::javascript::JsComposeCompiler::{normalizeModulePath, prepareComposeSo
+          +use operit_host_api::JsPollTrace::JsPollTrace;
+          @@ -612,0 +614,2 @@ impl JsEngineWorker {
+          +            let stateId = worker.stateHandle.id;
+          +            let startId = callId.clone();
+          @@ -616,0 +620,5 @@ impl JsEngineWorker {
+          +                    JsPollTrace::start_call(&startId);
+          +                    AppLogger::trace("JsNode", &format!(
+          +                        "build=2081 node=dequeue state={stateId} thread={:?} callId={startId}",
+          +                        std::thread::current().id(),
+          +                    ));
+          @@ -632,0 +641,4 @@ impl JsEngineWorker {
+          +            AppLogger::trace("JsNode", &format!(
+          +                "build=2081 node=queued state={stateId} callId={callId} timeoutMs={}",
+          +                deadline.map_or(0, |(_, millis)| millis),
+          +            ));
+          @@ -659 +671 @@ impl JsEngineWorker {
+          -                "kind=js_finish callId={callId} outcome={outcome}",
+          +                "kind=js_finish callId={callId} outcome={outcome} state={stateId}",
+          @@ -1316,0 +1329 @@ impl JsEngineState {
+          +                JsPollTrace::node("initialize");
+          @@ -1325,0 +1339 @@ impl JsEngineState {
+          +                JsPollTrace::node("cancel");
+          @@ -1422,0 +1437 @@ impl JsEngineState {
+          +            JsPollTrace::node("register_source");
+          @@ -1427,0 +1443,4 @@ impl JsEngineState {
+          +            JsPollTrace::node("invoke");
+          +            AppLogger::trace("JsNode", &format!(
+          +                "build=2081 node=invoke thread={:?} callId={callId}", std::thread::current().id(),
+          +            ));
+          @@ -1438,0 +1458 @@ impl JsEngineState {
+          +            JsPollTrace::node("invoke_return");
+          @@ -1770,0 +1791 @@ impl JsEngineState {
+          +        JsPollTrace::node("advance");
+          @@ -1771,0 +1793 @@ impl JsEngineState {
+          +        JsPollTrace::node("sessions");
+          @@ -1820,0 +1843 @@ impl JsEngineState {
+          +                JsPollTrace::node("publish");
+          @@ -1831,0 +1855 @@ impl JsEngineState {
+          +        JsPollTrace::node("list_detached");
+          @@ -1840,0 +1865 @@ impl JsEngineState {
+          +                    JsPollTrace::node("callback");
+          @@ -1850,0 +1876 @@ impl JsEngineState {
+          +            JsPollTrace::node("prepare_detached");
+          @@ -1864,0 +1891 @@ impl JsEngineState {
+          +                    JsPollTrace::node("callback");
+          @@ -1873,0 +1901 @@ impl JsEngineState {
+          +        JsPollTrace::node("active_detached");
+          @@ -1885,0 +1914 @@ impl JsEngineState {
+          +        JsPollTrace::node("finalize_detached");
+          @@ -1911,0 +1941 @@ impl JsEngineState {
+          +        JsPollTrace::node("jobs");
+          diff --git a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
+          index 40fb91a03ded747bbde10751332f126d8aa9a5c9..3f68e6e096193868cccafed1bed1fd50da844423 100644
+          --- a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
+          +++ b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
+          @@ -1,0 +2 @@ use std::collections::HashMap;
+          +use operit_util::AppLogger::AppLogger;
+          @@ -96,0 +98,3 @@ impl ToolPkgPreHookTimeout {
+          +                AppLogger::trace("JsNode", &format!(
+          +                    "build=2081 node=hook_enter package={packageName} stage={stage} remainingMs={timeout}",
+          +                ));
+          diff --git a/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs b/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs
+          index d8999fd3cff5199774cae13cf9d5f478176b137c..2e7b4dc4c7b928f083889371cd88ada75f140a95 100644
+          --- a/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs
+          +++ b/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs
+          @@ -1,0 +2 @@ use crate::javascript_engine::{NativeHostJavaScriptRuntime, MAX_PENDING_PROMISES
+          +use operit_host_api::JsPollTrace::JsPollTrace;
+          @@ -92,0 +94 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          +                    JsPollTrace::opening(stateId);
+          @@ -103,0 +106,7 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          +                        let kind = match &request {
+          +                            NativeJavaScriptStateRequest::Enqueue { .. } => "enqueue",
+          +                            NativeJavaScriptStateRequest::Execute { .. } => "sync",
+          +                            NativeJavaScriptStateRequest::ExecuteAsync { .. } => "async",
+          +                            NativeJavaScriptStateRequest::Shutdown => "shutdown",
+          +                        };
+          +                        JsPollTrace::begin(requestReceiver.len(), kind);
+          @@ -128 +137,4 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          -                            NativeJavaScriptStateRequest::Shutdown => break,
+          +                            NativeJavaScriptStateRequest::Shutdown => {
+          +                                JsPollTrace::finish();
+          +                                break;
+          +                            }
+          @@ -129,0 +142 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          +                        JsPollTrace::finish();
+          diff --git a/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs b/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs
+          index 7c5d0c7e01d6e3c3d7418f13fc4848e1437a8f4f..b552f36bfdee42ce091b51dc44f0eb45ee75b5f8 100644
+          --- a/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs
+          +++ b/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs
+          @@ -2,0 +3 @@
+          +use operit_host_api::JsPollTrace::JsPollTrace;
+          @@ -22,0 +24 @@ struct TaskProgress {
+          +    js: Option<JsPollTrace>,
+          @@ -37 +39 @@ impl TaskProgress {
+          -    /// Claims one diagnostic per slow poll and optionally clears its execution state.
+          +    /// Samples a slow poll and clears its execution state when it returns.
+          @@ -42 +44,2 @@ impl TaskProgress {
+          -            if poll.reported || elapsed < ANR_THRESHOLD_MS {
+          +            // For JS, keep both the live stall snapshot and the final per-poll totals.
+          +            if elapsed < ANR_THRESHOLD_MS || (poll.reported && !(finished && self.js.is_some())) {
+          @@ -46 +49,6 @@ impl TaskProgress {
+          -            Some((elapsed, poll.thread))
+          +            let summary = self
+          +                .js
+          +                .as_ref()
+          +                .map(|trace| format!("{} pollStartMs={}", trace.summary(), poll.started))
+          +                .unwrap_or_default();
+          +            Some((elapsed, poll.thread, summary))
+          @@ -52,2 +60,2 @@ impl TaskProgress {
+          -        diagnostic.map(|(elapsed, thread)| format!(
+          -            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}",
+          +        diagnostic.map(|(elapsed, thread, summary)| format!(
+          +            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}{summary}",
+          @@ -82 +90,4 @@ impl<F: Future<Output = ()> + ?Sized> Future for MonitoredFuture<F> {
+          -        this.source.as_mut().poll(cx)
+          +        match &this.progress.js {
+          +            Some(trace) => trace.poll(|| this.source.as_mut().poll(cx)),
+          +            None => this.source.as_mut().poll(cx),
+          +        }
+          @@ -156,0 +168 @@ fn register(name: &str) -> HostResult<Arc<TaskProgress>> {
+          +        js: (name == "OperitJsEngine").then(JsPollTrace::default),
+          @@ -173,0 +186 @@ mod tests {
+          +            js: None,
+          @@ -194,0 +208,21 @@ mod tests {
+          +    #[test]
+          +    fn js_reports_a_live_node_and_final_totals_without_double_counting() {
+          +        let mut task = executing(10);
+          +        let trace = JsPollTrace::default();
+          +        task.js = Some(trace.clone());
+          +        trace.poll(|| {
+          +            JsPollTrace::opening(7);
+          +            JsPollTrace::begin(3, "enqueue");
+          +            JsPollTrace::node("invoke");
+          +            let live = task.sample(2_010, false).unwrap();
+          +            assert!(live.contains("phase=polling jsDiag=2081 state=7"));
+          +            assert!(live.contains("node=invoke"));
+          +            assert!(task.sample(3_010, false).is_none());
+          +            JsPollTrace::finish();
+          +        });
+          +        let end = task.sample(4_010, true).unwrap();
+          +        assert!(end.contains("phase=returned jsDiag=2081 state=7"));
+          +        assert!(end.contains("started=1 completed=1"));
+          +        assert!(task.sample(5_010, true).is_none());
+          +    }
+          +
+          '''.encode('utf-8')
+          if hashlib.sha256(patch).hexdigest() != '3e8a45e45ded0b7d2b7de62096d75035aac98dab39f0cf74ece1711e77b2c1bf':
+              raise SystemExit('Diagnostic patch SHA-256 mismatch')
+          git_dir = pathlib.Path(git('rev-parse', '--git-dir'))
+          patch_file = git_dir / 'nova-js-2081.patch'
+          patch_file.write_bytes(patch)
+          git('apply', '--cached', '--unidiff-zero', '--whitespace=error', str(patch_file))
+          if git('write-tree') != '53864fb2eb54192bc7542c4364fdaf6e504ea674':
+              raise SystemExit('Unexpected source tree after patch')
+          paths = git('diff', '--cached', '--name-only', 'HEAD').splitlines()
+          if len(paths) != 7:
+              raise SystemExit('Expected seven diagnostic files')
+          git('checkout-index', '-f', '--', *paths)
+          git('diff', '--exit-code', '--', *paths)
+          print('Verified Nova 2081 source tree 53864fb2eb54192bc7542c4364fdaf6e504ea674')
+
+      - name: Test JS owner poll diagnostics
+        run: |
+          rustc --edition=2021 --test core/crates/foundation/host-contract/src/JsPollTrace.rs -o "$RUNNER_TEMP/js-poll-tests"
+          "$RUNNER_TEMP/js-poll-tests"
+
+      - name: Install Android runtime build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            build-essential \
+            bzip2 \
+            ca-certificates \
+            curl \
+            diffutils \
+            flex \
+            gawk \
+            gzip \
+            patch \
+            pkg-config \
+            tar \
+            unzip \
+            xz-utils
+
+      - name: Verify Android source download guards
+        run: python3 -B tools/tests/test_android_source_fetch.py
+
+      - name: Fetch Android runtime sources
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
+
+      - name: Fetch Android NDK
+        run: bash tools/runtime/android/fetch_ndk_wsl.sh
+
+      - name: Build Android terminal runtime
+        run: |
+          export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
+          bash tools/runtime/android/build_android_tools_wsl.sh
+          bash tools/runtime/android/build_alpine_rootfs_wsl.sh
+
+      - name: Upload Android terminal runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: operit2-android-runtime-${{ github.sha }}
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  build-android:
+    needs: build-android-runtime
+    permissions:
+      contents: write
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      RUSTFLAGS: -Awarnings
+      RUST_TOOLCHAIN_VERSION: 1.95.0
+      FVM_VERSION: 4.3.0
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: f350d64a284855f75ac7f13f84c28c2bd9dff2ed
+          persist-credentials: false
+      - *apply_diagnostics
+
+      - name: Verify Nova release guard regressions
+        shell: pwsh
+        run: |
+          python tools/tests/test_nova_release.py
+          python tools/tests/test_android_source_fetch.py
+
+      - name: Download Android terminal runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: operit2-android-runtime-${{ github.sha }}
+          path: apps/flutter/app/android/app/src/main
+
+      - name: Install bootstrap Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.11.5
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.10
+          actions-cache-folder: emsdk-cache
+
+      - name: Install plugin build tools
+        shell: pwsh
+        run: |
+          npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install FVM
+        shell: pwsh
+        run: |
+          dart pub global activate fvm $env:FVM_VERSION
+          "$env:APPDATA\Pub\Cache\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install project Flutter SDK
+        working-directory: apps/flutter/app
+        shell: pwsh
+        run: fvm install --skip-pub-get
+
+      - name: Install Android SDK cmake for boring-sys
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if ([string]::IsNullOrWhiteSpace($sdk)) { $sdk = $env:ANDROID_SDK_ROOT }
+          if ([string]::IsNullOrWhiteSpace($sdk)) {
+            throw "ANDROID_HOME and ANDROID_SDK_ROOT are both unset on this runner"
+          }
+          $cmake = Join-Path $sdk "cmake/3.22.1/bin/cmake.exe"
+          if (Test-Path -LiteralPath $cmake) {
+            Write-Host "cmake 3.22.1 already present at $cmake"
+            exit 0
+          }
+          $sdkmanager = Get-ChildItem -Path (Join-Path $sdk "cmdline-tools") -Recurse -Filter "sdkmanager.bat" -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $sdkmanager) {
+            throw "sdkmanager was not found under $(Join-Path $sdk 'cmdline-tools'); cannot install cmake;3.22.1"
+          }
+          Write-Host "Installing cmake;3.22.1 using $sdkmanager"
+          # boring-sys 5.6.1 builds BoringSSL with cmake and resolves it from the SDK path.
+          # Without this step the bridge crate fails with "is `cmake` not installed?" whenever
+          # the V8 source cache misses, so the failure looks intermittent but is deterministic.
+          "y`ny`ny`ny`ny`n" | & $sdkmanager "cmake;3.22.1"
+          if (-not (Test-Path -LiteralPath $cmake)) {
+            throw "cmake 3.22.1 was not installed at $cmake"
+          }
+          Write-Host "cmake 3.22.1 installed at $cmake"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          targets: aarch64-linux-android
+
+      - name: Prepare Android bindgen libclang
+        shell: pwsh
+        run: |
+          $version = "21.1.8"
+          $packageName = "libclang.runtime.win-x64.$version"
+          $toolsDir = "target/operit-build-tools"
+          $packageDir = Join-Path $toolsDir $packageName
+          $archive = Join-Path $toolsDir "$packageName.nupkg"
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/$version" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $packageDir -Force
+          $libclang = Join-Path $packageDir "runtimes/win-x64/native/libclang.dll"
+          if (-not (Test-Path -LiteralPath $libclang)) {
+            throw "Android bindgen libclang was not prepared at $libclang"
+          }
+
+      - name: Restore Android signing material
+        shell: pwsh
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: python tools/build_scripts/nova_release_support.py --restore-signing
+
+      - name: Cache source-built Android V8
+        uses: actions/cache@v4
+        with:
+          path: tools/release/work/android-v8
+          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+
+      - name: Build and package Android app
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
+          if ($version.Count -ne 1) {
+            throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
+          }
+          python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile --nova-release
+
+      - name: Verify Nova package identity and save provenance
+        shell: pwsh
+        run: |
+          $apks = @(Get-ChildItem -File tools/release/dist/operit2-app-android-arm64-v8a-*.apk)
+          if ($apks.Count -ne 1) { throw "Expected exactly one arm64 Nova APK" }
+          Rename-Item -LiteralPath $apks[0].FullName -NewName 'operit2-app-android-arm64-v8a-js-diag-2081.apk'
+          python tools/build_scripts/verify_nova_release.py --build-number 2081
+
+      - name: Record diagnostic patch and source tree
+        shell: python
+        run: |
+          import json, pathlib, shutil
+          out = pathlib.Path('tools/release/dist')
+          shutil.copyfile('.git/nova-js-2081.patch', out / 'nova-js-2081.patch')
+          record = out / 'nova-provenance.json'
+          data = json.loads(record.read_text(encoding='utf-8'))
+          if data['commit'] != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
+              raise SystemExit('Unexpected release base')
+          data.update(diagnosticSourceTree='53864fb2eb54192bc7542c4364fdaf6e504ea674', diagnosticPatchSha256='3e8a45e45ded0b7d2b7de62096d75035aac98dab39f0cf74ece1711e77b2c1bf', workflowCommit='${{ github.sha }}')
+          record.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+
+      - name: Run focused Flutter regressions
+        working-directory: apps/flutter/app
+        shell: pwsh
+        run: fvm flutter test test/structured_message_part_renderer_test.dart
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-js-diag-2081-${{ github.sha }}
+          path: |
+            tools/release/dist/operit2-app-android-arm64-v8a-*.apk
+            tools/release/dist/nova-provenance.json
+            tools/release/dist/nova-js-2081.patch
+            tools/release/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Nova JS diagnostic prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nova-js-diag-2081-${{ github.sha }}
+          name: Operit Nova 2081 · JS 调度诊断版
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          body: |
+            在 Assets 中下载 `operit2-app-android-arm64-v8a-js-diag-2081.apk`。
+            适用于同签名的 `app.operit.test`，保留 DB34。请勿卸载或清空数据。
+            打开应用后复现一次卡顿或超时，随即导出诊断日志。分享前请检查日志中的隐私信息。
+            本版增加 `JsNode` 和 `HostRuntimeANR` 节点记录，保留现有 Hook 超时与拦截策略。
+            源码基线 `f350d64a284855f75ac7f13f84c28c2bd9dff2ed` 加附件 `nova-js-2081.patch`，工作流提交 `${{ github.sha }}`，签名指纹与 SHA-256 见附件。
+          files: |
+            tools/release/dist/operit2-app-android-arm64-v8a-js-diag-2081.apk
+            tools/release/dist/nova-provenance.json
+            tools/release/dist/nova-js-2081.patch
+            tools/release/dist/SHA256SUMS
