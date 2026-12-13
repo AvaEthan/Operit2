@@ -1,4 +1,4 @@
-name: Operit Nova JS Diagnostics 2081
+name: Operit Nova JS Diagnostics 2081 r3
 
 on:
   push:
@@ -298,61 +298,166 @@ jobs:
           @@ -3,0 +4 @@ pub mod AtomicCounter;
           +pub mod JsPollTrace;
           diff --git a/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs b/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
-          index 7a3d913bb4a6a21d507cd3f479c66281958ebbda..4c048a7335d9450e7fa17cd8dba4dc0f16878412 100644
+          index 7a3d913bb4a6a21d507cd3f479c66281958ebbda..5a56bd9c8dbaf5eba986b9ad78cd6c67fcb1b2b4 100644
           --- a/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
           +++ b/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          @@ -7 +7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
+          -use std::time::Duration;
+          +use std::time::{Duration, Instant};
           @@ -18,0 +19 @@ use crate::javascript::JsComposeCompiler::{normalizeModulePath, prepareComposeSo
           +use operit_host_api::JsPollTrace::JsPollTrace;
-          @@ -612,0 +614,2 @@ impl JsEngineWorker {
+          @@ -62 +63 @@ thread_local! {
+          -    static CURRENT_CALL_RESULTS: RefCell<BTreeMap<String, JsExecutionResult<Value>>> = RefCell::new(BTreeMap::new());
+          +    static CURRENT_CALL_RESULTS: RefCell<BTreeMap<String, (JsExecutionResult<Value>, Instant)>> = RefCell::new(BTreeMap::new());
+          @@ -302,3 +303,50 @@ impl Drop for JsPendingScriptExecution {
+          -/// Owns the result sink independently from the lifetime of detached script work.
+          -type JsScriptCompletion =
+          -    Arc<Mutex<Option<tokio::sync::oneshot::Sender<JsExecutionResult<Option<Value>>>>>>;
+          +/// One monotonic origin per request. Diagnostics never retain a channel or a JS value.
+          +struct JsDeliveryTiming {
+          +    submitted: Instant,
+          +    dequeued: OnceLock<Instant>,
+          +    invoked: OnceLock<Instant>,
+          +    stored: OnceLock<Instant>,
+          +    terminal: OnceLock<Instant>,
+          +    sending: OnceLock<Instant>,
+          +    sent: OnceLock<Instant>,
+          +    received: OnceLock<Instant>,
+          +}
+          +
+          +impl JsDeliveryTiming {
+          +    fn new() -> Self {
+          +        Self {
+          +            submitted: Instant::now(),
+          +            dequeued: OnceLock::new(),
+          +            invoked: OnceLock::new(),
+          +            stored: OnceLock::new(),
+          +            terminal: OnceLock::new(),
+          +            sending: OnceLock::new(),
+          +            sent: OnceLock::new(),
+          +            received: OnceLock::new(),
+          +        }
+          +    }
+          +
+          +    /// Offsets from submission in ms. A receiver may run before send() returns.
+          +    fn summary(&self, finished: Instant) -> String {
+          +        let elapsed = finished.saturating_duration_since(self.submitted).as_millis();
+          +        if elapsed < 100 {
+          +            return String::new();
+          +        }
+          +        let offset = |slot: &OnceLock<Instant>| -> i128 {
+          +            slot.get().map_or(-1, |t| t.saturating_duration_since(self.submitted).as_millis() as i128)
+          +        };
+          +        format!(
+          +            " dequeueAtMs={} invokeReturnAtMs={} nativeAtMs={} terminalAtMs={} sendAtMs={} sentAtMs={} recvAtMs={} finishAtMs={elapsed}",
+          +            offset(&self.dequeued), offset(&self.invoked), offset(&self.stored),
+          +            offset(&self.terminal), offset(&self.sending), offset(&self.sent), offset(&self.received),
+          +        )
+          +    }
+          +}
+          +
+          +/// The caller holds only the timing data after enqueue, never the result sender.
+          +struct JsScriptSink {
+          +    sender: Mutex<Option<tokio::sync::oneshot::Sender<JsExecutionResult<Option<Value>>>>>,
+          +    timing: Arc<JsDeliveryTiming>,
+          +}
+          +
+          +type JsScriptCompletion = Arc<JsScriptSink>;
+          @@ -311,0 +360 @@ fn completeScriptExecution(
+          +        .sender
+          @@ -315,0 +365 @@ fn completeScriptExecution(
+          +        let _ = completion.timing.sending.set(Instant::now());
+          @@ -316,0 +367 @@ fn completeScriptExecution(
+          +        let _ = completion.timing.sent.set(Instant::now());
+          @@ -585 +636,5 @@ impl JsEngineWorker {
+          -            let completion = Arc::new(Mutex::new(Some(sender)));
+          +            let delivery = Arc::new(JsDeliveryTiming::new());
+          +            let completion = Arc::new(JsScriptSink {
+          +                sender: Mutex::new(Some(sender)),
+          +                timing: delivery.clone(),
+          +            });
+          @@ -612,0 +668,2 @@ impl JsEngineWorker {
           +            let stateId = worker.stateHandle.id;
           +            let startId = callId.clone();
-          @@ -616,0 +620,5 @@ impl JsEngineWorker {
+          @@ -616,0 +674,6 @@ impl JsEngineWorker {
+          +                    let _ = completionForStart.timing.dequeued.set(Instant::now());
           +                    JsPollTrace::start_call(&startId);
           +                    AppLogger::trace("JsNode", &format!(
           +                        "build=2081 node=dequeue state={stateId} thread={:?} callId={startId}",
           +                        std::thread::current().id(),
           +                    ));
-          @@ -632,0 +641,4 @@ impl JsEngineWorker {
+          @@ -632,0 +696,4 @@ impl JsEngineWorker {
           +            AppLogger::trace("JsNode", &format!(
           +                "build=2081 node=queued state={stateId} callId={callId} timeoutMs={}",
           +                deadline.map_or(0, |(_, millis)| millis),
           +            ));
-          @@ -659 +671 @@ impl JsEngineWorker {
+          @@ -636 +703,3 @@ impl JsEngineWorker {
+          -                receiver.await.map_err(|_| {
+          +                let message = receiver.await;
+          +                let _ = delivery.received.set(Instant::now());
+          +                message.map_err(|_| {
+          @@ -653,0 +723 @@ impl JsEngineWorker {
+          +            let finished = Instant::now();
+          @@ -659 +729,2 @@ impl JsEngineWorker {
           -                "kind=js_finish callId={callId} outcome={outcome}",
-          +                "kind=js_finish callId={callId} outcome={outcome} state={stateId}",
-          @@ -1316,0 +1329 @@ impl JsEngineState {
+          +                "kind=js_finish callId={callId} outcome={outcome} state={stateId} delivery=r3{}",
+          +                delivery.summary(finished),
+          @@ -1316,0 +1388 @@ impl JsEngineState {
           +                JsPollTrace::node("initialize");
-          @@ -1325,0 +1339 @@ impl JsEngineState {
+          @@ -1325,0 +1398 @@ impl JsEngineState {
           +                JsPollTrace::node("cancel");
-          @@ -1422,0 +1437 @@ impl JsEngineState {
+          @@ -1422,0 +1496 @@ impl JsEngineState {
           +            JsPollTrace::node("register_source");
-          @@ -1427,0 +1443,4 @@ impl JsEngineState {
+          @@ -1427,0 +1502,4 @@ impl JsEngineState {
           +            JsPollTrace::node("invoke");
           +            AppLogger::trace("JsNode", &format!(
           +                "build=2081 node=invoke thread={:?} callId={callId}", std::thread::current().id(),
           +            ));
-          @@ -1438,0 +1458 @@ impl JsEngineState {
+          @@ -1438,0 +1517,2 @@ impl JsEngineState {
+          +            let _ = completion.timing.invoked.set(Instant::now());
           +            JsPollTrace::node("invoke_return");
-          @@ -1770,0 +1791 @@ impl JsEngineState {
+          @@ -1770,0 +1851 @@ impl JsEngineState {
           +        JsPollTrace::node("advance");
-          @@ -1771,0 +1793 @@ impl JsEngineState {
+          @@ -1771,0 +1853 @@ impl JsEngineState {
           +        JsPollTrace::node("sessions");
-          @@ -1820,0 +1843 @@ impl JsEngineState {
+          @@ -1801,0 +1884,7 @@ impl JsEngineState {
+          +                let trace = &pending.completion.timing;
+          +                let _ = trace.terminal.set(Instant::now());
+          +                CURRENT_CALL_RESULTS.with(|results| {
+          +                    if let Some((_, stored)) = results.borrow().get(&callId) {
+          +                        let _ = trace.stored.set(*stored);
+          +                    }
+          +                });
+          @@ -1820,0 +1910 @@ impl JsEngineState {
           +                JsPollTrace::node("publish");
-          @@ -1831,0 +1855 @@ impl JsEngineState {
+          @@ -1831,0 +1922 @@ impl JsEngineState {
           +        JsPollTrace::node("list_detached");
-          @@ -1840,0 +1865 @@ impl JsEngineState {
+          @@ -1840,0 +1932 @@ impl JsEngineState {
           +                    JsPollTrace::node("callback");
-          @@ -1850,0 +1876 @@ impl JsEngineState {
+          @@ -1850,0 +1943 @@ impl JsEngineState {
           +            JsPollTrace::node("prepare_detached");
-          @@ -1864,0 +1891 @@ impl JsEngineState {
+          @@ -1864,0 +1958 @@ impl JsEngineState {
           +                    JsPollTrace::node("callback");
-          @@ -1873,0 +1901 @@ impl JsEngineState {
+          @@ -1873,0 +1968 @@ impl JsEngineState {
           +        JsPollTrace::node("active_detached");
-          @@ -1885,0 +1914 @@ impl JsEngineState {
+          @@ -1885,0 +1981 @@ impl JsEngineState {
           +        JsPollTrace::node("finalize_detached");
-          @@ -1911,0 +1941 @@ impl JsEngineState {
+          @@ -1911,0 +2008 @@ impl JsEngineState {
           +        JsPollTrace::node("jobs");
+          @@ -3166 +3263 @@ fn executeHostOperation(name: &str, arguments: Vec<impl Into<operit_host_api::Ho
+          -                results.borrow_mut().insert(callId, Ok(value));
+          +                results.borrow_mut().insert(callId, (Ok(value), Instant::now()));
+          @@ -3614 +3711 @@ fn storeExecutionResult(callId: String, result: String) -> HostResult<()> {
+          -        results.borrow_mut().insert(callId, Ok(Value::String(result)));
+          +        results.borrow_mut().insert(callId, (Ok(Value::String(result)), Instant::now()));
+          @@ -3637 +3734 @@ fn storeExecutionError(callId: String, error: Value) -> HostResult<()> {
+          -        results.borrow_mut().insert(callId, Err(failure));
+          +        results.borrow_mut().insert(callId, (Err(failure), Instant::now()));
+          @@ -3829 +3926,3 @@ fn readNativeExecutionSession(callId: &str) -> Option<JsExecutionResult<Value>>
+          -    CURRENT_CALL_RESULTS.with(|results| results.borrow().get(callId).cloned())
+          +    CURRENT_CALL_RESULTS.with(|results| {
+          +        results.borrow().get(callId).map(|(result, _)| result.clone())
+          +    })
           diff --git a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
           index 40fb91a03ded747bbde10751332f126d8aa9a5c9..3f68e6e096193868cccafed1bed1fd50da844423 100644
           --- a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
@@ -448,22 +553,22 @@ jobs:
           +    }
           +
           '''.encode('utf-8')
-          if hashlib.sha256(patch).hexdigest() != 'b056275e936479ef7135228ae2dbba0b3523bfc8b1492c01af3fbabe3da8f929':
+          if hashlib.sha256(patch).hexdigest() != 'c5b0e29c3e1eaac45f11a609f1caa120c5a8fed2c95ff311b4f585938080fb75':
               raise SystemExit('Diagnostic patch SHA-256 mismatch')
           git_dir = pathlib.Path(git('rev-parse', '--git-dir'))
           patch_file = git_dir / 'nova-js-2081.patch'
           patch_file.write_bytes(patch)
           git('apply', '--cached', '--unidiff-zero', '--whitespace=error', str(patch_file))
-          if git('write-tree') != '105123a21b95356a68dba95c2c76e16ba7ee825c':
+          if git('write-tree') != '0e2aa4eaf41eafa11d50a4fa60e1ea30633286a5':
               raise SystemExit('Unexpected source tree after patch')
           paths = git('diff', '--cached', '--name-only', 'HEAD').splitlines()
           if len(paths) != 14:
               raise SystemExit('Expected fourteen diagnostic files')
           git('checkout-index', '-f', '--', *paths)
           git('diff', '--exit-code', '--', *paths)
-          print('Verified Nova 2081 source tree 105123a21b95356a68dba95c2c76e16ba7ee825c')
+          print('Verified Nova 2081 source tree 0e2aa4eaf41eafa11d50a4fa60e1ea30633286a5')
 
-      - name: Check workspace preview translations (2081 r2)
+      - name: Check workspace preview translations (2081 r3)
         shell: python
         run: |
           import json, re
@@ -691,7 +796,7 @@ jobs:
         run: |
           $apks = @(Get-ChildItem -File tools/release/dist/operit2-app-android-arm64-v8a-*.apk)
           if ($apks.Count -ne 1) { throw "Expected exactly one arm64 Nova APK" }
-          Rename-Item -LiteralPath $apks[0].FullName -NewName 'operit2-app-android-arm64-v8a-js-diag-2081.apk'
+          Rename-Item -LiteralPath $apks[0].FullName -NewName 'operit2-app-android-arm64-v8a-js-diag-2081-r3.apk'
           python tools/build_scripts/verify_nova_release.py --build-number 2081
 
       - name: Record diagnostic patch and source tree
@@ -704,7 +809,7 @@ jobs:
           data = json.loads(record.read_text(encoding='utf-8'))
           if data['commit'] != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
               raise SystemExit('Unexpected release base')
-          data.update(diagnosticSourceTree='105123a21b95356a68dba95c2c76e16ba7ee825c', diagnosticPatchSha256='b056275e936479ef7135228ae2dbba0b3523bfc8b1492c01af3fbabe3da8f929', workflowCommit='${{ github.sha }}')
+          data.update(diagnosticSourceTree='0e2aa4eaf41eafa11d50a4fa60e1ea30633286a5', diagnosticPatchSha256='c5b0e29c3e1eaac45f11a609f1caa120c5a8fed2c95ff311b4f585938080fb75', workflowCommit='${{ github.sha }}')
           record.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
       - name: Run focused Flutter regressions
@@ -728,19 +833,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: nova-js-diag-2081-${{ github.sha }}
-          name: Operit Nova 2081 · JS 调度诊断版
+          name: Operit Nova 2081 r3 · JS 结果交付诊断版
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: 'false'
           fail_on_unmatched_files: true
           body: |
-            在 Assets 中下载 `operit2-app-android-arm64-v8a-js-diag-2081.apk`。
+            在 Assets 中下载 `operit2-app-android-arm64-v8a-js-diag-2081-r3.apk`。
             适用于同签名的 `app.operit.test`，保留 DB34。请勿卸载或清空数据。
             打开应用后复现一次卡顿或超时，随即导出诊断日志。分享前请检查日志中的隐私信息。
-            本版增加 `JsNode` 和 `HostRuntimeANR` 节点记录，保留现有 Hook 超时与拦截策略。
+            在 `js_finish` 搜索 `delivery=r3`。耗时达到 100 ms 的调用会记录结果写入、发送和接收时间。保留原有 Hook 超时与拦截策略。
             源码基线 `f350d64a284855f75ac7f13f84c28c2bd9dff2ed` 加附件 `nova-js-2081.patch`，工作流提交 `${{ github.sha }}`，签名指纹与 SHA-256 见附件。
           files: |
-            tools/release/dist/operit2-app-android-arm64-v8a-js-diag-2081.apk
+            tools/release/dist/operit2-app-android-arm64-v8a-js-diag-2081-r3.apk
             tools/release/dist/nova-provenance.json
             tools/release/dist/nova-js-2081.patch
             tools/release/dist/SHA256SUMS
