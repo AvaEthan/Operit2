@@ -13,7 +13,33 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+        with:
+          persist-credentials: false
+          sparse-checkout: nova-debug.patch
+          sparse-checkout-cone-mode: false
+      - name: Save Debug patch
+        shell: python
+        run: |
+          import os, pathlib, subprocess
+          patch = subprocess.check_output(['git', 'show', 'HEAD:nova-debug.patch'])
+          (pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch').write_bytes(patch)
+      - uses: actions/checkout@v4
+        with:
+          repository: AAswordman/Operit2
+          ref: 29f147cc1ee9cbddad4e1d9afe4caf93e4bd0edb
+          persist-credentials: false
+      - name: Apply Nova Debug and check source tree
+        shell: python
+        run: |
+          import os, pathlib, subprocess
+          patch = pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch'
+          subprocess.run(['git','apply','--cached',str(patch)],check=True)
+          tree = subprocess.check_output(['git','write-tree'],text=True).strip()
+          if tree != '6dffbb7d68698c4c1d584e4718a080767e55496b': raise SystemExit('Unexpected Debug tree ' + tree)
+          paths = subprocess.check_output(['git','diff','--cached','--name-only','-z'])
+          subprocess.run(['git','checkout-index','--force','-z','--stdin'],input=paths,check=True)
+          subprocess.run(['git','diff','--exit-code','--quiet'],check=True)
+          print('Verified Debug sources', tree)
       - uses: actions/cache@v4
         id: rt
         with:
@@ -43,7 +69,33 @@ jobs:
     env: {RUSTFLAGS: -Awarnings, CARGO_PROFILE_DEV_DEBUG: '1', CARGO_INCREMENTAL: '0'}
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+        with:
+          persist-credentials: false
+          sparse-checkout: nova-debug.patch
+          sparse-checkout-cone-mode: false
+      - name: Save Debug patch
+        shell: python
+        run: |
+          import os, pathlib, subprocess
+          patch = subprocess.check_output(['git', 'show', 'HEAD:nova-debug.patch'])
+          (pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch').write_bytes(patch)
+      - uses: actions/checkout@v4
+        with:
+          repository: AAswordman/Operit2
+          ref: 29f147cc1ee9cbddad4e1d9afe4caf93e4bd0edb
+          persist-credentials: false
+      - name: Apply Nova Debug and check source tree
+        shell: python
+        run: |
+          import os, pathlib, subprocess
+          patch = pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch'
+          subprocess.run(['git','apply','--cached',str(patch)],check=True)
+          tree = subprocess.check_output(['git','write-tree'],text=True).strip()
+          if tree != '6dffbb7d68698c4c1d584e4718a080767e55496b': raise SystemExit('Unexpected Debug tree ' + tree)
+          paths = subprocess.check_output(['git','diff','--cached','--name-only','-z'])
+          subprocess.run(['git','checkout-index','--force','-z','--stdin'],input=paths,check=True)
+          subprocess.run(['git','diff','--exit-code','--quiet'],check=True)
+          print('Verified Debug sources', tree)
       - uses: actions/download-artifact@v4
         with: {name: terminal, path: apps/flutter/app/android/app/src/main}
       - uses: dart-lang/setup-dart@v1
@@ -74,6 +126,7 @@ jobs:
         with:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+      - run: python tools/tests/test_nova_debug.py
       - name: Debug signing
         env:
           STORE: ${{ secrets.NOVA_DEBUG_KEYSTORE_BASE64 }}
@@ -82,58 +135,13 @@ jobs:
             New-Item -ItemType Directory -Force "$HOME/.android" | Out-Null
             [IO.File]::WriteAllBytes("$HOME/.android/debug.keystore", [Convert]::FromBase64String($env:STORE))
           } else { Write-Warning 'Temporary Debug key' }
-      - shell: python
-        run: |
-          import json,os,sys,shutil,hashlib,subprocess,zipfile
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          sys.path.insert(0,'tools/build_scripts')
-          import build_flutter_android as b
-          root=b.FLUTTER_APP_DIR
-          def fix(path,old,new):
-              f=root/path
-              s=f.read_text(encoding='utf8')
-              if new in s: return
-              if s.count(old)!=1: raise SystemExit(path)
-              f.write_text(s.replace(old,new),encoding='utf8')
-          pkg='app.operit.test.debug'
-          fix('android/app/build.gradle.kts','Operit2 Debug','Operit Nova Debug')
-          fix('android/app/src/debug/res/xml/debug_shortcuts.xml','app.operit.debug',pkg)
-          fix('android/app/src/main/AndroidManifest.xml','Operit2 数据救援','Nova Debug 数据救援')
-          fix('lib/ui/rescue/DataRescueApp.dart',"title: const Text('Operit2 数据救援 / Data Rescue')",f"title: const Text('数据救援 · {pkg}')")
-          for lang,c,s in [('en','Copy all','Share file'),('zh','复制全部','分享文件'),('fr','Tout copier','Partager le fichier')]:
-              f=root/f'lib/l10n/app_{lang}.arb'
-              data=json.loads(f.read_text(encoding='utf8'))
-              data.setdefault('workspaceCopyAll',c)
-              data.setdefault('workspaceShareFile',s)
-              f.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
-          args=b.parse_args()
-          b.apply_app_build_options(args)
-          b.prepare_plugin_assets(flutter_assets=True)
-          flutter=b.flutter_command()
-          b.configure_android_flutter_sdk(flutter)
-          b.generate_dart_proxy_artifacts()
-          b.flutter_pub_get(enforce_lockfile=True)
-          b.run([flutter,'gen-l10n'],cwd=root)
-          b.run([flutter,'build','apk','--debug','--target-platform','android-arm64','--android-project-arg=operitRuntime=app','--android-project-arg=operitApplicationId=app.operit.test',*b.flutter_build_options(args)],cwd=root)
-          apk=root/'build/app/outputs/flutter-apk/app-debug.apk'
-          b.verify_android_runtime_assets(apk,'arm64-v8a')
-          sdk=Path(os.getenv('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
-          def xml(*cmd):
-              return ET.fromstring(subprocess.check_output([str(sdk/'cmdline-tools/latest/bin/apkanalyzer.bat'),*cmd,str(apk)]))
-          a='{http://schemas.android.com/apk/res/android}'
-          m=xml('manifest','print')
-          if m.get('package')!=pkg or m.find('application').get(a+'debuggable')!='true': raise SystemExit('Wrong package')
-          intent=xml('resources','xml','--file','res/xml/debug_shortcuts.xml').find('shortcut/intent')
-          if intent.get(a+'targetPackage')!=pkg or intent.get(a+'targetClass')!='app.operit.DataRescueActivity': raise SystemExit('Wrong rescue target')
-          with zipfile.ZipFile(apk) as z:
-              for p in ['assets/flutter_assets/kernel_blob.bin','lib/arm64-v8a/liboperit_flutter_bridge.so','assets/companions/operit-accessibility.apk']:
-                  if not z.getinfo(p).file_size: raise SystemExit(p)
-          shutil.copyfile(apk,'nova-debug-arm64.apk')
-          with apk.open('rb') as f: print(pkg,hashlib.file_digest(f,'sha256').hexdigest())
+      - name: Build and verify Nova Debug
+        run: python tools/build_scripts/build_nova_debug.py
       - uses: actions/upload-artifact@v4
         with:
           name: nova-debug-arm64
-          path: nova-debug-arm64.apk
+          path: |
+            nova-debug-arm64.apk
+            nova-debug-arm64.sha256
           if-no-files-found: error
           retention-days: 7

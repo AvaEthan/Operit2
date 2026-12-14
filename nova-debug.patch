@@ -1,0 +1,868 @@
+diff --git a/.github/workflows/nova-debug-arm64.yml b/.github/workflows/nova-debug-arm64.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..b256b2cd65391bb4971ea4e3009834b54276bcdc
+--- /dev/null
++++ b/.github/workflows/nova-debug-arm64.yml
+@@ -0,0 +1,94 @@
++name: Nova Debug ARM64
++on:
++  push:
++    branches: [dev/nova-debug]
++permissions: {contents: read}
++concurrency:
++  group: nova-debug-${{ github.ref }}
++  cancel-in-progress: true
++jobs:
++  terminal:
++    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/dev/nova-debug'
++    runs-on: ubuntu-24.04
++    timeout-minutes: 60
++    steps:
++      - uses: actions/checkout@v4
++        with: {persist-credentials: false}
++      - uses: actions/cache@v4
++        id: rt
++        with:
++          key: nova-term-v1-${{ hashFiles('tools/runtime/android/**') }}
++          path: &runtime |
++            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/*.so
++            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin*
++      - if: steps.rt.outputs.cache-hit != 'true'
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y bison build-essential bzip2 ca-certificates curl diffutils flex gawk gzip patch pkg-config tar unzip xz-utils
++          pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
++          bash tools/runtime/android/fetch_ndk_wsl.sh
++          export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
++          bash tools/runtime/android/build_android_tools_wsl.sh
++          bash tools/runtime/android/build_alpine_rootfs_wsl.sh
++      - uses: actions/upload-artifact@v4
++        with:
++          name: terminal
++          path: *runtime
++          if-no-files-found: error
++          retention-days: 1
++  debug:
++    needs: terminal
++    runs-on: windows-2025
++    timeout-minutes: 180
++    env: {RUSTFLAGS: -Awarnings, CARGO_PROFILE_DEV_DEBUG: '1', CARGO_INCREMENTAL: '0'}
++    steps:
++      - uses: actions/checkout@v4
++        with: {persist-credentials: false}
++      - uses: actions/download-artifact@v4
++        with: {name: terminal, path: apps/flutter/app/android/app/src/main}
++      - uses: dart-lang/setup-dart@v1
++        with: {sdk: 3.11.5}
++      - uses: actions/setup-node@v4
++        with: {node-version: 24}
++      - uses: mymindstorm/setup-emsdk@v14
++        with: {version: 4.0.10, actions-cache-folder: emsdk-cache}
++      - uses: actions/setup-java@v4
++        with: {distribution: temurin, java-version: '21'}
++      - uses: dtolnay/rust-toolchain@master
++        with: {toolchain: 1.95.0, targets: aarch64-linux-android}
++      - run: npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
++      - run: |
++          dart pub global activate fvm 4.3.0
++          "$env:APPDATA\Pub\Cache\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
++      - run: |
++          $sdk = $env:ANDROID_HOME
++          if (!$sdk) { $sdk = $env:ANDROID_SDK_ROOT }
++          if (!(Test-Path "$sdk/cmake/3.22.1/bin/cmake.exe")) {
++            "y`ny`ny`ny`n" | & "$sdk/cmdline-tools/latest/bin/sdkmanager.bat" 'cmake;3.22.1'
++          }
++          $dir = 'target/operit-build-tools/libclang.runtime.win-x64.21.1.8'
++          New-Item -ItemType Directory -Force -Path $dir | Out-Null
++          Invoke-WebRequest 'https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/21.1.8' -OutFile "$dir.zip"
++          Expand-Archive "$dir.zip" $dir -Force
++      - uses: actions/cache@v4
++        with:
++          path: tools/release/work/android-v8
++          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
++      - name: Debug signing
++        env:
++          STORE: ${{ secrets.NOVA_DEBUG_KEYSTORE_BASE64 }}
++        run: |
++          if ($env:STORE) {
++            New-Item -ItemType Directory -Force "$HOME/.android" | Out-Null
++            [IO.File]::WriteAllBytes("$HOME/.android/debug.keystore", [Convert]::FromBase64String($env:STORE))
++          } else { Write-Warning 'Temporary Debug key' }
++      - name: Build and verify Nova Debug
++        run: python tools/build_scripts/build_nova_debug.py
++      - uses: actions/upload-artifact@v4
++        with:
++          name: nova-debug-arm64
++          path: |
++            nova-debug-arm64.apk
++            nova-debug-arm64.sha256
++          if-no-files-found: error
++          retention-days: 7
+diff --git a/apps/flutter/app/android/app/build.gradle.kts b/apps/flutter/app/android/app/build.gradle.kts
+index 673370ebce462728a40395211bb1e9b819db0b9a..1287a4c75efc431e64b1766d6d0b85aa37e480b1 100644
+--- a/apps/flutter/app/android/app/build.gradle.kts
++++ b/apps/flutter/app/android/app/build.gradle.kts
+@@ -217,8 +217,8 @@ android {
+ 
+         debug {
+             if (!operitExternalRuntime) {
+-                applicationIdSuffix = ".debug"
+-                manifestPlaceholders["operitAppLabel"] = "Operit2 Debug"
++                applicationIdSuffix = ".test.debug"
++                manifestPlaceholders["operitAppLabel"] = "Operit Nova Debug"
+                 manifestPlaceholders["operitShortcuts"] = "@xml/debug_shortcuts"
+             }
+         }
+diff --git a/apps/flutter/app/android/app/src/debug/res/xml/debug_shortcuts.xml b/apps/flutter/app/android/app/src/debug/res/xml/debug_shortcuts.xml
+index 3e2573316a029d992b22e66a762988c552cdba34..c749339a62fe85638fc2ed4c1e6b67992d9a7117 100644
+--- a/apps/flutter/app/android/app/src/debug/res/xml/debug_shortcuts.xml
++++ b/apps/flutter/app/android/app/src/debug/res/xml/debug_shortcuts.xml
+@@ -8,7 +8,7 @@
+         android:shortcutLongLabel="@string/data_rescue_shortcut_long">
+         <intent
+             android:action="android.intent.action.VIEW"
+-            android:targetPackage="app.operit.debug"
++            android:targetPackage="app.operit.test.debug"
+             android:targetClass="app.operit.DataRescueActivity" />
+     </shortcut>
+ </shortcuts>
+diff --git a/core/crates/foundation/util/src/AppLogger.rs b/core/crates/foundation/util/src/AppLogger.rs
+index 99df30db940a44031668c140d118b1bd2b4b1e01..2e60ad1ee8671a85c4383c459d7607396513c65d 100644
+--- a/core/crates/foundation/util/src/AppLogger.rs
++++ b/core/crates/foundation/util/src/AppLogger.rs
+@@ -42,9 +42,11 @@ pub const VERBOSE_LEVEL_6: i32 = 6;
+ const TOOLPKG_LOG_TAG: &str = "ToolPkg";
+ 
+ /// Size cap for one log file; crossing it evicts the oldest records.
+-const LOG_FILE_MAX_BYTES: i64 = 4 * 1024 * 1024;
++const LOG_FILE_MAX_BYTES: i64 = 32 * 1024 * 1024;
+ /// Newest bytes kept after one log file eviction pass.
+-const LOG_FILE_KEEP_BYTES: i64 = 2 * 1024 * 1024;
++const LOG_FILE_KEEP_BYTES: i64 = 16 * 1024 * 1024;
++/// Archive generations retained beside the live log (`.1` newest … `.N` oldest).
++const LOG_ARCHIVE_GENERATIONS: usize = 15;
+ /// Cap for the in-memory entry history.
+ const MAX_MEMORY_ENTRIES: usize = 4096;
+ /// Entries kept after one in-memory eviction pass.
+@@ -654,29 +656,50 @@ fn append_line_with_rotation_cap(
+ /// Size cap before a log file rotates (bytes).
+ const LOG_ROTATE_BYTES: i64 = LOG_FILE_MAX_BYTES;
+ 
+-/// Rotates one log file once it exceeds the size cap, keeping a single `.1` archive.
+-/// Returns an error before appending when any rotation operation fails.
++/// Rotates one log file once it exceeds the size cap, shifting archives so the
++/// newest rotated generation stays at `.1` and up to [`LOG_ARCHIVE_GENERATIONS`]
++/// generations survive. Returns an error before appending when any rotation
++/// operation fails.
+ fn rotate_log_file(file_system_host: &Arc<VisualFileSystem>, path: &str) -> Result<(), ()> {
+-    let archive = format!("{path}.1");
+-    // Only touch a stale archive that actually exists — a missing archive is
+-    // the normal first rotation, not a failure worth reporting.
+-    match file_system_host.fileExists(&archive) {
++    // Drop the oldest generation, then shift `.N-1`→`.N` … `.1`→`.2` so the
++    // incoming rotation can claim `.1`. Missing intermediate archives are the
++    // normal warm-up state, not a failure worth reporting.
++    let oldest = format!("{path}.{LOG_ARCHIVE_GENERATIONS}");
++    match file_system_host.fileExists(&oldest) {
+         Ok(existence) if !existence.exists => {}
+         Ok(_) => {
+             file_system_host
+-                .deleteFile(&archive, false)
+-                .map_err(|error| report_log_io_error("delete-archive", &archive, &error.to_string()))?;
++                .deleteFile(&oldest, false)
++                .map_err(|error| report_log_io_error("delete-archive", &oldest, &error.to_string()))?;
+         }
+         Err(error) => {
+             return Err(report_log_io_error(
+                 "inspect-archive",
+-                &archive,
++                &oldest,
+                 &error.to_string(),
+             ));
+         }
+     }
++    for generation in (1..LOG_ARCHIVE_GENERATIONS).rev() {
++        let source = format!("{path}.{generation}");
++        let destination = format!("{path}.{}", generation + 1);
++        match file_system_host.fileExists(&source) {
++            Ok(existence) if !existence.exists => continue,
++            Ok(_) => {}
++            Err(error) => {
++                return Err(report_log_io_error(
++                    "inspect-archive",
++                    &source,
++                    &error.to_string(),
++                ));
++            }
++        }
++        file_system_host
++            .moveFile(&source, &destination)
++            .map_err(|error| report_log_io_error("shift-archive", &source, &error.to_string()))?;
++    }
+     file_system_host
+-        .moveFile(path, &archive)
++        .moveFile(path, &format!("{path}.1"))
+         .map_err(|error| report_log_io_error("rotate-move", path, &error.to_string()))?;
+     file_system_host
+         .writeFile(path, "", false)
+diff --git a/core/crates/foundation/util/src/AppLoggerTests.rs b/core/crates/foundation/util/src/AppLoggerTests.rs
+index aa456f927ca7cd25b33fc9d011f08e2b0542fcf4..65d5386bf507a96ba48dd84d3fab427981381491 100644
+--- a/core/crates/foundation/util/src/AppLoggerTests.rs
++++ b/core/crates/foundation/util/src/AppLoggerTests.rs
+@@ -4,6 +4,11 @@ use std::collections::{HashMap, HashSet};
+ use std::sync::{Barrier, Condvar};
+ use std::time::{Duration, Instant};
+ 
++/// Maps isolated VFS addresses onto the mock backend's own in-memory paths.
++fn test_filesystem(host: Arc<dyn FileSystemHost>) -> Arc<VisualFileSystem> {
++    Arc::new(VisualFileSystem::builtinOnly(host, "/operitapp/data".into(), "/fixture-workspaces".into()))
++}
++
+ /// Serializes tests that bind the process-global AppLogger state.
+ static GLOBAL_LOG_TEST_LOCK: Mutex<()> = Mutex::new(());
+ 
+@@ -368,11 +373,11 @@ impl FileSystemHost for TestFileSystemHost {
+ #[test]
+ fn first_launch_creates_log_directory_before_file() {
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
+-    ensure_log_file(&files, "/runtime/logs/operit.log").unwrap();
++    let files = test_filesystem(host.clone());
++    ensure_log_file(&files, "/operitapp/data/logs/operit.log").unwrap();
+     let storage = host.storage.lock().unwrap();
+-    assert!(storage.directories.contains("/runtime/logs"));
+-    assert_eq!(storage.files.get("/runtime/logs/operit.log").unwrap(), "");
++    assert!(storage.directories.contains("/operitapp/data/logs"));
++    assert_eq!(storage.files.get("/operitapp/data/logs/operit.log").unwrap(), "");
+ }
+ 
+ /// Verifies existing log contents are preserved.
+@@ -380,13 +385,13 @@ fn first_launch_creates_log_directory_before_file() {
+ fn existing_log_contents_are_preserved() {
+     let host = Arc::new(TestFileSystemHost::default());
+     host.storage.lock().unwrap().files.insert(
+-        "/runtime/logs/operit.log".into(),
++        "/operitapp/data/logs/operit.log".into(),
+         "previous session logs".into(),
+     );
+-    let files: Arc<dyn FileSystemHost> = host.clone();
+-    ensure_log_file(&files, "/runtime/logs/operit.log").unwrap();
++    let files = test_filesystem(host.clone());
++    ensure_log_file(&files, "/operitapp/data/logs/operit.log").unwrap();
+     assert_eq!(
+-        host.storage.lock().unwrap().files["/runtime/logs/operit.log"],
++        host.storage.lock().unwrap().files["/operitapp/data/logs/operit.log"],
+         "previous session logs"
+     );
+ }
+@@ -399,12 +404,12 @@ fn directory_at_log_path_is_reported() {
+         .lock()
+         .unwrap()
+         .directories
+-        .insert("/runtime/logs/operit.log".into());
+-    let files: Arc<dyn FileSystemHost> = host;
+-    let error = ensure_log_file(&files, "/runtime/logs/operit.log").unwrap_err();
++        .insert("/operitapp/data/logs/operit.log".into());
++    let files = test_filesystem(host);
++    let error = ensure_log_file(&files, "/operitapp/data/logs/operit.log").unwrap_err();
+     assert_eq!(
+         error,
+-        "Log file path is a directory: '/runtime/logs/operit.log'"
++        "Log file path is a directory: '/operitapp/data/logs/operit.log'"
+     );
+ }
+ 
+@@ -417,27 +422,27 @@ fn host_failures_include_operation_path_and_cause() {
+                 fail_inspect: true,
+                 ..Default::default()
+             },
+-            "Cannot inspect log file '/runtime/logs/operit.log': Permission denied inspecting file",
++            "Cannot inspect log file '/operitapp/data/logs/operit.log': Permission denied inspecting file",
+         ),
+         (
+             TestFileSystemHost {
+                 fail_directory: true,
+                 ..Default::default()
+             },
+-            "Cannot create log directory '/runtime/logs': Permission denied creating directory",
++            "Cannot create log directory '/operitapp/data/logs': Permission denied creating directory",
+         ),
+         (
+             TestFileSystemHost {
+-                fail_write: Some("/runtime/logs/operit.log".into()),
++                fail_write: Some("/operitapp/data/logs/operit.log".into()),
+                 ..Default::default()
+             },
+-            "Cannot create log file '/runtime/logs/operit.log': Permission denied writing file",
++            "Cannot create log file '/operitapp/data/logs/operit.log': Permission denied writing file",
+         ),
+     ];
+     for (host, expected) in cases {
+-        let files: Arc<dyn FileSystemHost> = Arc::new(host);
++        let files = test_filesystem(Arc::new(host));
+         assert_eq!(
+-            ensure_log_file(&files, "/runtime/logs/operit.log").unwrap_err(),
++            ensure_log_file(&files, "/operitapp/data/logs/operit.log").unwrap_err(),
+             expected
+         );
+     }
+@@ -447,10 +452,10 @@ fn host_failures_include_operation_path_and_cause() {
+ #[test]
+ fn failed_configuration_keeps_memory_logs_and_can_recover() {
+     let _global = global_log_guard();
+-    const LOG: &str = "/runtime/logs/operit.log";
+-    const PACKAGE_LOG: &str = "/runtime/logs/toolpkg.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
++    const PACKAGE_LOG: &str = "/operitapp/data/logs/toolpkg.log";
+     let first = Arc::new(TestFileSystemHost::default());
+-    AppLogger::configure_log_files(first.clone(), LOG.into(), PACKAGE_LOG.into()).unwrap();
++    AppLogger::configure_log_files(test_filesystem(first.clone()), LOG.into(), PACKAGE_LOG.into()).unwrap();
+     AppLogger::i("BootstrapTest", "before failure");
+     let previous_log = first.storage.lock().unwrap().files[LOG].clone();
+ 
+@@ -460,7 +465,7 @@ fn failed_configuration_keeps_memory_logs_and_can_recover() {
+         ..Default::default()
+     });
+     let error =
+-        AppLogger::configure_log_files(failing, LOG.into(), PACKAGE_LOG.into()).unwrap_err();
++        AppLogger::configure_log_files(test_filesystem(failing), LOG.into(), PACKAGE_LOG.into()).unwrap_err();
+     assert!(error.contains(PACKAGE_LOG));
+     assert!(!AppLogger::enable_file_logging());
+     assert!(AppLogger::get_log_file().is_none());
+@@ -472,7 +477,7 @@ fn failed_configuration_keeps_memory_logs_and_can_recover() {
+     assert_eq!(first.storage.lock().unwrap().files[LOG], previous_log);
+ 
+     let recovered = Arc::new(TestFileSystemHost::default());
+-    AppLogger::configure_log_files(recovered.clone(), LOG.into(), PACKAGE_LOG.into()).unwrap();
++    AppLogger::configure_log_files(test_filesystem(recovered.clone()), LOG.into(), PACKAGE_LOG.into()).unwrap();
+     assert!(AppLogger::enable_file_logging());
+     AppLogger::i("ToolPkg", "file logging recovered");
+     let storage = recovered.storage.lock().unwrap();
+@@ -485,9 +490,9 @@ fn failed_configuration_keeps_memory_logs_and_can_recover() {
+ fn file_write_batches_preserve_records_and_flush_once_per_host() {
+     let first = Arc::new(TestFileSystemHost::default());
+     let second = Arc::new(TestFileSystemHost::default());
+-    let first_host: Arc<dyn FileSystemHost> = first.clone();
+-    let second_host: Arc<dyn FileSystemHost> = second.clone();
+-    let path = "/runtime/logs/operit.log";
++    let first_host = test_filesystem(first.clone());
++    let second_host = test_filesystem(second.clone());
++    let path = "/operitapp/data/logs/operit.log";
+     ensure_log_file(&first_host, path).unwrap();
+     ensure_log_file(&second_host, path).unwrap();
+     {
+@@ -549,8 +554,8 @@ fn file_write_batches_preserve_records_and_flush_once_per_host() {
+ #[test]
+ fn file_write_batches_flush_when_execution_unwinds() {
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
+-    let path = "/runtime/logs/operit.log";
++    let files = test_filesystem(host.clone());
++    let path = "/operitapp/data/logs/operit.log";
+     ensure_log_file(&files, path).unwrap();
+     let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+         let _batch = AppLogger::batch_file_writes();
+@@ -574,8 +579,8 @@ fn future_file_write_batches_flush_before_pending() {
+     use std::future::{poll_fn, Future};
+     use std::task::{Context, Poll, Waker};
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
+-    let path = "/runtime/logs/operit.log";
++    let files = test_filesystem(host.clone());
++    let path = "/operitapp/data/logs/operit.log";
+     ensure_log_file(&files, path).unwrap();
+     let mut polls = 0;
+     let mut future = Box::pin(AppLogger::batch_future_file_writes(poll_fn(|_| {
+@@ -623,10 +628,10 @@ fn oversize_log_body(records: usize, line_bytes: usize) -> String {
+ #[test]
+ fn oversize_log_file_evicts_oldest_records() {
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
+-    let path = "/runtime/logs/operit.log";
++    let files = test_filesystem(host.clone());
++    let path = "/operitapp/data/logs/operit.log";
+     ensure_log_file(&files, path).unwrap();
+-    let body = oversize_log_body(640, 8 * 1024);
++    let body = oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512);
+     files.writeFile(path, &body, true).unwrap();
+     assert!(host.storage.lock().unwrap().files[path].len() as i64 > LOG_FILE_MAX_BYTES);
+ 
+@@ -660,15 +665,15 @@ fn oversize_log_file_evicts_oldest_records() {
+ #[test]
+ fn binding_trims_oversized_legacy_log_file() {
+     let host = Arc::new(TestFileSystemHost::default());
+-    let path = "/runtime/logs/operit.log";
++    let path = "/operitapp/data/logs/operit.log";
+     {
+         let mut storage = host.storage.lock().unwrap();
+-        storage.directories.insert("/runtime/logs".into());
++        storage.directories.insert("/operitapp/data/logs".into());
+         storage
+             .files
+-            .insert(path.into(), oversize_log_body(640, 8 * 1024));
++            .insert(path.into(), oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512));
+     }
+-    let files: Arc<dyn FileSystemHost> = host.clone();
++    let files = test_filesystem(host.clone());
+     ensure_log_file(&files, path).unwrap();
+     let trimmed = host.storage.lock().unwrap().files[path].clone();
+     assert!(trimmed.len() as i64 <= LOG_FILE_MAX_BYTES);
+@@ -731,15 +736,15 @@ fn memory_history_is_capped_and_keeps_newest_entries() {
+ #[test]
+ fn file_writes_run_while_the_state_lock_is_held() {
+     let _global = global_log_guard();
+-    const LOG: &str = "/runtime/logs/operit.log";
+-    const PACKAGE_LOG: &str = "/runtime/logs/toolpkg.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
++    const PACKAGE_LOG: &str = "/operitapp/data/logs/toolpkg.log";
+ 
+     let gate = Arc::new(WriteGate::new());
+     let host = Arc::new(TestFileSystemHost {
+         write_gate: Some(gate.clone()),
+         ..Default::default()
+     });
+-    AppLogger::configure_log_files(host, LOG.into(), PACKAGE_LOG.into()).unwrap();
++    AppLogger::configure_log_files(test_filesystem(host), LOG.into(), PACKAGE_LOG.into()).unwrap();
+ 
+     let writer = std::thread::spawn(|| AppLogger::i("GateTest", "line written under lock"));
+     if !gate.wait_entered(Duration::from_secs(5)) {
+@@ -764,12 +769,12 @@ fn file_writes_run_while_the_state_lock_is_held() {
+ /// Verifies concurrent appends never lose lines across rotation.
+ #[test]
+ fn concurrent_appends_never_lose_lines_across_rotation() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     const CAP: i64 = 2048;
+     const THREADS: usize = 4;
+     const LINES_PER_THREAD: usize = 30;
+     const ROUNDS: usize = 60;
+-    const DIRECTORY: &str = "/runtime/logs";
++    const DIRECTORY: &str = "/operitapp/data/logs";
+ 
+     for round in 0..ROUNDS {
+         let prefill = "x".repeat(CAP as usize + 64);
+@@ -780,7 +785,7 @@ fn concurrent_appends_never_lose_lines_across_rotation() {
+             storage.files.insert(LOG.into(), prefill.clone());
+         }
+ 
+-        let file = LogFile::new(host.clone(), LOG);
++        let file = LogFile::new(test_filesystem(host.clone()), LOG);
+         let barrier = Arc::new(Barrier::new(THREADS));
+         let writers: Vec<_> = (0..THREADS)
+             .map(|thread| {
+@@ -835,7 +840,7 @@ fn concurrent_appends_never_lose_lines_across_rotation() {
+ /// Verifies rotation failure is propagated and writes no line.
+ #[test]
+ fn rotation_failure_is_propagated_and_writes_no_line() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     const CAP: i64 = 2048;
+     let prefill = "x".repeat(CAP as usize + 64);
+     let host = Arc::new(TestFileSystemHost {
+@@ -844,11 +849,11 @@ fn rotation_failure_is_propagated_and_writes_no_line() {
+     });
+     {
+         let mut storage = host.storage.lock().unwrap();
+-        storage.directories.insert("/runtime/logs".into());
++        storage.directories.insert("/operitapp/data/logs".into());
+         storage.files.insert(LOG.into(), prefill.clone());
+     }
+ 
+-    let files: Arc<dyn FileSystemHost> = host.clone();
++    let files = test_filesystem(host.clone());
+     let outcome =
+         append_line_with_rotation_cap(&LogFile::new(files.clone(), LOG), "dropped\n", CAP);
+     assert!(
+@@ -870,7 +875,7 @@ fn rotation_failure_is_propagated_and_writes_no_line() {
+ /// Verifies append failure is propagated as err.
+ #[test]
+ fn append_failure_is_propagated_as_err() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     const CAP: i64 = 8192;
+     let host = Arc::new(TestFileSystemHost {
+         fail_write: Some(LOG.into()),
+@@ -880,9 +885,9 @@ fn append_failure_is_propagated_as_err() {
+         .lock()
+         .unwrap()
+         .directories
+-        .insert("/runtime/logs".into());
++        .insert("/operitapp/data/logs".into());
+ 
+-    let files: Arc<dyn FileSystemHost> = host.clone();
++    let files = test_filesystem(host.clone());
+     let outcome =
+         append_line_with_rotation_cap(&LogFile::new(files.clone(), LOG), "never lands\n", CAP);
+     assert!(outcome.is_err(), "a failed append must be Err");
+@@ -897,15 +902,15 @@ fn append_failure_is_propagated_as_err() {
+ fn report_log_io_error_is_infallible_and_does_not_panic() {
+     // The report path runs while the state lock is held; it must not panic
+     // (closed stderr) and must not re-enter the logger (deadlock).
+-    report_log_io_error("stat", "/runtime/logs/operit.log", "simulated failure");
++    report_log_io_error("stat", "/operitapp/data/logs/operit.log", "simulated failure");
+ }
+ 
+ /// Verifies write entry surfaces file failures to the caller.
+ #[test]
+ fn write_entry_surfaces_file_failures_to_the_caller() {
+     let _global = global_log_guard();
+-    const LOG: &str = "/runtime/logs/operit.log";
+-    const PACKAGE_LOG: &str = "/runtime/logs/toolpkg.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
++    const PACKAGE_LOG: &str = "/operitapp/data/logs/toolpkg.log";
+ 
+     // Oversized runtime log whose rotation move fails: the bound sink is
+     // configured, but every write through it fails. write_entry uses the
+@@ -914,7 +919,7 @@ fn write_entry_surfaces_file_failures_to_the_caller() {
+         fail_move: Some(LOG.into()),
+         ..Default::default()
+     });
+-    AppLogger::configure_log_files(host.clone(), LOG.into(), PACKAGE_LOG.into()).unwrap();
++    AppLogger::configure_log_files(test_filesystem(host.clone()), LOG.into(), PACKAGE_LOG.into()).unwrap();
+     host.storage
+         .lock()
+         .unwrap()
+@@ -936,9 +941,9 @@ fn write_entry_surfaces_file_failures_to_the_caller() {
+ /// Routes batch flushes through rotation while preserving one append per file.
+ #[test]
+ fn batch_flush_rotates_oversized_files_and_preserves_all_queued_records() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
++    let files = test_filesystem(host.clone());
+     ensure_log_file(&files, LOG).unwrap();
+     let original = "x".repeat(LOG_ROTATE_BYTES as usize + 64);
+     host.storage
+@@ -968,20 +973,20 @@ fn batch_flush_rotates_oversized_files_and_preserves_all_queued_records() {
+ #[test]
+ fn diagnostic_reads_are_serialized_with_rotation() {
+     let _global = global_log_guard();
+-    const LOG: &str = "/runtime/logs/operit.log";
+-    const PACKAGE_LOG: &str = "/runtime/logs/toolpkg.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
++    const PACKAGE_LOG: &str = "/operitapp/data/logs/toolpkg.log";
+     let gate = Arc::new(WriteGate::new());
+     let host = Arc::new(TestFileSystemHost {
+         move_gate: Some(gate.clone()),
+         ..Default::default()
+     });
+-    AppLogger::configure_log_files(host.clone(), LOG.into(), PACKAGE_LOG.into()).unwrap();
++    AppLogger::configure_log_files(test_filesystem(host.clone()), LOG.into(), PACKAGE_LOG.into()).unwrap();
+     host.storage
+         .lock()
+         .unwrap()
+         .files
+         .insert(LOG.into(), "x".repeat(128));
+-    let files: Arc<dyn FileSystemHost> = host;
++    let files = test_filesystem(host);
+     let writer = std::thread::spawn(move || {
+         append_line_with_rotation_cap(&LogFile::new(files.clone(), LOG), "after rotation\n", 64)
+     });
+@@ -1003,32 +1008,31 @@ fn diagnostic_reads_are_serialized_with_rotation() {
+     assert_eq!(text, "after rotation\n");
+ }
+ 
+-/// Deletes the previous archive generation during the next rotation.
++/// Shifts archive generations during rotation and drops only the oldest one.
+ #[test]
+-fn repeated_rotation_keeps_only_the_latest_archive_generation() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++fn repeated_rotation_shifts_generations_and_drops_only_the_oldest() {
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
++    let files = test_filesystem(host.clone());
+     ensure_log_file(&files, LOG).unwrap();
+-    for content in ["first generation\n", "second generation\n"] {
+-        host.storage
+-            .lock()
+-            .unwrap()
+-            .files
+-            .insert(LOG.into(), content.into());
+-        append_line_with_rotation_cap(&LogFile::new(files.clone(), LOG), "new current record\n", 4)
+-            .unwrap();
++    for generation in 1..=LOG_ARCHIVE_GENERATIONS + 2 {
++        host.storage.lock().unwrap().files.insert(LOG.into(), format!("generation-{generation}\n"));
++        append_line_with_rotation_cap(&LogFile::new(files.clone(), LOG), "new current record\n", 4).unwrap();
+     }
+     let storage = host.storage.lock().unwrap();
+-    assert_eq!(storage.files[&format!("{LOG}.1")], "second generation\n");
++    for generation in 1..=LOG_ARCHIVE_GENERATIONS {
++        assert_eq!(storage.files[&format!("{LOG}.{generation}")],
++            format!("generation-{}\n", LOG_ARCHIVE_GENERATIONS + 3 - generation));
++    }
++    assert!(!storage.files.contains_key(&format!("{LOG}.{}", LOG_ARCHIVE_GENERATIONS + 1)));
+     assert_eq!(storage.files[LOG], "new current record\n");
+-    assert_eq!(storage.files.len(), 2);
++    assert_eq!(storage.files.len(), 1 + LOG_ARCHIVE_GENERATIONS);
+ }
+ 
+ /// Surfaces errors while preparing an oversized legacy log for diagnostic export.
+ #[test]
+ fn binding_reports_legacy_log_trim_write_failures() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     let host = Arc::new(TestFileSystemHost {
+         fail_write: Some(LOG.into()),
+         ..Default::default()
+@@ -1037,8 +1041,8 @@ fn binding_reports_legacy_log_trim_write_failures() {
+         .lock()
+         .unwrap()
+         .files
+-        .insert(LOG.into(), oversize_log_body(640, 8 * 1024));
+-    let files: Arc<dyn FileSystemHost> = host;
++        .insert(LOG.into(), oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512));
++    let files = test_filesystem(host);
+     assert_eq!(
+         ensure_log_file(&files, LOG).unwrap_err(),
+         "Permission denied writing file"
+@@ -1048,9 +1052,9 @@ fn binding_reports_legacy_log_trim_write_failures() {
+ /// Keeps every record immediately visible while opening and inspecting the file only once.
+ #[test]
+ fn repeated_appends_reuse_the_descriptor_without_per_record_metadata() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     let host = Arc::new(TestFileSystemHost::default());
+-    let files: Arc<dyn FileSystemHost> = host.clone();
++    let files = test_filesystem(host.clone());
+     ensure_log_file(&files, LOG).unwrap();
+     let inspections = host
+         .inspect_count
+@@ -1076,9 +1080,9 @@ fn repeated_appends_reuse_the_descriptor_without_per_record_metadata() {
+ /// Rotates using the bytes appended through the retained descriptor, then writes into a new file.
+ #[test]
+ fn cached_length_triggers_rotation_and_reopens_the_current_file() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     let host = Arc::new(TestFileSystemHost::default());
+-    let file = LogFile::new(host.clone(), LOG);
++    let file = LogFile::new(test_filesystem(host.clone()), LOG);
+     ensure_log_file(&file.host, LOG).unwrap();
+     append_line_with_rotation_cap(&file, "123456789\n", 8).unwrap();
+     append_line_with_rotation_cap(&file, "next\n", 8).unwrap();
+@@ -1094,9 +1098,9 @@ fn cached_length_triggers_rotation_and_reopens_the_current_file() {
+ /// Invalidates an uncertain length after a partial append without retrying or duplicating the record.
+ #[test]
+ fn partial_append_failure_discards_the_handle_and_reports_the_error() {
+-    const LOG: &str = "/runtime/logs/operit.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
+     let host = Arc::new(TestFileSystemHost::default());
+-    let file = LogFile::new(host.clone(), LOG);
++    let file = LogFile::new(test_filesystem(host.clone()), LOG);
+     ensure_log_file(&file.host, LOG).unwrap();
+     append_line_with_rotation_cap(&file, "abc", 3).unwrap();
+     host.fail_append
+@@ -1113,10 +1117,10 @@ fn partial_append_failure_discards_the_handle_and_reports_the_error() {
+ #[test]
+ fn resetting_logs_reopens_both_descriptors_with_fresh_lengths() {
+     let _global = global_log_guard();
+-    const LOG: &str = "/runtime/logs/operit.log";
+-    const PACKAGE_LOG: &str = "/runtime/logs/toolpkg.log";
++    const LOG: &str = "/operitapp/data/logs/operit.log";
++    const PACKAGE_LOG: &str = "/operitapp/data/logs/toolpkg.log";
+     let host = Arc::new(TestFileSystemHost::default());
+-    AppLogger::configure_log_files(host.clone(), LOG.into(), PACKAGE_LOG.into()).unwrap();
++    AppLogger::configure_log_files(test_filesystem(host.clone()), LOG.into(), PACKAGE_LOG.into()).unwrap();
+     assert_eq!(AppLogger::i("ToolPkg", "before reset"), 0);
+     AppLogger::reset_log_file();
+     assert_eq!(AppLogger::i("ToolPkg", "after reset"), 0);
+diff --git a/core/crates/persistence/store/src/db/AppDatabase.rs b/core/crates/persistence/store/src/db/AppDatabase.rs
+index f61f5c958bc639d55547b80128665ef3c37f4c47..8f2fa508c1f86b949448fc3b01b5e14e7ca618f3 100644
+--- a/core/crates/persistence/store/src/db/AppDatabase.rs
++++ b/core/crates/persistence/store/src/db/AppDatabase.rs
+@@ -141,6 +141,31 @@ impl AppDatabase {
+     /// Opens the canonical schema and applies each required physical migration before publishing the database.
+     fn openWithMigrations(&self) -> Result<(), AppDatabaseError> {
+         let currentVersion = self.store.getUserVersion()?;
++        if currentVersion == 34 && DATABASE_VERSION == 34 {
++            // Nova Debug 2080 already wrote user_version 34 with DB33 message tables.
++            // Also handle a restored backup. Never guess how to repair a partial schema.
++            let nova: i64 = self.store.queryScalar(
++                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_result_blobs'",
++                vec![],
++            )?;
++            if nova != 0 {
++                let mut columns = 0;
++                for table in ["message_parts", "sync_sql_message_part_rows"] {
++                    let rows = self.store.queryRows(&format!("PRAGMA table_info({table})"), vec![])?;
++                    for row in rows {
++                        let name: String = row.get("name")?;
++                        if matches!(name.as_str(), "argumentsJson" | "providerDataJson" | "incomplete") {
++                            columns += 1;
++                        }
++                    }
++                }
++                match columns {
++                    0 => MIGRATION_33_34(self)?,
++                    6 => (),
++                    _ => return Err(SqliteStoreError::Message("Incomplete Nova DB34 message schema".into()).into()),
++                }
++            }
++        }
+         if currentVersion == DATABASE_VERSION {
+             return Ok(());
+         }
+diff --git a/core/crates/persistence/store/src/db/AppDatabaseMigrationTests.rs b/core/crates/persistence/store/src/db/AppDatabaseMigrationTests.rs
+index 6f1a27fb886d2c40c69cbdc43f4d27797deaa003..8c7a1deb51e5b7dbfe3990550dba7bfc26f95e8e 100644
+--- a/core/crates/persistence/store/src/db/AppDatabaseMigrationTests.rs
++++ b/core/crates/persistence/store/src/db/AppDatabaseMigrationTests.rs
+@@ -6,6 +6,29 @@ use std::collections::BTreeMap;
+ 
+ const VERSION_27_FIXTURE: &str = include_str!("fixtures/version27-chat-records.sql");
+ 
++/// Nova Debug 2080 used version 34 before the upstream message-part conversion.
++#[test]
++fn nova_debug_2080_migrates_both_message_tables_once() {
++    let _guard = DATABASE_MUTEX.lock().unwrap();
++    let (_paths, database, _source) = openTestStore("nova-debug-2080");
++    let tables = ["message_parts", "sync_sql_message_part_rows"];
++    database.store.execute("CREATE TABLE tool_result_blobs (content TEXT)", vec![]).unwrap();
++    database.store.execute("INSERT INTO tool_result_blobs VALUES ('retained')", vec![]).unwrap();
++    for table in tables {
++        for column in ["argumentsJson", "providerDataJson", "incomplete"] {
++            database.store.execute(&format!("ALTER TABLE {table} DROP COLUMN {column}"), vec![]).unwrap();
++        }
++    }
++    database.openWithMigrations().unwrap();
++    database.openWithMigrations().unwrap();
++    assert_eq!(database.store.getUserVersion().unwrap(), 34);
++    for table in tables {
++        database.store.queryRows(&format!("SELECT argumentsJson, providerDataJson, incomplete FROM {table}"), vec![]).unwrap();
++    }
++    let rows = database.store.queryRows("SELECT content FROM tool_result_blobs", vec![]).unwrap();
++    assert_eq!(rows[0].get::<_, String>("content").unwrap(), "retained");
++}
++
+ /// Sealed version-eight histories survive both physical upgrades and already-upgraded databases.
+ #[test]
+ fn historical_initializers_migrate_without_rewriting_identity_or_coverage() {
+diff --git a/tools/build_scripts/build_nova_debug.py b/tools/build_scripts/build_nova_debug.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..000a4ab5c3ef86ae3b925a9b8a67287427bdf7e0
+--- /dev/null
++++ b/tools/build_scripts/build_nova_debug.py
+@@ -0,0 +1,72 @@
++"""Build the independent ARM64 Flutter debug APK and verify its install identity."""
++
++import hashlib
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import xml.etree.ElementTree as ET
++import zipfile
++
++import build_flutter_android as android
++
++PACKAGE = 'app.operit.test.debug'
++NS = '{http://schemas.android.com/apk/res/android}'
++
++
++def verify_apk(apk: Path, version: str, code: str) -> None:
++    android.verify_android_runtime_assets(apk, 'arm64-v8a')
++    sdk = Path(os.getenv('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
++    analyzer = sdk / 'cmdline-tools/latest/bin' / ('apkanalyzer.bat' if os.name == 'nt' else 'apkanalyzer')
++
++    def xml(*command: str) -> ET.Element:
++        return ET.fromstring(subprocess.check_output([str(analyzer), *command, str(apk)]))
++
++    manifest = xml('manifest', 'print')
++    app = manifest.find('application')
++    if manifest.get('package') != PACKAGE or app is None or app.get(NS + 'debuggable') != 'true':
++        raise RuntimeError('Expected a debuggable Nova Debug application')
++    if manifest.get(NS + 'versionCode') != code or manifest.get(NS + 'versionName') != version:
++        raise RuntimeError('APK version does not identify this debug build')
++    shortcuts = xml('resources', 'xml', '--file', 'res/xml/debug_shortcuts.xml')
++    intent = shortcuts.find('shortcut/intent')
++    if (intent is None or intent.get(NS + 'targetPackage') != PACKAGE
++            or intent.get(NS + 'targetClass') != 'app.operit.DataRescueActivity'):
++        raise RuntimeError('Wrong Nova Debug rescue target')
++    with zipfile.ZipFile(apk) as archive:
++        for entry in ('assets/flutter_assets/kernel_blob.bin', 'lib/arm64-v8a/liboperit_flutter_bridge.so',
++                      'assets/companions/operit-accessibility.apk'):
++            if not archive.getinfo(entry).file_size:
++                raise RuntimeError(f'Empty APK entry: {entry}')
++
++
++def main() -> None:
++    root = android.FLUTTER_APP_DIR
++    args = android.parse_args()
++    revision = os.getenv('GITHUB_SHA', '')[:10] or subprocess.check_output(
++        ['git', 'rev-parse', '--short=10', 'HEAD'], text=True).strip()
++    version = f'2.0.0-debug.{revision}'
++    # Last pre-upstream Debug was 2080. Keep this counter independent of Release.
++    code = str(2081 + int(os.getenv('GITHUB_RUN_NUMBER', '0')))
++    android.apply_app_build_options(args)
++    android.prepare_plugin_assets(flutter_assets=True)
++    flutter = android.flutter_command()
++    android.configure_android_flutter_sdk(flutter)
++    android.generate_dart_proxy_artifacts()
++    android.flutter_pub_get(enforce_lockfile=True)
++    android.run([flutter, 'gen-l10n'], cwd=root)
++    android.run([flutter, 'build', 'apk', '--debug', '--target-platform', 'android-arm64',
++                 '--android-project-arg=operitRuntime=app', '--build-name', version,
++                 '--build-number', code, *android.flutter_build_options(args)], cwd=root)
++    apk = root / 'build/app/outputs/flutter-apk/app-debug.apk'
++    verify_apk(apk, version, code)
++    target = Path('nova-debug-arm64.apk')
++    shutil.copyfile(apk, target)
++    with target.open('rb') as stream:
++        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
++    target.with_suffix('.sha256').write_text(f'{digest}  {target.name}\n', encoding='ascii')
++    print(PACKAGE, version, code, digest)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/tools/tests/test_nova_debug.py b/tools/tests/test_nova_debug.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..442c06a7d9c1a72caf7ebfeaf69a33363ffd53d3
+--- /dev/null
++++ b/tools/tests/test_nova_debug.py
+@@ -0,0 +1,45 @@
++"""Exercise Nova Debug verification with a fixture APK and apkanalyzer XML."""
++
++import os
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++import zipfile
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build_scripts'))
++import build_nova_debug as nova
++
++
++class NovaDebugTests(unittest.TestCase):
++    def test_debug_package_and_rescue_are_isolated(self):
++        manifest = b'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++            package="app.operit.test.debug" android:versionName="debug" android:versionCode="2083">
++            <application android:debuggable="true"/></manifest>'''
++        shortcut = b'''<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
++            <shortcut><intent android:targetPackage="app.operit.test.debug"
++            android:targetClass="app.operit.DataRescueActivity"/></shortcut></shortcuts>'''
++        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'ANDROID_HOME': folder}):
++            apk = Path(folder) / 'debug.apk'
++            with zipfile.ZipFile(apk, 'w') as archive:
++                for entry in ('assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin',
++                              'assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256',
++                              'assets/flutter_assets/kernel_blob.bin', 'lib/arm64-v8a/liboperit_flutter_bridge.so',
++                              'assets/companions/operit-accessibility.apk'):
++                    archive.writestr(entry, b'fixture')
++            with patch('subprocess.check_output', side_effect=[manifest, shortcut]):
++                nova.verify_apk(apk, 'debug', '2083')
++            for bad, target, reason in [
++                (manifest.replace(b'.test.debug', b'.test'), shortcut, 'debuggable'),
++                (manifest.replace(b'true', b'false'), shortcut, 'debuggable'),
++                (manifest.replace(b'2083', b'70'), shortcut, 'version'),
++                (manifest, shortcut.replace(b'.test.debug', b'.test'), 'rescue'),
++            ]:
++                with self.subTest(reason=reason), patch('subprocess.check_output', side_effect=[bad, target]):
++                    with self.assertRaisesRegex(RuntimeError, reason):
++                        nova.verify_apk(apk, 'debug', '2083')
++
++
++if __name__ == '__main__':
++    unittest.main()
