@@ -1,4 +1,4 @@
-name: Operit Nova Host Diagnostics 2084 2085
+name: Operit Nova 2086 host timing diagnostics
 
 on:
   push:
@@ -2354,13 +2354,13 @@ jobs:
   build-android:
     needs: build-android-runtime
     permissions:
-      contents: write
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        version: [2084, 2085]
+        version: [2086]
     env:
       NOVA_VERSION: ${{ matrix.version }}
       RUSTFLAGS: -Awarnings
@@ -2388,7 +2388,6 @@ jobs:
       - *part_12
       - *apply_diagnostics
       - name: Apply Nova 2085 storage governance and bump version
-        if: matrix.version == 2085
         shell: python
         run: |
           import subprocess
@@ -2408,6 +2407,142 @@ jobs:
           if tree != '5deb25d63a99903c7d54d4b895992480a15ac114':
               raise SystemExit(f'Unexpected Nova 2085 source tree {tree}')
           print('Verified Nova 2085 source tree 5deb25d63a99903c7d54d4b895992480a15ac114')
+
+      - name: Apply and validate Nova 2086 timing patch
+        shell: python
+        run: |
+          import pathlib, subprocess, base64, hashlib, zlib
+          payload = """
+          eNrtPWtX3Diy3/kVSu+5XPfQT6AJdIbMkAQm7CbAATKzs3Pn+pi2Ghzcdq/lhvQS/vutKkm2bMtNd5LZe/acyYfQtqWSVC9VlUqSH4zHr
+          N2+DlLmdb3pVHTH4SxNeYIPXS/ykzjw6bdIRt2JF0Tdj94dFe3GU54EafdN4F1HsUiD0c9xOJtw0cES7Oqbgltrt9vfuIdrGxsb37qXP/
+          7I2nvPW8/ZBv3/449rTP8LxswJouksFZ1AHE6m6dxpNll6k8T3LOL37Pj08NOIT9MgjpzGSczCeOSF8P81GwchFwzAB6F3FfJG80UO9Sq
+          OQ+5FbBQnnO2zsRcK3mKjMOBRqp/N4vOU//Y7u5qNxzyB79gwvdsZDLZ2fn+x1tYlL9IkiK5fzYLQh5JB5PNPqnzhi9M4JYSwkxhovtnb
+          HbxgIvKm4iZOGZ/Go5v3Yr/RXNv4Wrg7dris/K8DROKR71zMRconndEsSQAVl8GEvw/CMBCAdF2k8T9Rp49NcwHcn4xugjv+goVecg09i
+          2aTK54IFmNvOuyc3wWIKz5GRIsbD/va+Z+oQIw0mTPnH8H0dJYCnWE83JuwfwVTNcDSFwffvSJKcL/y4QiIXniZYr/SJvxjD8VhQwsdwd
+          N3/I6HTh865C8U6unsSkz5qDP3JqGN/83vdWJXKFMjR4UyKBj9HRQM+h8F4y/sJk2nYtjt+thzFCykTMg7o3jSDYOrxEvmXUWXrh+PQMy
+          i1EMB6f7EI554YfecI/aiEe8eR+P4DOib/o3P87cHCUgoSE/3NZDtKJ5FPtWHMqJzk0K/oBfHEfsF+DC+Fy0QDOC+duRNOAsEmwnuM0+A
+          kHI28T7GSYtNggj/gI5gUy8d3cD/SSoQTDymctMk9mejlEqg4LI74CJoUrD7G3xULRB3ldugb0wASwSfOmttVXPINju9Tm8DhWtto/pyZ
+          42tMR7dBUkcIYaGyB3Cvx2y/93q9Hud3SI/oKbojhIvBayMM4x0Z2kQkroDxHeA76+WLKg4ZMnCklWWLIw8Mxi0dtgG/C95BniKTWLAEc
+          lEBPXuUL3lHyJQF27oRVy8WNsovAT2GlPRbrfLXkOrKeFcgJbxwuBfHAk6D2PPZ/dBehPPAFch6uAUBJ15UG4UA0lH8XTOQAcwz58EAin
+          RkY2PI9nMRxFHLqpU8f3lEKH7fDi80I2wDfbDBTb20rnzwhkfsvXLJmu/BP0iZmH6/UzAx5ZShS9B0FciXTbO5QhoFl9DnUP8CgjjrN/r
+          7WxvE21ROrvRLAyXJF4BKpKw1+qB1Lf6/S0k4Ua3+4yd8aSN8k5V2T0gmqWgoTvsBDRBgjIhZGdQEkEsRzdeyo7fgDZOqH8h0CFKgdc7a
+          xtQGNjBHw7Hk3Q4/AXmDOCI/K2YR6Ph0EvjSQB/Hw7ox4ed7RY7BdIgmh/N4tgNKPZmJvvWAu0gUi9KsdDahkD1M2Inh38H2magQL1nv4
+          dDQCQp4Q0capddQPswx0fxTDAxgplazK7SOIV5ucMO8iktiEbhzIdhB6lgN564IQUiJyrEDfRTwGD/8hv2+Y47b/jYA4Zp/i65HOQBlQ6
+          xNSDwQc63PATo3B+ybDjyPRgWoRiyGWBhbeNxbSOYTMNyXcXTE+6JWcK/v3zprE9AJgQPxy0WT4eMKh1Fp6BmHWJhyciXGgD+CznUgIkL
+          TRGFSEBQfO8gfsxCCbE/lIqnhW/YXEcNg23sS2D6RbUkDQzL9Y0vErZ8fqTxSsqcRuGcxRGoXeRijop3MoEphwFjMhGCWZaxaIt0AhOg7
+          IFRxh7YC8KD8XOkiYH/y8QbcY2AwNcoxqdbmGJA2v9bsRBUUB9oSEONHvUyhCbK73yeggUIdJPawSBdoVmtjIANq20SiS4AVWUqAVEW0a
+          hcRY8PJaEz5jARup7vO/1cqobDcyDTJ+43W8Vq2KnSK4UCaLT0QaKh+r6EiuEQyeOOvKk3CsCu3hzsmK0+ZrQ38BP4zjryDGEEyGSOjng
+          p8G3VSGubonDL5yWyMqXZAWizjGYXkHyPKuqZQ42ogbRYgz0ApMf9B6r82NDIL7YO7HlrNg6tXvMyhVejbKlXJcKYfSx+gg5T648fxP7D
+          Y6P0FVrp+ErpuCJAHUGwkKBgfwsXtGUSgzGeV6sIM5ZFyzm+t+JiJPXVE+ho6XLwWmm4RUT5wuHrhxMLKlT7WmmZg68pSVqsihg1fBh6A
+          g5Qkkr+bTGaTXIdTwx9Sn7k97kdsWG4oVRB9kN6ROx7tjnosfV1zfnsv9jWJnu2z3ploU94Oksi8Moi/qIiYaQp4gl3wECaeGkZnQ0fnO
+          Z9tFhJCSDe4ukx/QU3mHvwa/jDI5kDhNUqLql7NgUiu11RKzihE+ThUDmCThPKVTBvYMRKGZMRDMI0zUmFNPGbJJ6SeVhQyUAyHz7krNo
+          sUaTQ06kXBSMY5LXTtGPfjnjqIymIBvazYcoTNIGMTrQJg4g3geOpvOIk+l2aWyuNk803HB5Mp+/ia3CRCz9THC/GLe48MO7GjRZbp4Ze
+          2NTwIxoyo/G1AzYkmTBopONvodske2w2RcjfKRB/+Q1L/J5hdArzOk/uuHDlBC9csJhckiHhjgEDYLYIpyLsSIIRDF8pg+HQl5ZUQSl6A
+          kCnLv/nM2fUUSaQ8/kzO0ygwvfAHsx96Txvwl94gz+WqLvdh+Lb/dqiJPUttlkS9/Kwye4A5qDRIsuA+Rj69nGi+iRGlFZpA23hAl+kKO
+          tFa0n26ZmTat7QegUM7CSeaJ2xub3XBFESbgSawGkWgUouFMCs01JzcvpsJPwuQN8J2GSrPBkJ6NBTjQ960Pgsuk+8qYVuMLd20D/wgkg
+          4DaVOoA78Y9SpDxg6InXXAfNauGg9OA2me7W/1WhasLS1uRya/nF4fkqoEShuTYOej/XuXAReTTcBlgT/g9yoC7Bl+Bk6+yLFUAb6EeBG
+          3gUjXvXuVqxt8dlXhVD1BVeFgK7hdg/8wk22QX+3ycOXoS20zw8/gdsXXYNPRJAwsvKRj1KKpWDYdHZ9w/wggVfguQc40YH4gEsPMqJ8L
+          vClBUOPcg609QDaFfq3HEMvHdkO2hIeFifRyquRV5Pbh8o7R8HPp9R2QfMalV/PRyF3wCPgYOrce0Eqiz6uteUPW4OyjprR0U/8JU5uBY
+          57SDHe+m5sPN2NFpNRaxeddDQBlYc+HJraYeJFMy+8IB2hO645V/74ko63SBNRa4t7scQIKaoglYsfCIq/FeKvpD6IV9T0hnYg79CrixR
+          4tRNEQSojMU7zB6OmURrY7Bq0qgDBRg0CQ8PqEsixD/OafJZsJEw9YXQvb6fQQeDqAwoeg7eZ8AlgIGSpd4tcOh4jI6v4shfNGVfsP2T3
+          yNMYqwJVE3pz7hcATuMwGM3BTGZhHGHkGiNTKYpIIMBRQnFjAXrYKcgKxRfQl7vhCZdhTK8AzZ/B7DICPEDVMCDRUYFNgUHRUQwuMlQC0
+          B402Y6nHSnIm1ut/gAEeXPQ6hfXPQwztvD8uMYsVoyBQ9ljjGhWiIwsxZMkTnCy+JmPJAebpdCoMpmxHDNXkYlr4Auwerh/YAtRtCs1AO
+          S5DlUoe4isBzcQcaj0P+hAmPww1HOftU5LODDbgR1ArJZ9wTA/WCkdLA9/JjChfXY/M5g2TM7697T/C0yDZx5ZyUQGNJTLXWJFcxQmAP8
+          ijO9JtyM6Yb7VoF2E2WiV0FyGoUxTtKOIomSa5sN8qDKSJHxnOhM3qsqqnEUdqygOtAwuaoJVpZI0iYmilsH57zyeoQOHP9VMJ4p6Bqt7
+          I4xan3GeSAiyXGeKL4AS+ecTAHPsC8kWLgzV+Uzj/SxR0EljV5CSBNJAIySH2zCR9kAOtwc4sZpyaPQ8Z55zOV+fgy5K+bsgulXdXvQFR
+          A05RY7VKaLe+c7ACK1gKjjNzigkS7FVgzP12cS1lb0QTa40LVsGzWr0cGaDFtDgc1y1Qf/gSXrb2LNO8LJwIUxPUnkqyyVvDxxaZvGpkN
+          JUNEOylKCsooxjqykXZ1sqpqdp9mATClMOrKgstYH6oYSZGqwaVcqoJZpfyEDqItVaZEtZPtNsMvxDkJBNFDhHjfYpDqGKLjGYqyDDyKw
+          dayqpGWzhKtP2YK+0Zk9zjZzob4LpK5qctVlaa2PQTxB7bSKA0QGSGqCwgBTEYQgTPXiRry4TDvROv3dfvnTKRkLEvBmasinNxT4beUkS
+          yAVDnKH5pw67hDk5JNMa3k9mIiVsRCNcNglwSdKAF0QU42akY1gax9rQmAlc3cLpHZxINVTD0KZQBljauAbWsbKCidYKM6BZzv2zDNzSD
+          EEmY6myXLLbZ73ZzrZRHHs4zZQljLSqURUk9bSELi1QjOY/BPWZ2iGddeyjv02ss9cj1qmke1hYE7UmjQK0GHXJNVwaYNFadLXsyFjN9N
+          Vs+QdaveZwyp3LHDCkg0LJ8sxQqb2AG2SihMEPZs8V2Qabcl15a6tVtVYL9sOSBM066BLXuRRRBJrWD7tVM6g63CLYRmlqeqbUfiBcLjO
+          KygaTitdm85fofIyBvA32mTUKk+2jTNHYGjxHxPS3dnYsmFHQTm8dp1S5xsyQq3Jyan9RDVDh+GjR72nvVMeuTLWGKpBc0qknBAGLk4nI
+          vFNacgXeB0qRKQxKL73n4Euhe5SQYcNoRhGdUv9HN9yfhTybkFSM8G0sUmXPXHri9kIVS/A92dDy2Sj2CvQjhnIPsE9Yp2QvNTCC0kaV0
+          iY2bU/zeEmbhtxSdHmu6LL7vLVr9a9MHyF3e/bZM2AzARKZh8R+OT3/28XZwetD9/Xbg5OfDt9QLGxRufPDy/Nf3bPTd+/KtnZJxBEAtK
+          lB2Wc+cNjkpKd4sdVYBNUwfPxzFaFDzoLX72cyHUi/dso+U0GOqrFHK2hP0MrdEpC0f1NAeFZ94YBM5WdJUVtQmyZcpdwy76FqThvFasE
+          VxM4e1r+j2KgbUmqZ4sRdym/sb+3ttZ7XciJ5/K36b3Vt/3x4/ur04tB9d/jz4Tt3UAOh7JvrfxNKyVrCPpd2eU5/mYiCaoS8CoXUcpSr
+          QOnc+LZzyr+zLy3iS6NHtXiXqpvtv1xU6IuYgz31r7EgIAxqrjY0bqjELqpzGV1WChbjF3JaRRunEhhfqa4lLL5a/WpQfLX6JF/bvVa/D
+          /KFf3dLIfFzskEEi69o6cun3F2RJawlHJexKV8tYvwT6IHIC8M5436ATkQxHJRHwB3qbFOuLJORo7KSsrCunETPvPRmCJagXFWn/Ct4/G
+          22+3uLqYBnNVhdGmuWmlkfwi72AdWi7xg9yNrOGgXrFI0JlRJlrOjVfmiWAtuUqIXxzTTxIuFJ34dSfoCA7WLaFtmYmKEl8eyzj/EM8ay
+          StTpZkkItWuWQvhC3xso0dmIoh1hnQalVzpbq3JKlZROrUtGwEv85A3flQscXTeoV/A+wYJV+PAtn10F0IcuBdryPhKwpPRR6jWZVFkUy
+          QRou3Wde9OQWmMONc36NoomxeN9LvStPqDipHoAiW5sUXGZJZppbNMi+KVvC7aJJpBAFc3UdDtmDpvhbIqjx4KjfGDUDzT9kAWYYpsncx
+          eVQ/bUT8khFaiUaXDDujygOIJ19SmlvADYeK2l3q3cPuc5c17Z19xv2t+IKyiUNZf2oFa9TTROpSsn4eaPKLRs+LTYUw3QUKAON0iYqnJ
+          gXceqYkZW40R7mkEnH+zJXmPKHAWWxK41Mkyo6V/Qhp9sw/5kHWI3OPy7sj4x+9QebuPi60R/s6UXYYq6dxCPFFrGy0xgqjVSx29VgftP
+          rX43fcTE/mXElKXZBqSOj1FnvkJjZF2dd96fFTji54tk3cyZRytjg02/YShE/MW4QGrLzDyeXx+8P3aPjd4fuxa8nr903p+8Pjk9MlJfM
+          WYzvpfPL+ZTbqh/Ci8tf3ctfzw6fhHEMqt3gwgXlM/U1ZI3ZFJMYGgtKCz7xMAiJqZYF1GXvh4fUAQrUtqzc0Mop/bhIV5upQs3FBU1zN
+          hMAtRnoEQymFW3JX8zVsJWtydraS9uT9RCWtSjrIaCE72LoYLfV3yPhXpwa/4rW7O1p8kxWLpgP2OCHFJNx858qob7OzHjIrBIK8MjUel
+          tmu8qqvgD7C5PKtHxPlNs/ZEWDBaPh5XcTnno4u5ffU6pd6Z1Oxi+/l3ZW8Z22p0oQvDtuvnssIOwGpg3XmwaAAZxBDnEWajGKFpGV1dJ
+          z8EU+zSDWK7gsFnvnzcH4B6BJ4fXpfSSXLcpgjQ/vD04Ofjp8I5XO+enp5YVuT9llmp3OKMkA2ii+aNE2NcMaPDt9d/z6V/fs4PItNHt4
+          dHh+ePIa9NmHo6Pjv2N7f3dVkVe/Xh5eUAzUfxdM0D85ihOkNNi71xEwry8/HtND/k28BiMiicNHOXlt9rdbu2xjc/N5a6tf8pawBvhKm
+          OYvd3BFMHqfJXGcvoBJEonks5+PLlQWUZwEuM0S7L4IJlmwVZAm3DcyhTDzBdfpK4lBlW07BSPQvZ55iW+sa93Scjv9cp6YoEuTJFT7EG
+          E9zNAsp/4Ul/B7NifnHzyJWeDjpDGm0co9KcA/At7iYykMMcJgQ6eQeF1qR/kxU3pSWe8LMFMXA9ZCbk/IzDIaExnULESG1Wp+nq+HH3W
+          QTvaroTtYu/HkoZpt8TV0K6YXU4fy3AMwNm4b5QhjlcDrGj0GpR8r48zB4iRQj4j4lpYjcLi4XhDDECyxTrXeDfMqZdLicve6wtFDEZ5K
+          zgOg31HRDJiZdCFr6FT9htbcmB4s1zbUi2qvszqo1bPy+LCgrNb2OXz1YkEdVDJZeXxYUFbPEFl5/WJBHZw9svL4sKCsnFWy0vJxUX9gv
+          sn7Ag/N6r6nzCjK9OJfYzDPaVOjDD1OKAMNF4DlnvN8Z14YXwNRI/4JU1xxpQo3QuPigCxJGnir/5wCVluDLfyr3YdCiyCuuG8VFc5oxI
+          UIMBFTbWuPMBWOFhzYNAli3BN+B4IaJ3N2xSPuySCM2mzJdGJ3R2pGpY5ykXlSM2/UVmupLEUSO62OFsIqrX7kaxOZvtAvO2gIO/neqIM
+          RRRhsDiGF8nMgUK3incJ8lc5JZ1Uy1FwtUYVu6Jerq64yzILUVtwrW2NPtFZOBlsed7g/JUP6g7E22SvmvhQCi8CGZyBT2Px6hu1KP+R+
+          D8TyxQikAZO4JK9vbZGrvLVTcZXlCgzxtF5D/zylcKX7mRlGciDOlCzhS3TWHCxWCCJJWJlj860A+ggQDKsvBdc2yDRFzMczQbauQFI4J
+          gYowtOqDqTwPuuPjAcBDeUcCLoCJFIRxpxN/rB2M/1ZDRgYnZG9MRegz/mIBxiHpwIis6PQ3FTLejo/N+EYJmC4KU7p0TaP4CdwYgGkh+
+          cK3KDyRg9OngsQInDK75GtqTMAQFOCI+j5mKEbxpTJE6Qdi0a5DWAi8ZWRdQFPomBlFbInHMkUoPNh8sfsiSLKVJCpHAShdH3MHAaPG1c
+          bhNy9I7iP2W+yrtwXKV7gECVOsCTzECLzYxgr2N2dikIIxIXsv7Muu7ZOgtlUcckgmvEXZjTpT02Ya0Jlo1X1oQYvM20BKD3h5DxNhXK2
+          NL6RFXBvHIgT5eVjNFRLBNoekigGozV/UHtz3Dhx6ASapm210dyUltlRaG9igypPZ2vQw8Xmrd2dmrXmimabxCiwpLJe1BWfyhlAh3aJ5
+          fPwKbG+tbJBEJpJoEGSUkcdu1PY+wwMwW3r1BYdV11AXloh1fRyDBaeuKnOdNniEhIUOitJSltVflhpxHJbiW3ANjqXlYjKMHFv+VzRCp
+          W/5J4OPmPqCMYm5dzzQmUnyaSkje3eZg03PFZfZTqinONVURjEC4AaDANkGySLAoIRHPJBHAwiAObwT5n5GQdmKGoniypZ3Frm7FToX+r
+          CKn0oIAB1PTY/RyWv+lEjpc+oHDiNb1ScZI77CJ4tNhrWZSVNXFNVW/NalCSqsBLl/M1gRm8WcCOjTjIRZWuXVMN2f2dBGkoN9ZUnbe0I
+          bRAFryTwaUrH5ETlj2S7TOwyrRKczJEDWQoPenjr2fjU77zBMiUtyuEPa02lkdg0AUzwtEQSzikzGeNzhgPHPwFDokaNx2Pc9ovH5AS0k
+          ErOItSIJ7gj3woXQ04d9h6UCwAH+25KZ2uxjjppjT7jqpg6QAlddPxOZ8Jo/94KmJKiIzpRJp6CoaFz/vI8CFyVAtPjPsKJVdpPQmtIoX
+          Y2kbLZ2N7aLbFZ0RK8ALNv5CUyfigmeKKNmV0mcaWStnF1k8VJcB1g2gDoxjlGKaltEc+SEQYgfd6x2mVQejIlw2xdwvnTB1zZ8sktSiU
+          ohZlnobai/D1JajxdTx1z0HjAmo8P5YA3HeNBTCSPPtse2CYu5SjoGU+Bb+UruxdEc3u6LaW/o8OQmeqG1wPTK2a8A+9htIjcPdDbxDfF
+          Ofg76eL9yUz/Ecy0uUvMtLNdr5EQtFTP+9ogpH1+L55SKtpr/ZMT/p2cgKdRgVOiMvcwEitnN28OncbzAXUGuvac1fadPJFd7f4b4GLY9
+          m5/QY74F5hEIS7QAYUw/oKuUn5oQplJm2gZZmt0zrq0TbURWF7+Y4/aTqXQqpEpJIcJ5P2EBuUrzHJsGk6lKg7wmtjpdq1BSfmRVfO6uu
+          po2Pe5qyvpSKPPnpaws+u7k2fmLHIwjMwiwtwKTW+siols1cMUuC9Az7fp5CL8FNZz7G5RGXGrdMrm+BDOZJQQV7eCnW1UDKQtO8iByOy
+          VfmcljDSsmlxrrSBmUcJFHN7BT8PttW2JtdWu+MtGRdIKO9KC3dtd4CgVw9cqiKJirXUd0MdzyPP2LM54RRA0/EKSsSIRIbslTyxeEBNR
+          tUwGsEGVObYW0IoZstU481mtt1kdIIxWybRCFc18qIk9ZRGLVfAl4xvbz/Gc041Bv2/Zh+pz+J+iuCatpIlXBFY2+LSBaTP5JK/4y+1MN
+          Y1N3Z0/DYWvMBTWv8hmlKEjdLkXxqlkCRVfqwnUKlWotrLuoPUw2NosWQ8Gv+XblSrbO7XX8ZpGnvNp/gWRRc7HgqUulhUxV5uyJWENnC
+          apcot160ftP4o5V+jZKitMG/9+xl+N6fcNpsedg7Qgs2ATKq4OydNaVECIcrIwnhyCyqW4iwxKM5nt5VNQKaZlrn/lgSaMrPA0DbOcrOo
+          uYVxjk5F9rcSyoB1t+90hFt/pmSxek6mAm3PNdAXcAAIg5bYQNLzje1yBu8EgFfRRJq3JMFuenJBF6WSCAZrDepeHTjqb6xfS5oWnco4d
+          wVR5Cbh3UjY1HF4Hqf75k/75siWxpYpnscuWlnkjv4FWApc432rl4Hg2tKYxzFbVACtuJ85Mw/8IvD2ZLVJzhtW3if3nGF4ZxcUTGpSJh
+          3t2Z9kCelExZOBpsgNKoMwrB00ijw4R6qh9vl40B8vjM5uimmh0MmQ3mrYzmAgV2LTdSStkf1qdkPU8bpJ19LFrNrsyhkhTPN9r7YGm6A
+          9aexWjOY+yd1CbTl1A4zj45Nj7gqepxbfgtrrYIhmsuth7lZIqF2I4DB3X6Q0OxyNQjeas1ophThTC/8sbFbjGkzvtaj3JXL8BgqukXEe
+          vI5hNVdaHapfzDKAv6pfvoT/VJaeH4rpHpZdaEbT0UgfJs0HwwtT6RzWTLaGUcawMrW8YGzApVOri/7//bXZutd4xu9NYYSCZe06xcSQa
+          bTeTX2WaXt6ZYXVwjwvPDKvfPpLEdwGYQ119xgxtvsBYXfcwAltvBNCPa0/pXLG2bfvIihAs20dWhEAbxHaf0w4S+lsNIcR01rQwzpSjO
+          3NEllGRF6/us5v9MaeFJFxMoU+8eiQRXc/CE3U5DxqysqR8kbdu7H9b4uyPkgNuOQnEOAFE4nR3T+J0r/fEMQq0d17TLesvSwEWMjwmZT
+          RaX7aZf7nTFsqns1sDMwuO5bSpmxGyWihPQ7iMbzm6N/wTH+EkhPlGle8WyiyAS/6nBR73n4SAtWbY7HEZhvFF7Zzc3ZOCsddbhojZXoP
+          LOA4PNTBpAwAxBKaa4ifFMarZJU5WSCuVWk9X0idLyFGBqxT578HXUccaKXBOPdXLHLBEk4a2WLK02tK0ZOmicOf6h2i1t70jabWtzy1Z
+          Y4VDbZ9ARNZKfuFAjpwlz7g1xqHwAHNT3t5pBTcyc4N6UCh5XsFLUY9BYTpl9iA4L7yXuNjs9enAO/j73BJp1PvIZlNM+9d6WWsgV312R
+          0os5Hm2rpDFq4f74VE3GI4lH8OEDEYEDeaSrrc5KR/9FYy53H1Ehxoag3+nv9AhXMPhGeWMIOuj604q420gyA6tO6eMKlgmB3rvq9pq5C
+          XdPq1tzSKpBRVUrVFk0c3e8z1Jlt1t6zy7jBLfNKfbL0LnTzw90HcNojrCfNCjWTQq79MxEHojh1NBqFeAk83w8WQaC15spIS8sWoQN0f
+          nqZlopxz7+TPw5GSaHtnKFsFltslZIdXzSdOFrWcaSO423NwmCvW3bAofPLHZFc7xBZPHYoJAp92bOL4VTwqXWdipwb7CZwX7cpH4CLOM
+          8NggCdHO1Hjv3vxMYlOVf0tNVllalsKvGqIMH29ubg3kVsztTXMjUIURJQpouKfRSRwdgT8RUnwQQ5waEXRGg4sZZ1fe6NaJiyVbTH8Rt
+          mUybMNBt/4DMjhekQIWxDn/54yLuvP1xmrYjbq+ntfsFDRgSISfqQp6l581VGkavfTLEDIdhFannda1Nl3UDrr08lYUkVkail4HdMAweG
+          i5brLmZ1N1XJqUx6SUwRQBWIyq0mGBxCNbvT7Jz5Z1iQsRE4ijIBHp65tZdKsOj7D4DCP8nJ0BaSmAlweBglx23pGXn6Bv+F7Unm1J2G7
+          Yj6eUk6w+RA7l+hLQIidd/RZNgFvU2OSiVJUl0SVD84W5D0zPsbRaUrWEv+gkt82t3YEkxl45hVblZdB+GyWP8sbFTopb8UBS9A0rjnHT
+          RZmJTKkjLOKQZsIhoVTv5avh8Ojg+N3hm2KSm/VAZ+pGBXfUFN0cooVepcCrZpx1szOtMkPocGL1hOGvlKMVZYjIsg36E8myPShbAeVR4
+          8VVdCjVa2APgecz2FA2Q3Q0vtS0inEBRPLx6xivvFNmwOID3G1mkxWSUx9s0XeJ4NyExyDjLZMUrMAy5kt5U/BB/qYaevkqWJZAzNfBq4
+          Zlvg6evFx3IG/XHdgMkzHtFfPQAXbx6gebvs8vi6ucV4FqVKX6V06r/NDf3LU61YbyCfR1zkbHG0bs3n6aY4Puw8ULwwbAUbT/d/8Bevj
+          YfnjErcl02Zo8ykRxF7RUvdyrCm5nRXBWZ9MY3jVPXQDgYqTSxdikYySruflxdJZLMapxyII8IAlEF2/dANpLsrTxXVtefdvWgaaEuAVD
+          Qu40DkMXigdgkUtB+HogSgK+ASDJ+t8AkEyrpnRHuvLAZkvIGVXPofJJG1f80xTj+w0KoyFwpoBjTf6pemdAduE7wFOg8MK4WUprXngXF
+          8cttQDps22hS19iShcadsALpPuiomvwm68w3THUJkh5f0m3y8A2ZH+9wLsm+ZRdxemN3BWKYyOhzq+RxXVz/EbWLB1eSENTF85WV1lUp7
+          5nByfn7uXb88OLt6fv3rjvLzCPQXZL3m8FhXCl35GzqnwirH4UxlVXlTvjoPNnXpAwT/b23ktoeZ7W0PN+6psi5fHdN5yuA+QmypFKomO
+          5EIXjKg2hlc5b5UJdrIkXByN98Lwym0J4+uBlPCE7L5R5iG0UcjoSkkpwFTRve0HbDDpvfFNMOxVUq5tcaPCWK+ErVzUu2iZXbFzb3LQK
+          SlusBpuWNVCa1D8Ky0ttTFk+0Vn6dIaFsQgK2hd7QEciv5eXiapzLoS++KHFChLSrM4XNn1rCVkbxfRirEx9kVxUc5Rv1lWW32BZ6XKhh
+          1U4WaqzvrKW0lKqC1FyH5xiFwVV3gzZ0vdkNA3UPpZMsYxrtFO+I038Xqu/U6BhdoEdSFZHXmbsDNxev6e2gxbu9svyZKxXEuZyKrU0Xl
+          Yg3BjEQl7JGHIvqbmJkbTvvo65R9dOv1c47gQ7h6IMZeyilh0suLFoYJs0Lplamt0baN79N73xBN/H3qN6slO532s0n2xo0Msbst6OaKu
+          1ZaA9611+g6HsnBRnSg/40t4NasibnROVpUEd+zLjSYySQMbI1EY6qSZwlwLoMXWBGJ1PkMhJlAQAz5Ua482UlNeV3HmhStjSnMMU56iN
+          2C4dwu/6MXQJLM7RaDaZIUw3W3FxKQaPLPR/4/Ot2A==
+          """
+          patch = zlib.decompress(base64.b64decode(payload))
+          if hashlib.sha256(patch).hexdigest() != '2585b23c52a6211741abcbddd9fb2228a66e53b52ac3e8d6d2cbba12ad9b8c5c':
+              raise SystemExit('2086 patch digest mismatch')
+          p = pathlib.Path('.git/nova-2086.patch')
+          p.write_bytes(patch)
+          subprocess.run(['git','apply','--cached','--whitespace=error',str(p)],check=True)
+          if subprocess.check_output(['git','write-tree']).decode().strip() != 'fd5dfd02d23594fcb1214435584b8d4ec4236828':
+              raise SystemExit('2086 source tree mismatch')
+          paths = ['apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java', 'apps/flutter/app/pubspec.yaml', 'core/crates/foundation/util/src/lib.rs', 'core/crates/foundation/util/src/nova_perf.rs', 'core/crates/node/runtime/src/SpacePersistenceSyncService.rs', 'core/crates/persistence/store/src/RuntimeFileSyncStore.rs', 'core/crates/persistence/store/src/WorkspaceFileSyncStore.rs', 'core/crates/provider/services/src/chat/EnhancedAIService.rs', 'core/crates/runtime/application/src/core/application/OperitApplication.rs', 'hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs']
+          subprocess.run(['git','checkout-index','-f','--',*paths],check=True)
+          subprocess.run(['git','diff','--exit-code','--',*paths],check=True)
+          print('Verified Nova 2086 tree fd5dfd02d23594fcb1214435584b8d4ec4236828')
 
       - name: Verify Nova release guard regressions
         shell: pwsh
@@ -2571,16 +2706,17 @@ jobs:
         run: |
           import json, os, pathlib, shutil
           variant = os.environ['NOVA_VERSION']
-          trees = {'2084': '1c3522e7c67122b10251bb12a84e9e678e86da09', '2085': '5deb25d63a99903c7d54d4b895992480a15ac114'}
+          trees = {'2086': 'fd5dfd02d23594fcb1214435584b8d4ec4236828'}
           out = pathlib.Path('tools/release/dist')
           shutil.copyfile('.git/nova-host-perf-2084-2085.patch', out / 'nova-host-perf-2084-2085.patch')
-          if variant == '2085':
+          if variant == '2086':
               shutil.copyfile('tools/nova/storage-2085.patch', out / 'nova-storage-2085.patch')
+          shutil.copyfile('.git/nova-2086.patch', out / 'nova-2086.patch')
           record = out / 'nova-provenance.json'
           data = json.loads(record.read_text(encoding='utf-8'))
           if data['commit'] != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
               raise SystemExit('Unexpected release base')
-          data.update(diagnosticSourceTree=trees[variant], diagnosticPatchSha256='fc2a997058a6fb488de0df1eb8e847b2056c5c662612a454c6b0dd52d4cb8399', diagnosticVariant=variant, workflowCommit='${{ github.sha }}')
+          data.update(diagnosticSourceTree=trees[variant], diagnosticPatchSha256='fc2a997058a6fb488de0df1eb8e847b2056c5c662612a454c6b0dd52d4cb8399', timingPatchSha256='2585b23c52a6211741abcbddd9fb2228a66e53b52ac3e8d6d2cbba12ad9b8c5c', diagnosticVariant=variant, workflowCommit='${{ github.sha }}')
           record.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
       - name: Run focused Flutter regressions
@@ -2597,28 +2733,7 @@ jobs:
             tools/release/dist/nova-provenance.json
             tools/release/dist/nova-host-perf-2084-2085.patch
             tools/release/dist/nova-storage-2085.patch
+            tools/release/dist/nova-2086.patch
             tools/release/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish Nova host performance diagnostic prerelease
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: nova-host-perf-${{ matrix.version }}-${{ github.sha }}
-          name: Operit Nova ${{ matrix.version }} · 宿主性能诊断版
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: 'false'
-          fail_on_unmatched_files: true
-          body: |
-            在 Assets 中下载 `operit2-app-android-arm64-v8a-host-perf-${{ matrix.version }}.apk`。
-            适用于同签名的 `app.operit.test`，保留 DB34。请勿卸载或清空数据。
-            2084：ToolPkg 生命周期通知按插件（实例 + 包名）分道排队，慢插件不再阻塞其他插件；新 Observer 只接收通知、跳过拦截，旧 Hook 保留同步拦截与通知；日志新增 observer.gap、observer.soft_timeout、observer.elapsed。
-            2085：在 2084 基础上叠加存储准入闸门（按 Owner 与写类型限制并发数与字节数）；日志新增 storage_gate.elapsed、storage_gate.reject。
-            两个版本均保留原版 Coding 教练 1.0.4（SHA-256 b7efceacbdb2028a5feeffc591222cedfdc66c52d2d1b56d5d1054ac73b1c95f），用于对比宿主层收益。
-            源码基线 `f350d64a284855f75ac7f13f84c28c2bd9dff2ed` 加附件 `nova-host-perf-2084-2085.patch`，工作流提交 `${{ github.sha }}`，签名指纹与 SHA-256 见附件。
-          files: |
-            tools/release/dist/operit2-app-android-arm64-v8a-host-perf-${{ matrix.version }}.apk
-            tools/release/dist/nova-provenance.json
-            tools/release/dist/nova-host-perf-2084-2085.patch
-            tools/release/dist/SHA256SUMS
