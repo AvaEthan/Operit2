@@ -817,6 +817,19 @@ index 0000000000000000000000000000000000000000..000a4ab5c3ef86ae3b925a9b8a672874
 +
 +if __name__ == '__main__':
 +    main()
+diff --git a/tools/runtime/android/build_alpine_rootfs_wsl.sh b/tools/runtime/android/build_alpine_rootfs_wsl.sh
+index 3a665aa228003c36b06975442efddd3b2ab3f471..939a908b3af0df7bb2e9f9358c12bbf97da8d99f 100644
+--- a/tools/runtime/android/build_alpine_rootfs_wsl.sh
++++ b/tools/runtime/android/build_alpine_rootfs_wsl.sh
+@@ -173,7 +173,7 @@ build_rootfs_for_abi() {
+     test -n "$sha256"
+ 
+     archive_path="$downloads_dir/$file"
+-    download_checked "$mirror/$release_branch/releases/$alpine_arch/$file" "$archive_path" "$sha256"
++    download_checked "$mirror/$branch/releases/$alpine_arch/$file" "$archive_path" "$sha256"
+ 
+     root_dir="$work_dir/$abi/rootfs"
+     output_dir="$asset_dir/$abi"
 diff --git a/tools/runtime/android/fetch_sources.ps1 b/tools/runtime/android/fetch_sources.ps1
 index 6ff38382a9b8800e23ae7ae461b3be457fcc78f2..2901620b9dd90b47c83e1acff056d72558b15c59 100644
 --- a/tools/runtime/android/fetch_sources.ps1

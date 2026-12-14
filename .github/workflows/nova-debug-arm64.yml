@@ -35,7 +35,7 @@ jobs:
           patch = pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch'
           subprocess.run(['git','apply','--cached',str(patch)],check=True)
           tree = subprocess.check_output(['git','write-tree'],text=True).strip()
-          if tree != '834370566b499b6fa69f9dc4c17434f4d658cc06': raise SystemExit('Unexpected Debug tree ' + tree)
+          if tree != 'ee13298d6c5796393a79e68d66ef4f856727b4c8': raise SystemExit('Unexpected Debug tree ' + tree)
           paths = subprocess.check_output(['git','diff','--cached','--name-only','-z'])
           subprocess.run(['git','checkout-index','--force','-z','--stdin'],input=paths,check=True)
           subprocess.run(['git','diff','--exit-code','--quiet'],check=True)
@@ -93,7 +93,7 @@ jobs:
           patch = pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch'
           subprocess.run(['git','apply','--cached',str(patch)],check=True)
           tree = subprocess.check_output(['git','write-tree'],text=True).strip()
-          if tree != '834370566b499b6fa69f9dc4c17434f4d658cc06': raise SystemExit('Unexpected Debug tree ' + tree)
+          if tree != 'ee13298d6c5796393a79e68d66ef4f856727b4c8': raise SystemExit('Unexpected Debug tree ' + tree)
           paths = subprocess.check_output(['git','diff','--cached','--name-only','-z'])
           subprocess.run(['git','checkout-index','--force','-z','--stdin'],input=paths,check=True)
           subprocess.run(['git','diff','--exit-code','--quiet'],check=True)
