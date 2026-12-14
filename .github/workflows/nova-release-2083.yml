@@ -1,0 +1,2070 @@
+name: Operit Nova Host Diagnostics 2083
+
+on:
+  push:
+    branches: [diag/host-perf-2083]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-host-perf-2083-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android-runtime:
+    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2083'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: f350d64a284855f75ac7f13f84c28c2bd9dff2ed
+          persist-credentials: false
+      - &part_0
+        name: Write Nova 2083 patch part 1 of 6
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('.git/nova-host-perf-2083.patch').open('wb') as out:
+              out.write(r'''diff --git a/apps/flutter/app/android/app/src/main/AndroidManifest.xml b/apps/flutter/app/android/app/src/main/AndroidManifest.xml
+          index 56e7781583de4889e90fb71a84a9acb4082484e4..4f9c757c09a9fec3f2954c0918158cef6f9ba3ac 100644
+          --- a/apps/flutter/app/android/app/src/main/AndroidManifest.xml
+          +++ b/apps/flutter/app/android/app/src/main/AndroidManifest.xml
+          @@ -121 +121 @@
+          -            android:label="Operit2 数据救援"
+          +            android:label="Nova 数据救援"
+          diff --git a/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java b/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java
+          new file mode 100644
+          index 0000000000000000000000000000000000000000..03b1eca79cd3a09848c0fc3746da9f04cf0a7168
+          --- /dev/null
+          +++ b/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java
+          @@ -0,0 +1,136 @@
+          +package app.operit;
+          +
+          +import java.io.*;
+          +import java.util.*;
+          +import java.util.zip.ZipEntry;
+          +import java.util.zip.ZipOutputStream;
+          +
+          +/** Pin the original files before compression: a rename must not change a ZIP entry. */
+          +final class DiagnosticVolumes implements Closeable {
+          +    private static final int CLIENT_GENERATIONS = 15;
+          +    static final long CLIENT_LIMIT = 4L * 1024 * 1024;
+          +    private final Map<String, FileInputStream> inputs = new LinkedHashMap<>();
+          +    private final Map<String, Long> sizes = new LinkedHashMap<>();
+          +    private final List<String> warnings = new ArrayList<>();
+          +
+          +    interface Identity {
+          +        long inode(File file, FileInputStream stream) throws IOException;
+          +    }
+          +
+          +    static synchronized long prepareClient(File directory, boolean clear) throws IOException {
+          +        File current = new File(directory, "client.log");
+          +        long length = current.length();
+          +        if (!clear && length <= CLIENT_LIMIT) return length;
+          +        for (int n = CLIENT_GENERATIONS; n >= 1; n--) {
+          +            File to = new File(directory, "client.log." + n);
+          +            if (clear) {
+          +                if (to.isFile() && !to.delete()) throw new IOException("Cannot clear " + to);
+          +                continue;
+          +            }
+          +            File from = n == 1 ? current : new File(directory, "client.log." + (n - 1));
+          +            if (from.isFile() && !from.renameTo(to)) throw new IOException("Cannot rotate " + from);
+          +        }
+          +        if (!clear && !current.createNewFile() && !current.isFile()) {
+          +            throw new IOException("Cannot reopen " + current);
+          +        }
+          +        return 0;
+          +    }
+          +
+          +    private static Map<String, File> list(File dir, boolean shared) throws IOException {
+          +        Map<String, File> found = new TreeMap<>();
+          +        if (!dir.exists()) return found;
+          +        File[] files = dir.listFiles();
+          +        if (files == null) throw new IOException("Cannot list " + dir);
+          +        for (File file : files) {
+          +            String name = file.getName();
+          +            if (!name.matches("(operit|toolpkg|client)\\.log(\\.[1-9][0-9]*)?")) continue;
+          +            if (shared && name.startsWith("client.")) continue;
+          +            if (!file.isFile() || !new File(dir.getCanonicalFile(), name).equals(file.getCanonicalFile())) continue;
+          +            found.put((shared ? "public/" : "runtime/") + name, file);
+          +        }
+          +        if (found.size() > 128) throw new IOException("Too many log files in " + dir);
+          +        return found;
+          +    }
+          +
+          +    void capture(File directory, boolean shared, Identity identity) {
+          +        try {
+          +            captureStable(directory, shared, identity);
+          +        } catch (IOException | SecurityException error) {
+          +            warnings.add((shared ? "public" : "runtime") + " unavailable: " + error.getMessage());
+          +        }
+          +    }
+          +
+          +    private void captureStable(File directory, boolean shared, Identity identity) throws IOException {
+          +        for (int attempt = 0; attempt < 3; attempt++) {
+          +            Map<String, FileInputStream> opened = new LinkedHashMap<>();
+          +            try {
+          +                Map<String, File> files = list(directory, shared);
+          +                Map<String, Long> ids = new HashMap<>();
+          +                for (Map.Entry<String, File> entry : files.entrySet()) {
+          +                    FileInputStream in = new FileInputStream(entry.getValue());
+          +                    opened.put(entry.getKey(), in);
+          +                    ids.put(entry.getKey(), identity.inode(entry.getValue(), in));
+          +                }
+          +                if (!files.equals(list(directory, shared))) continue;
+          +                boolean changed = false;
+          +                for (Map.Entry<String, File> entry : files.entrySet()) {
+          +                    if (identity.inode(entry.getValue(), null) != ids.get(entry.getKey())) changed = true;
+          +                }
+          +                if (changed) continue;
+          +                for (Map.Entry<String, FileInputStream> entry : opened.entrySet()) {
+          +                    sizes.put(entry.getKey(), entry.getValue().getChannel().size());
+          +                }
+          +                inputs.putAll(opened);
+          +                opened.clear();
+          +                if (files.isEmpty()) warnings.add("No logs in " + (shared ? "public" : "runtime"));
+          +                return;
+          +            } catch (FileNotFoundException raced) {
+          +                if (attempt == 2) throw raced;
+          +            } finally {
+          +                for (FileInputStream stream : opened.values()) stream.close();
+          +            }
+          +        }
+          +        throw new IOException("Log rotation in progress; retry export");
+          +    }
+          +
+          +    boolean write(File target) throws IOException {
+          +        if (inputs.isEmpty()) throw new IOException("No local log files available");
+          +        boolean core = false, client = false;
+          +        byte[] buffer = new byte[65536];
+          +        StringBuilder index = new StringBuilder("Operit Nova 2083; snapshot epochMs=")
+          +                .append(System.currentTimeMillis()).append("\n.1 newest archive; larger numbers older. Review before sharing.\n");
+          +        try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(target)))) {
+          +            zip.setLevel(1);
+          +            for (Map.Entry<String, FileInputStream> entry : inputs.entrySet()) {
+          +                String name = entry.getKey();
+          +                core |= name.contains("/operit.log");
+          +                client |= name.contains("/client.log");
+          +                long remaining = sizes.get(name);
+          +                index.append(name).append('\t').append(remaining).append('\n');
+          +                zip.putNextEntry(new ZipEntry(name));
+          +                while (remaining > 0) {
+          +                    int count = entry.getValue().read(buffer, 0, (int)Math.min(remaining, buffer.length));
+          +                    if (count < 0) throw new EOFException("Truncated while exporting " + name);
+          +                    zip.write(buffer, 0, count);
+          +                    remaining -= count;
+          +                }
+          +                zip.closeEntry();
+          +            }
+          +            if (!core) warnings.add("No Core log");
+          +            if (!client) warnings.add("No client log");
+          +            for (String warning : warnings) index.append("WARNING: ").append(warning).append('\n');
+          +            zip.putNextEntry(new ZipEntry("manifest.txt"));
+          +            zip.write(index.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          +            zip.closeEntry();
+          +        }
+          +        return !warnings.isEmpty();
+          +    }
+          +
+          +    @Override public void close() throws IOException {
+          +        IOException failure = null;
+          +        for (FileInputStream stream : inputs.values()) {
+          +            try { stream.close(); } catch (IOException error) { failure = error; }
+          +        }
+          +        if (failure != null) throw failure;
+          +    }
+          +}
+          diff --git a/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidPlatformChannel.kt b/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidPlatformChannel.kt
+          index e1fbacba73785530ca1ba33f1db89fdb49d85a02..85eb881ac155497556ce6b765e73e4b0c0988f7f 100644
+          --- a/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidPlatformChannel.kt
+          +++ b/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidPlatformChannel.kt
+          @@ -23,0 +24,3 @@ import java.io.ByteArrayOutputStream
+          +import java.io.File
+          +import android.system.Os
+          +import android.system.ErrnoException
+          @@ -40,0 +44,4 @@ class AndroidPlatformChannel(
+          +            "prepareClientLog" -> runtimeHost.runRuntime(result) {
+          +                DiagnosticVolumes.prepareClient(runtimeHost.diagnosticDirectory(), call.arguments == true)
+          +            }
+          +            "exportDiagnosticVolumes" -> exportDiagnosticVolumes(result)
+          @@ -194,0 +202,30 @@ class AndroidPlatformChannel(
+          +    private fun exportDiagnosticVolumes(result: MethodChannel.Result) {
+          +        Thread({
+          +            try {
+          +                val inode = DiagnosticVolumes.Identity { file, stream ->
+          +                    try {
+          +                        if (stream == null) Os.lstat(file.path).st_ino else Os.fstat(stream.fd).st_ino
+          +                    } catch (error: ErrnoException) {
+          +                        throw java.io.FileNotFoundException(error.message)
+          +                    }
+          +                }
+          +                val target = File.createTempFile("nova-logs-", ".zip", activity.cacheDir)
+          +                try {
+          +                    val partial = DiagnosticVolumes().use { volumes ->
+          +                        volumes.capture(File("/sdcard/Download/OperitNova/Logs"), true, inode)
+          +                        volumes.capture(runtimeHost.diagnosticDirectory(), false, inode)
+          +                        volumes.write(target)
+          +                    }
+          +                    activity.runOnUiThread {
+          +                        result.success(mapOf("path" to target.absolutePath, "partial" to partial))
+          +                    }
+          +                } catch (error: Throwable) {
+          +                    target.delete()
+          +                    throw error
+          +                }
+          +            } catch (error: Throwable) {
+          +                activity.runOnUiThread { result.error("LOG_ARCHIVE_ERROR", error.message, null) }
+          +            }
+          +        }, "nova-log-export").start()
+          +    }
+          +
+          diff --git a/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidRuntimeHost.kt b/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidRuntimeHost.kt
+          index 62401c6ac31e01d2c171af72a631b8c9ec66dd16..0e20dfdb65fec67047f30a68d9ca6dfb6a8605c4 100644
+          --- a/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidRuntimeHost.kt
+          +++ b/apps/flutter/app/android/app/src/main/kotlin/app/operit/AndroidRuntimeHost.kt
+          @@ -247,0 +248,5 @@ class AndroidRuntimeHost(context: Context) {
+          +    /** Resolve only the selected identity, without preparing terminal assets. */
+          +    fun diagnosticDirectory(): File = synchronized(runtimeLock) {
+          +        File(configuredStorageRootsLocked().first, "logs")
+          +    }
+          +
+          diff --git a/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitDocumentsProvider.kt b/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitDocumentsProvider.kt
+          index b3b32b2136dbcd5d6aed1e9a648ae6fdf8392318..98db688957d85a6ea1ca34591a5af429e9a6de97 100644
+          --- a/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitDocumentsProvider.kt
+          +++ b/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitDocumentsProvider.kt
+          @@ -261,4 +261,3 @@ internal object OperitDocumentManagement {
+          -        val manager = checkNotNull(activity.packageManager.queryIntentActivities(intent,
+          -            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY).firstOrNull()) {
+          -            "No system document manager can browse the application data root"
+          -        }
+          +        val manager = activity.packageManager.queryIntentActivities(intent,
+          +            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY).firstOrNull()
+          +            ?: return openDirectory(activity, File(activity.applicationInfo.dataDir))
+          @@ -267 +266,5 @@ internal object OperitDocumentManagement {
+          -        activity.startActivity(intent)
+          +        try {
+          +            activity.startActivity(intent)
+          +        } catch (_: android.content.ActivityNotFoundException) {
+          +            openDirectory(activity, File(activity.applicationInfo.dataDir))
+          +        }
+          diff --git a/apps/flutter/app/android/app/src/main/res/xml/shortcuts.xml b/apps/flutter/app/android/app/src/main/res/xml/shortcuts.xml
+          index d21faf5537a8e6895a4ae9c20d1e27c3855dacaf..a9c9df63aa30fb14abe736ae30a1b50853211521 100644
+          --- a/apps/flutter/app/android/app/src/main/res/xml/shortcuts.xml
+          +++ b/apps/flutter/app/android/app/src/main/res/xml/shortcuts.xml
+          @@ -11 +11 @@
+          -            android:targetPackage="app.operit"
+          +            android:targetPackage="app.operit.test"
+          diff --git a/apps/flutter/app/android/app/src/test/java/app/operit/DiagnosticVolumesTest.java b/apps/flutter/app/android/app/src/test/java/app/operit/DiagnosticVolumesTest.java
+          new file mode 100644
+          index 0000000000000000000000000000000000000000..3d7e40294cf08a38c4211fedeed7b3d151656557
+          --- /dev/null
+          +++ b/apps/flutter/app/android/app/src/test/java/app/operit/DiagnosticVolumesTest.java
+          @@ -0,0 +1,127 @@
+          +package app.operit;
+          +
+          +import org.junit.Rule;
+          +import org.junit.Test;
+          +import org.junit.rules.TemporaryFolder;
+          +import java.io.*;
+          +import java.nio.file.Files;
+          +import java.util.zip.ZipFile;
+          +import static org.junit.Assert.*;
+          +
+          +public class DiagnosticVolumesTest {
+          +    @Rule public TemporaryFolder tmp = new TemporaryFolder();
+          +
+          +    private static long inode(File file, FileInputStream stream) throws IOException {
+          +        return (Long) Files.getAttribute(file.toPath(), "unix:ino");
+          +    }
+          +
+          +    @Test public void snapshotSurvivesRenameAndAppend() throws Exception {
+          +        File shared = tmp.newFolder(), runtime = tmp.newFolder(), zip = tmp.newFile();
+          +        File log = new File(shared, "operit.log");
+          +        Files.writeString(log.toPath(), "before");
+          +        Files.writeString(new File(shared, "operit.log.15").toPath(), "oldest");
+          +        Files.writeString(new File(shared, "client.log").toPath(), "unrelated");
+          +        Files.writeString(new File(runtime, "client.log.3").toPath(), "client");
+          +        Files.writeString(new File(runtime, "toolpkg.log.1").toPath(), "package");
+          +        Files.writeString(new File(runtime, "operit.log.manual.bak").toPath(), "unrelated");
+          +        Files.createSymbolicLink(new File(runtime, "operit.log.5").toPath(), log.toPath());
+          +        try (DiagnosticVolumes archive = new DiagnosticVolumes()) {
+          +            archive.capture(shared, true, DiagnosticVolumesTest::inode);
+          +            archive.capture(runtime, false, DiagnosticVolumesTest::inode);
+          '''.encode('utf-8'))
+      - &part_1
+        name: Write Nova 2083 patch part 2 of 6
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('.git/nova-host-perf-2083.patch').open('ab') as out:
+              out.write(r'''+            Files.writeString(log.toPath(), "later", java.nio.file.StandardOpenOption.APPEND);
+          +            assertTrue(log.renameTo(new File(shared, "operit.log.1")));
+          +            Files.writeString(log.toPath(), "replacement");
+          +            assertFalse(archive.write(zip));
+          +        }
+          +        try (ZipFile content = new ZipFile(zip)) {
+          +            assertEquals(5, content.size());
+          +            assertEquals("before", new String(content.getInputStream(content.getEntry("public/operit.log")).readAllBytes()));
+          +            assertNotNull(content.getEntry("runtime/toolpkg.log.1"));
+          +            assertNotNull(content.getEntry("runtime/client.log.3"));
+          +            assertNotNull(content.getEntry("public/operit.log.15"));
+          +            assertNotNull(content.getEntry("manifest.txt"));
+          +        }
+          +    }
+          +
+          +    @Test public void streamsLargerThanHeap() throws Exception {
+          +        File dir = tmp.newFolder(), zip = tmp.newFile();
+          +        long size = 96L * 1024 * 1024;
+          +        try (RandomAccessFile file = new RandomAccessFile(new File(dir, "operit.log"), "rw")) {
+          +            file.setLength(size);
+          +        }
+          +        try (DiagnosticVolumes archive = new DiagnosticVolumes()) {
+          +            archive.capture(dir, true, DiagnosticVolumesTest::inode);
+          +            assertTrue(archive.write(zip));
+          +        }
+          +        try (ZipFile content = new ZipFile(zip)) {
+          +            assertEquals(size, content.getEntry("public/operit.log").getSize());
+          +        }
+          +    }
+          +
+          +    @Test public void inaccessiblePublicDirectoryKeepsPrivateLogs() throws Exception {
+          +        File runtime = tmp.newFolder(), zip = tmp.newFile();
+          +        Files.writeString(new File(runtime, "operit.log").toPath(), "private");
+          +        Files.writeString(new File(runtime, "client.log").toPath(), "client");
+          +        try (DiagnosticVolumes archive = new DiagnosticVolumes()) {
+          +            archive.capture(tmp.newFile(), true, DiagnosticVolumesTest::inode);
+          +            archive.capture(runtime, false, DiagnosticVolumesTest::inode);
+          +            assertTrue(archive.write(zip));
+          +        }
+          +        try (ZipFile content = new ZipFile(zip)) {
+          +            assertNotNull(content.getEntry("runtime/operit.log"));
+          +            String manifest = new String(content.getInputStream(content.getEntry("manifest.txt")).readAllBytes());
+          +            assertTrue(manifest.contains("WARNING: public unavailable"));
+          +        }
+          +    }
+          +
+          +    @Test public void truncationCannotReportSuccess() throws Exception {
+          +        File dir = tmp.newFolder(), log = new File(dir, "operit.log");
+          +        Files.writeString(log.toPath(), "test");
+          +        try (DiagnosticVolumes archive = new DiagnosticVolumes()) {
+          +            archive.capture(dir, true, DiagnosticVolumesTest::inode);
+          +            Files.writeString(log.toPath(), "");
+          +            assertThrows(EOFException.class, () -> archive.write(tmp.newFile()));
+          +        }
+          +    }
+          +
+          +    @Test public void retriesIfGenerationChangesDuringCapture() throws Exception {
+          +        File dir = tmp.newFolder(), zip = tmp.newFile();
+          +        File log = new File(dir, "operit.log");
+          +        Files.writeString(log.toPath(), "old");
+          +        boolean[] rotated = {false};
+          +        try (DiagnosticVolumes archive = new DiagnosticVolumes()) {
+          +            archive.capture(dir, true, (file, stream) -> {
+          +                long id = inode(file, stream);
+          +                if (!rotated[0]) {
+          +                    rotated[0] = true;
+          +                    Files.move(log.toPath(), new File(dir, "operit.log.1").toPath());
+          +                    Files.writeString(log.toPath(), "new");
+          +                }
+          +                return id;
+          +            });
+          +            archive.write(zip);
+          +        }
+          +        try (ZipFile content = new ZipFile(zip)) {
+          +            assertEquals("old", new String(content.getInputStream(content.getEntry("public/operit.log.1")).readAllBytes()));
+          +            assertEquals("new", new String(content.getInputStream(content.getEntry("public/operit.log")).readAllBytes()));
+          +        }
+          +    }
+          +
+          +    @Test public void clientKeepsFifteenPreviousGenerations() throws Exception {
+          +        File dir = tmp.newFolder();
+          +        for (int n = 1; n <= 17; n++) {
+          +            try (RandomAccessFile log = new RandomAccessFile(new File(dir, "client.log"), "rw")) {
+          +                log.setLength(DiagnosticVolumes.CLIENT_LIMIT + n);
+          +            }
+          +            assertEquals(0, DiagnosticVolumes.prepareClient(dir, false));
+          +            assertTrue(new File(dir, "client.log").isFile());
+          +            assertEquals(0, new File(dir, "client.log").length());
+          +        }
+          +        for (int n = 1; n <= 15; n++) {
+          +            assertEquals(DiagnosticVolumes.CLIENT_LIMIT + 18 - n, new File(dir, "client.log." + n).length());
+          +        }
+          +        assertFalse(new File(dir, "client.log.16").exists());
+          +        DiagnosticVolumes.prepareClient(dir, true);
+          +        assertArrayEquals(new String[]{"client.log"}, dir.list());
+          +    }
+          +}
+          diff --git a/apps/flutter/app/lib/core/logging/ClientLogger_io.dart b/apps/flutter/app/lib/core/logging/ClientLogger_io.dart
+          index b14a4760acd45481a522c6f524bc06a5edc08b35..9e862b80be0bfee1726058aff6858d6dbcbc8434 100644
+          --- a/apps/flutter/app/lib/core/logging/ClientLogger_io.dart
+          +++ b/apps/flutter/app/lib/core/logging/ClientLogger_io.dart
+          @@ -4,0 +5,3 @@ import 'dart:convert';
+          +import 'dart:io';
+          +
+          +import 'package:flutter/services.dart';
+          @@ -26,0 +30,14 @@ int _fileBytes = 0;
+          +const _channel = MethodChannel('operit/runtime');
+          +const _androidVolumeBytes = 4 * 1024 * 1024;
+          +
+          +Future<int> _prepareClient({bool clear = false}) async {
+          +  final size = await _channel.invokeMethod<int>('prepareClientLog', clear);
+          +  if (size == null) throw StateError('Client log size unavailable');
+          +  return size;
+          +}
+          +
+          +Future<bool> flushForArchive() async {
+          +  await _writeQueue;
+          +  return _logPath != null && _lastWriteError == null && _pendingLines.isEmpty;
+          +}
+          +
+          @@ -87,0 +105 @@ Future<void> clear() async {
+          +      if (Platform.isAndroid) await _prepareClient(clear: true);
+          @@ -134,0 +153,5 @@ Future<void> _attachPersistentStorageNow() async {
+          +  if (Platform.isAndroid) {
+          +    _fileBytes = await _prepareClient();
+          +    _logPath = path;
+          +    return;
+          +  }
+          @@ -163,0 +187,4 @@ Future<void> _evictOldestRecordsIfOversized(String path, String appended) async
+          +  if (Platform.isAndroid) {
+          +    if (_fileBytes > _androidVolumeBytes) _fileBytes = await _prepareClient();
+          +    return;
+          +  }
+          diff --git a/apps/flutter/app/lib/core/logging/DiagnosticArchive_io.dart b/apps/flutter/app/lib/core/logging/DiagnosticArchive_io.dart
+          new file mode 100644
+          index 0000000000000000000000000000000000000000..c52fc8762aa8cf1f3a4a716e4fd245be7b976427
+          --- /dev/null
+          +++ b/apps/flutter/app/lib/core/logging/DiagnosticArchive_io.dart
+          @@ -0,0 +1,32 @@
+          +// ignore_for_file: file_names
+          +
+          +import 'dart:io';
+          +
+          +import 'package:file_selector/file_selector.dart';
+          +import 'package:flutter/services.dart';
+          +
+          +import '../host/FileSaveService.dart';
+          +import 'ClientLogger_io.dart' as client;
+          +
+          +bool get supportsLocalArchive => Platform.isAndroid;
+          +
+          +Future<({String? path, bool partial})> saveLocalArchive() async {
+          +  final flushed = await client.flushForArchive();
+          +  final result = await const MethodChannel('operit/runtime')
+          +      .invokeMapMethod<String, Object?>('exportDiagnosticVolumes');
+          +  if (result == null) throw StateError('Missing diagnostic archive');
+          +  final file = File(result['path']! as String);
+          +  try {
+          +    final name = 'operit-diagnostics-${DateTime.now().millisecondsSinceEpoch}.zip';
+          +    final path = await FileSaveService.saveGeneratedFile(
+          +      generate: () async => XFile(file.path, name: name, mimeType: 'application/zip'),
+          +      name: name,
+          +      acceptedTypeGroups: const [
+          +        XTypeGroup(label: 'ZIP', extensions: ['zip'], mimeTypes: ['application/zip']),
+          +      ],
+          +    );
+          +    return (path: path, partial: !flushed || result['partial'] == true);
+          +  } finally {
+          +    if (await file.exists()) await file.delete();
+          +  }
+          +}
+          diff --git a/apps/flutter/app/lib/core/logging/DiagnosticArchive_stub.dart b/apps/flutter/app/lib/core/logging/DiagnosticArchive_stub.dart
+          new file mode 100644
+          index 0000000000000000000000000000000000000000..85435867a4bedbcf727047fc4fcc6677e0dee3a4
+          --- /dev/null
+          +++ b/apps/flutter/app/lib/core/logging/DiagnosticArchive_stub.dart
+          @@ -0,0 +1,6 @@
+          +// ignore_for_file: file_names
+          +
+          +bool get supportsLocalArchive => false;
+          +
+          +Future<({String? path, bool partial})> saveLocalArchive() =>
+          +    throw UnsupportedError('Local Android archives are unavailable');
+          diff --git a/apps/flutter/app/lib/core/logging/DiagnosticLogExporter.dart b/apps/flutter/app/lib/core/logging/DiagnosticLogExporter.dart
+          index b4a7454bad397d0213ac274f6d58019828844141..df4bbdfb05afa526d5d45cffef5267c41a9369eb 100644
+          --- a/apps/flutter/app/lib/core/logging/DiagnosticLogExporter.dart
+          +++ b/apps/flutter/app/lib/core/logging/DiagnosticLogExporter.dart
+          @@ -53 +53 @@ class DiagnosticLogExporter {
+          -        'Ordering: local HH:mm:ss.SSS; dates are not recorded. '
+          +        'Ordering: local HH:mm:ss.SSS; legacy lines may lack dates. '
+          @@ -127 +127 @@ final RegExp _timestamp = RegExp(
+          -  r'^(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s+[VDIWEA](?:[1-6])?/',
+          +  r'^(\d{2}):(\d{2}):(\d{2})\.(\d{3})(?: \d{4}-\d{2}-\d{2} [+-]\d{2}:\d{2})?\s+[VDIWEA](?:[1-6])?/',
+          diff --git a/apps/flutter/app/lib/l10n/app_en.arb b/apps/flutter/app/lib/l10n/app_en.arb
+          index e5982a87b8fcdbe6a1fca0ed451c3e1ee7208e3c..2feae2144bd243171c972909bc391b4107570f7d 100644
+          --- a/apps/flutter/app/lib/l10n/app_en.arb
+          +++ b/apps/flutter/app/lib/l10n/app_en.arb
+          @@ -2724,0 +2725,2 @@
+          +  "workspaceCopyAll": "Copy all",
+          +  "workspaceShareFile": "Share file",
+          diff --git a/apps/flutter/app/lib/l10n/app_fr.arb b/apps/flutter/app/lib/l10n/app_fr.arb
+          index 43e44841f67d3933ec8640b5c58be9e79a7ee138..ae47ee8e9722a4557c24cf745ad5318969fd6408 100644
+          --- a/apps/flutter/app/lib/l10n/app_fr.arb
+          +++ b/apps/flutter/app/lib/l10n/app_fr.arb
+          @@ -2725,0 +2726,2 @@
+          +  "workspaceCopyAll": "Tout copier",
+          +  "workspaceShareFile": "Partager le fichier",
+          diff --git a/apps/flutter/app/lib/l10n/app_zh.arb b/apps/flutter/app/lib/l10n/app_zh.arb
+          index 81f6a454d92e9344f2242610ae05d4e3b56084cc..1fcf196552b3b970bc1347e3b71731237a7bc792 100644
+          --- a/apps/flutter/app/lib/l10n/app_zh.arb
+          +++ b/apps/flutter/app/lib/l10n/app_zh.arb
+          @@ -2617,0 +2618,2 @@
+          +  "workspaceCopyAll": "复制全部",
+          +  "workspaceShareFile": "分享文件",
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations.dart b/apps/flutter/app/lib/l10n/generated/app_localizations.dart
+          index 2e758a187383c7783b06d6c88fd7c79caee29f4f..addd4b9dfa159ee21770bb23d8a55ce909b9fa4e 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations.dart
+          @@ -9290,0 +9291,12 @@ abstract class AppLocalizations {
+          +  /// No description provided for @workspaceCopyAll.
+          +  ///
+          +  /// In en, this message translates to:
+          +  /// **'Copy all'**
+          +  String get workspaceCopyAll;
+          +
+          +  /// No description provided for @workspaceShareFile.
+          +  ///
+          +  /// In en, this message translates to:
+          +  /// **'Share file'**
+          +  String get workspaceShareFile;
+          +
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart b/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart
+          index 77d618dae90a94ea8246953ff8576f062f194af5..94e415ecb8bdd9ccda7a132d99a686610710b67f 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations_en.dart
+          @@ -5255,0 +5256,6 @@ class AppLocalizationsEn extends AppLocalizations {
+          +  @override
+          +  String get workspaceCopyAll => 'Copy all';
+          +
+          +  @override
+          +  String get workspaceShareFile => 'Share file';
+          +
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart b/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart
+          index 26d9218af0b017c104a518a878a3ab6653ac76db..685295b025f3508361afd5ee69c255ee7e73a182 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations_fr.dart
+          @@ -5378,0 +5379,6 @@ class AppLocalizationsFr extends AppLocalizations {
+          +  @override
+          +  String get workspaceCopyAll => 'Tout copier';
+          +
+          +  @override
+          +  String get workspaceShareFile => 'Partager le fichier';
+          +
+          diff --git a/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart b/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart
+          index ede58c117ad6e6cd17943260b1b47dd3ed04a317..a508c04d8f1e29a77732bf267f5a8a34a73f11d0 100644
+          --- a/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart
+          +++ b/apps/flutter/app/lib/l10n/generated/app_localizations_zh.dart
+          @@ -5044,0 +5045,6 @@ class AppLocalizationsZh extends AppLocalizations {
+          +  @override
+          +  String get workspaceCopyAll => '复制全部';
+          +
+          +  @override
+          +  String get workspaceShareFile => '分享文件';
+          +
+          diff --git a/apps/flutter/app/lib/ui/features/settings/data/DataSettingsPanel.dart b/apps/flutter/app/lib/ui/features/settings/data/DataSettingsPanel.dart
+          index d6be219122f648d8356aadf174a294d87738cb9c..f16900d614a0dcc687b0c52616c8f78b63a5d079 100644
+          --- a/apps/flutter/app/lib/ui/features/settings/data/DataSettingsPanel.dart
+          +++ b/apps/flutter/app/lib/ui/features/settings/data/DataSettingsPanel.dart
+          @@ -14,0 +15,2 @@ import '../../../../core/logging/ClientLogger.dart';
+          +import '../../../../core/logging/DiagnosticArchive_stub.dart'
+          +    if (dart.library.io) '../../../../core/logging/DiagnosticArchive_io.dart';
+          @@ -445 +447 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
+          -  Future<void> _exportDiagnosticLogs() async {
+          +  Future<void> _exportDiagnosticLogs({bool archive = false}) async {
+          @@ -451,0 +454,11 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
+          +      if (archive) {
+          +        final saved = await saveLocalArchive();
+          +        final path = saved.path;
+          +        if (!mounted || path == null) return;
+          +        ScaffoldMessenger.of(context).showSnackBar(
+          +          SnackBar(content: Text(saved.partial
+          +              ? l10n.settingsDataLogsExportPartial(path)
+          +              : l10n.savedTo(path))),
+          +        );
+          +        return;
+          +      }
+          @@ -605,0 +619,9 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
+          +        if (supportsLocalArchive) ...[
+          +          FilledButton.icon(
+          +            onPressed: _busy ? null : () => _exportDiagnosticLogs(archive: true),
+          +            style: SettingsControlStyles.sectionFilledButton(),
+          +            icon: const Icon(Icons.archive_outlined, size: 18),
+          '''.encode('utf-8'))
+      - &part_2
+        name: Write Nova 2083 patch part 3 of 6
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('.git/nova-host-perf-2083.patch').open('ab') as out:
+              out.write(r'''+            label: const Text('导出本机全部日志（ZIP）'),
+          +          ),
+          +          const SizedBox(height: 8),
+          +        ],
+          @@ -607 +629 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
+          -          onPressed: _busy ? null : _exportDiagnosticLogs,
+          +          onPressed: _busy ? null : () => _exportDiagnosticLogs(),
+          diff --git a/apps/flutter/app/lib/ui/rescue/DataRescueApp.dart b/apps/flutter/app/lib/ui/rescue/DataRescueApp.dart
+          index c76c59fa394ac5675e6f5118fd65d9d0d6b03630..5375ba582bab1ca38ee82bf29a59bd4b2748f9c9 100644
+          --- a/apps/flutter/app/lib/ui/rescue/DataRescueApp.dart
+          +++ b/apps/flutter/app/lib/ui/rescue/DataRescueApp.dart
+          @@ -486 +486 @@ class _DataRescueScreenState extends State<_DataRescueScreen> {
+          -          title: const Text('Operit2 数据救援 / Data Rescue'),
+          +          title: const Text('数据救援 · app.operit.test'),
+          @@ -525,0 +526,2 @@ class _DataRescueScreenState extends State<_DataRescueScreen> {
+          +                    if (widget.canManageFiles)
+          +                      const Text('私有数据目录（含终端文件）。建议先复制备份，勿移动或删除原件。'),
+          diff --git a/apps/flutter/app/pubspec.yaml b/apps/flutter/app/pubspec.yaml
+          index e0f483075d85b62e2b6ed5585c0decc5f4f96f85..c58615750a4deabac4dea4abc32658856a94e80e 100644
+          --- a/apps/flutter/app/pubspec.yaml
+          +++ b/apps/flutter/app/pubspec.yaml
+          @@ -19 +19 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+          -version: 2.0.0+2080
+          +version: 2.0.0+2083
+          diff --git a/apps/flutter/app/test/diagnostic_log_exporter_test.dart b/apps/flutter/app/test/diagnostic_log_exporter_test.dart
+          index 8ea31ecc207d4de7874ed61da780e78915a0e4cf..bbb5380b76146a8bac1e158f8fb0f8a221be8d6f 100644
+          --- a/apps/flutter/app/test/diagnostic_log_exporter_test.dart
+          +++ b/apps/flutter/app/test/diagnostic_log_exporter_test.dart
+          @@ -85 +85,12 @@ void main() {
+          -    expect(result.text, contains('dates are not recorded'));
+          +    expect(result.text, contains('legacy lines may lack dates'));
+          +  });
+          +
+          +  test('recognizes Android dates together with legacy client lines', () async {
+          +    final result = await collect(
+          +      '09:00:00.002 2026-10-07 +08:00 I/Core: late\n',
+          +      '09:00:00.001 I/Client: early\n',
+          +    );
+          +    expect(_entries(result), <String>[
+          +      '[CLIENT] 09:00:00.001 I/Client: early',
+          +      '[CORE] 09:00:00.002 2026-10-07 +08:00 I/Core: late',
+          +    ]);
+          diff --git a/core/crates/foundation/host-contract/src/JsPollTrace.rs b/core/crates/foundation/host-contract/src/JsPollTrace.rs
+          new file mode 100644
+          index 0000000000000000000000000000000000000000..93be1d7f4d03d10a18d8ec07a9f70bc9ca3e8524
+          --- /dev/null
+          +++ b/core/crates/foundation/host-contract/src/JsPollTrace.rs
+          @@ -0,0 +1,169 @@
+          +//! Diagnostic build only. The scheduler scopes this trace to one actual owner poll.
+          +use std::cell::RefCell;
+          +use std::sync::{Arc, Mutex};
+          +use std::time::Instant;
+          +
+          +thread_local! {
+          +    static ACTIVE: RefCell<Option<JsPollTrace>> = const { RefCell::new(None) };
+          +}
+          +
+          +#[derive(Default)]
+          +struct Snapshot {
+          +    state: u64,
+          +    sequence: u64,
+          +    started: u64,
+          +    completed: u64,
+          +    callbacks: u64,
+          +    last_depth: usize,
+          +    longest: u128,
+          +    active_since: Option<Instant>,
+          +    stage: &'static str,
+          +    call: Option<String>,
+          +}
+          +
+          +/// One trace per state task. A suspended request can continue in another poll.
+          +#[derive(Clone, Default)]
+          +pub struct JsPollTrace(Arc<Mutex<Snapshot>>);
+          +
+          +impl JsPollTrace {
+          +    /// Installs this task only while executing its poll. Restores nested scopes on unwind.
+          +    pub fn poll<R>(&self, run: impl FnOnce() -> R) -> R {
+          +        struct Restore(Option<JsPollTrace>);
+          +        impl Drop for Restore {
+          +            fn drop(&mut self) {
+          +                ACTIVE.with(|slot| slot.replace(self.0.take()));
+          +            }
+          +        }
+          +        if let Ok(mut s) = self.0.lock() {
+          +            s.started = 0;
+          +            s.completed = 0;
+          +            s.longest = 0;
+          +            s.callbacks = 0;
+          +            if s.active_since.is_some() {
+          +                s.active_since = Some(Instant::now());
+          +            }
+          +        }
+          +        let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(self.clone()))));
+          +        run()
+          +    }
+          +
+          +    /// Reports the latest dequeue depth and execution time inside this poll only.
+          +    pub fn summary(&self) -> String {
+          +        let Ok(s) = self.0.lock() else {
+          +            return " trace=unavailable".into();
+          +        };
+          +        let active = s
+          +            .active_since
+          +            .map_or(0, |start| start.elapsed().as_millis());
+          +        format!(" jsDiag=2081 state={} seq={} started={} completed={} maxSliceMs={} activeMs={} lastDepth={} callbacks={} node={} startCall={}",
+          +            s.state, s.sequence, s.started, s.completed, s.longest.max(active), active,
+          +            s.last_depth, s.callbacks, s.stage, s.call.as_deref().unwrap_or("-"))
+          +    }
+          +
+          +    fn update(f: impl FnOnce(&mut Snapshot)) {
+          +        ACTIVE.with(|slot| {
+          +            if let Some(trace) = slot.borrow().as_ref() {
+          +                if let Ok(mut s) = trace.0.lock() {
+          +                    f(&mut s);
+          +                }
+          +            }
+          +        });
+          +    }
+          +
+          +    /// Identifies a state before its factory executes.
+          +    pub fn opening(state: u64) {
+          +        Self::update(|s| {
+          +            s.state = state;
+          +            s.stage = "factory";
+          +        });
+          +    }
+          +
+          +    /// Samples queue depth after removal, with no extra shadow queue or admission counter.
+          +    pub fn begin(depth: usize, kind: &'static str) {
+          +        Self::update(|s| {
+          +            s.sequence += 1;
+          +            s.started += 1;
+          +            s.last_depth = depth;
+          +            s.stage = kind;
+          +            s.active_since = Some(Instant::now());
+          +            s.call = None;
+          +        });
+          +    }
+          +
+          +    /// Retains only the host-generated call ID of a start request, never callback arguments.
+          +    pub fn start_call(id: &str) {
+          +        Self::update(|s| {
+          +            s.call = Some(id.to_owned());
+          +            s.stage = "start";
+          +        });
+          +    }
+          +
+          +    /// Marks the next operation before entering potentially synchronous JavaScript.
+          +    pub fn node(stage: &'static str) {
+          +        Self::update(|s| {
+          +            s.stage = stage;
+          +            if stage == "callback" {
+          +                s.callbacks += 1;
+          +            }
+          +        });
+          +    }
+          +
+          +    /// Finishes the active request without charging time spent suspended between polls.
+          +    pub fn finish() {
+          +        Self::update(|s| {
+          +            if let Some(start) = s.active_since.take() {
+          +                s.longest = s.longest.max(start.elapsed().as_millis());
+          +                s.completed += 1;
+          +            }
+          +        });
+          +    }
+          +}
+          +
+          +#[cfg(test)]
+          +mod tests {
+          +    use super::*;
+          +
+          +    #[test]
+          +    fn reports_a_burst_and_a_suspended_request_separately() {
+          +        let trace = JsPollTrace::default();
+          +        trace.poll(|| {
+          +            JsPollTrace::opening(42);
+          +            for depth in (0..4).rev() {
+          +                JsPollTrace::begin(depth, "enqueue");
+          +                JsPollTrace::finish();
+          +            }
+          +            JsPollTrace::begin(7, "enqueue");
+          +            JsPollTrace::start_call("operit_call_test");
+          +            JsPollTrace::node("callback");
+          +            assert!(trace
+          +                .summary()
+          +                .contains("state=42 seq=5 started=5 completed=4"));
+          +            let sample =
+          +                std::thread::scope(|scope| scope.spawn(|| trace.summary()).join().unwrap());
+          +            assert!(
+          +                sample.contains("lastDepth=7 callbacks=1 node=callback startCall=operit_call_test")
+          +            );
+          +        });
+          +        JsPollTrace::node("outside");
+          +        trace.poll(|| {
+          +            assert!(trace.summary().contains("callbacks=0 node=callback"));
+          +            JsPollTrace::finish();
+          +            assert!(trace.summary().contains("seq=5 started=0 completed=1"));
+          +        });
+          +    }
+          +
+          +    #[test]
+          +    fn nested_owners_restore_the_outer_trace() {
+          +        let outer = JsPollTrace::default();
+          +        let inner = JsPollTrace::default();
+          +        outer.poll(|| {
+          +            JsPollTrace::opening(11);
+          +            inner.poll(|| JsPollTrace::opening(12));
+          +            JsPollTrace::node("invoke");
+          +        });
+          +        assert!(outer.summary().contains("state=11"));
+          +        assert!(outer.summary().contains("node=invoke"));
+          +        assert!(inner.summary().contains("state=12"));
+          +        assert!(inner.summary().contains("node=factory"));
+          +    }
+          +}
+          diff --git a/core/crates/foundation/host-contract/src/lib.rs b/core/crates/foundation/host-contract/src/lib.rs
+          index d2ce2c4c01fa683b294c098d03770dfb1943ac22..b9148942f3c83427d424f6c52b35cc34418856f4 100644
+          --- a/core/crates/foundation/host-contract/src/lib.rs
+          +++ b/core/crates/foundation/host-contract/src/lib.rs
+          @@ -3,0 +4 @@ pub mod AtomicCounter;
+          +pub mod JsPollTrace;
+          diff --git a/core/crates/foundation/util/src/AppLogger.rs b/core/crates/foundation/util/src/AppLogger.rs
+          index 2d8c39bc2e47eb1e9cb97872339067aa6ac0e840..19c93eb5156b1e005b8f95528562c0338fdd101d 100644
+          --- a/core/crates/foundation/util/src/AppLogger.rs
+          +++ b/core/crates/foundation/util/src/AppLogger.rs
+          @@ -41 +41 @@ const TOOLPKG_LOG_TAG: &str = "ToolPkg";
+          -/// Size cap for one log file; crossing it evicts the oldest records.
+          +/// Rotate whole volumes, including oversized files left by an interrupted run.
+          @@ -43,2 +42,0 @@ const LOG_FILE_MAX_BYTES: i64 = 32 * 1024 * 1024;
+          -/// Newest bytes kept after one log file eviction pass.
+          -const LOG_FILE_KEEP_BYTES: i64 = 16 * 1024 * 1024;
+          @@ -722,47 +720 @@ fn push_entry_capped(entries: &mut Vec<LogEntry>, entry: LogEntry) {
+          -/// Drops the oldest records of one log file once it exceeds the size cap.
+          -/// Returns preparation failures without re-entering the logger.
+          -fn evict_log_file_oldest(
+          -    file_system_host: &Arc<VisualFileSystem>,
+          -    path: &str,
+          -) -> Result<(), String> {
+          -    let metadata = file_system_host
+          -        .fileExists(path)
+          -        .map_err(|error| error.to_string())?;
+          -    if !metadata.exists || metadata.isDirectory || metadata.size <= LOG_FILE_MAX_BYTES {
+          -        return Ok(());
+          -    }
+          -    let content = file_system_host
+          -        .readFile(path)
+          -        .map_err(|error| error.to_string())?;
+          -    let Some(kept) = newest_log_records(&content, LOG_FILE_KEEP_BYTES as usize) else {
+          -        return Err(format!(
+          -            "Oversized log contains no complete records to retain: '{path}'"
+          -        ));
+          -    };
+          -    let mut trimmed = format!(
+          -        "{} I/AppLogger: log file exceeded the size limit; oldest records evicted\n",
+          -        format_timestamp_ms(operit_host_api::TimeUtils::currentTimeMillisU128())
+          -    );
+          -    trimmed.push_str(&kept);
+          -    file_system_host
+          -        .writeFile(path, &trimmed, false)
+          -        .map_err(|error| error.to_string())
+          -}
+          -
+          -/// Returns the newest records of one log text, keeping at most `keep_bytes`
+          -/// bytes and starting at a record boundary; `None` when nothing can be kept.
+          -fn newest_log_records(content: &str, keep_bytes: usize) -> Option<String> {
+          -    if content.len() <= keep_bytes {
+          -        return Some(content.to_string());
+          -    }
+          -    let mut cut = content.len() - keep_bytes;
+          -    while cut < content.len() && !content.is_char_boundary(cut) {
+          -        cut += 1;
+          -    }
+          -    match content[cut..].find('\n') {
+          -        Some(offset) => Some(content[cut + offset + 1..].to_string()),
+          -        None => None,
+          -    }
+          -}
+          -
+          -/// Creates an empty log file through the host when the path is absent.
+          +/// Preserve the previous run as a complete generation, even without a final newline.
+          @@ -793,3 +745,8 @@ fn ensure_log_file(file_system_host: &Arc<VisualFileSystem>, path: &str) -> Resu
+          -    } else if !metadata.isDirectory {
+          -        // Trims oversized logs left behind by previous runs at bind time.
+          -        evict_log_file_oldest(file_system_host, path)?;
+          +    } else if metadata.size > LOG_FILE_MAX_BYTES {
+          +        rotate_log_file(file_system_host, path)
+          +            .map_err(|()| format!("Cannot rotate oversized log file: {path}"))?;
+          +    }
+          +    #[cfg(target_os = "android")]
+          +    if path.starts_with("/virtual/android/sdcard/") {
+          +        // An existing public file can be readable but not writable after revocation.
+          +        file_system_host.openAppendFile(path)?;
+          @@ -903 +860,5 @@ fn format_timestamp_ms(timestamp_ms: u128) -> String {
+          -        .format("%H:%M:%S%.3f")
+          +        .format(if cfg!(target_os = "android") {
+          +            "%H:%M:%S%.3f %Y-%m-%d %:z"
+          +        } else {
+          +            "%H:%M:%S%.3f"
+          +        })
+          diff --git a/core/crates/foundation/util/src/AppLoggerTests.rs b/core/crates/foundation/util/src/AppLoggerTests.rs
+          index 65d5386bf507a96ba48dd84d3fab427981381491..1a118bbf9599bee7908c9038a1f55a339d319a42 100644
+          --- a/core/crates/foundation/util/src/AppLoggerTests.rs
+          +++ b/core/crates/foundation/util/src/AppLoggerTests.rs
+          @@ -619,9 +619 @@ fn future_file_write_batches_flush_before_pending() {
+          -/// Builds one oversized log body with line-length-tagged records.
+          -fn oversize_log_body(records: usize, line_bytes: usize) -> String {
+          -    let filler = "x".repeat(line_bytes);
+          -    (0..records)
+          -        .map(|index| format!("record {index} {filler}\n"))
+          -        .collect()
+          -}
+          -
+          -/// Evicts the oldest records of an oversized log file and keeps the newest.
+          +/// An unfinished last record must survive startup byte-for-byte.
+          @@ -629 +621 @@ fn oversize_log_body(records: usize, line_bytes: usize) -> String {
+          -fn oversize_log_file_evicts_oldest_records() {
+          +fn binding_rotates_oversized_legacy_log_file() {
+          @@ -634,43 +626,2 @@ fn oversize_log_file_evicts_oldest_records() {
+          -    let body = oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512);
+          -    files.writeFile(path, &body, true).unwrap();
+          -    assert!(host.storage.lock().unwrap().files[path].len() as i64 > LOG_FILE_MAX_BYTES);
+          -
+          -    evict_log_file_oldest(&files, path).unwrap();
+          -    let trimmed = host.storage.lock().unwrap().files[path].clone();
+          -    assert!(trimmed.contains("oldest records evicted"));
+          -    assert!(
+          -        trimmed.contains("record 639 "),
+          -        "newest records must survive"
+          -    );
+          -    assert!(
+          -        !trimmed.contains("record 0 "),
+          -        "oldest records must be evicted"
+          -    );
+          -    assert!(
+          -        trimmed.len() > LOG_FILE_KEEP_BYTES as usize / 2,
+          -        "roughly half the cap is kept"
+          -    );
+          -    assert!(trimmed.lines().next().unwrap().contains("AppLogger"));
+          -
+          -    let second_pass = trimmed.clone();
+          -    evict_log_file_oldest(&files, path).unwrap();
+          -    assert_eq!(
+          -        host.storage.lock().unwrap().files[path],
+          '''.encode('utf-8'))
+      - &part_3
+        name: Write Nova 2083 patch part 4 of 6
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('.git/nova-host-perf-2083.patch').open('ab') as out:
+              out.write(r'''-        second_pass,
+          -        "must be a no-op under the cap"
+          -    );
+          -}
+          -
+          -/// Trims a legacy oversized log file when the logger binds its path.
+          -#[test]
+          -fn binding_trims_oversized_legacy_log_file() {
+          -    let host = Arc::new(TestFileSystemHost::default());
+          -    let path = "/operitapp/data/logs/operit.log";
+          -    {
+          -        let mut storage = host.storage.lock().unwrap();
+          -        storage.directories.insert("/operitapp/data/logs".into());
+          -        storage
+          -            .files
+          -            .insert(path.into(), oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512));
+          -    }
+          -    let files = test_filesystem(host.clone());
+          +    let original = "x".repeat(LOG_FILE_MAX_BYTES as usize + 1);
+          +    files.writeFile(path, &original, true).unwrap();
+          @@ -678,21 +629,5 @@ fn binding_trims_oversized_legacy_log_file() {
+          -    let trimmed = host.storage.lock().unwrap().files[path].clone();
+          -    assert!(trimmed.len() as i64 <= LOG_FILE_MAX_BYTES);
+          -    assert!(trimmed.contains("oldest records evicted"));
+          -}
+          -
+          -/// Keeps whole records only, including across multi-byte character cuts.
+          -#[test]
+          -fn newest_log_records_keeps_whole_lines_only() {
+          -    let content = "first\nsecond\nthird\n";
+          -    assert_eq!(newest_log_records(content, 50).as_deref(), Some(content));
+          -    assert_eq!(
+          -        newest_log_records(content, 8).as_deref(),
+          -        Some("third\n"),
+          -        "a cut inside a record drops that partial record"
+          -    );
+          -    assert_eq!(
+          -        newest_log_records("é\n中文记录\nlast\n", 6).as_deref(),
+          -        Some("last\n"),
+          -        "the cut advances past a split multi-byte character"
+          -    );
+          -    assert_eq!(newest_log_records("one-single-record", 4), None);
+          +    ensure_log_file(&files, path).unwrap();
+          +    let storage = host.storage.lock().unwrap();
+          +    assert!(storage.files[path].is_empty());
+          +    assert_eq!(storage.files[&format!("{path}.1")], original);
+          +    assert!(!storage.files.contains_key(&format!("{path}.2")));
+          @@ -1032 +967 @@ fn repeated_rotation_shifts_generations_and_drops_only_the_oldest() {
+          -/// Surfaces errors while preparing an oversized legacy log for diagnostic export.
+          +/// Failed recreation must leave the old volume recoverable.
+          @@ -1034 +969 @@ fn repeated_rotation_shifts_generations_and_drops_only_the_oldest() {
+          -fn binding_reports_legacy_log_trim_write_failures() {
+          +fn binding_reports_failed_recreation_after_rotation() {
+          @@ -1040,10 +975,5 @@ fn binding_reports_legacy_log_trim_write_failures() {
+          -    host.storage
+          -        .lock()
+          -        .unwrap()
+          -        .files
+          -        .insert(LOG.into(), oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512));
+          -    let files = test_filesystem(host);
+          -    assert_eq!(
+          -        ensure_log_file(&files, LOG).unwrap_err(),
+          -        "Permission denied writing file"
+          -    );
+          +    let original = "x".repeat(LOG_FILE_MAX_BYTES as usize + 1);
+          +    host.storage.lock().unwrap().files.insert(LOG.into(), original.clone());
+          +    let files = test_filesystem(host.clone());
+          +    assert!(ensure_log_file(&files, LOG).unwrap_err().contains(LOG));
+          +    assert_eq!(host.storage.lock().unwrap().files[&format!("{LOG}.1")], original);
+          diff --git a/core/crates/node/runtime/src/SpacePersistenceSyncService.rs b/core/crates/node/runtime/src/SpacePersistenceSyncService.rs
+          index 132cc42320201e600e7d535a097fedae5abe6f53..a32c2f7533deb7b713886a021c12f0120e9440d9 100644
+          --- a/core/crates/node/runtime/src/SpacePersistenceSyncService.rs
+          +++ b/core/crates/node/runtime/src/SpacePersistenceSyncService.rs
+          @@ -22,0 +23 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
+          +use std::time::Instant;
+          @@ -412,0 +414 @@ impl SpacePersistenceSyncService {
+          +            let stageStartedAt = Instant::now();
+          @@ -415 +417,3 @@ impl SpacePersistenceSyncService {
+          -            if let Err(error) = service.retireRemovedDevice().await {
+          +            let retirementResult = service.retireRemovedDevice().await;
+          +            recordSlowSyncStage("retire_removed_device", stageStartedAt);
+          +            if let Err(error) = retirementResult {
+          @@ -424 +428,4 @@ impl SpacePersistenceSyncService {
+          -            if let Err(error) = crate::fault_isolation::run("scan workspace files", || self.workspaceFiles().scan().map(|_| ())) {
+          +            let stageStartedAt = Instant::now();
+          +            let scanResult = crate::fault_isolation::run("scan workspace files", || self.workspaceFiles().scan().map(|_| ()));
+          +            recordSlowSyncStage("workspace_scan", stageStartedAt);
+          +            if let Err(error) = scanResult {
+          @@ -427,0 +435 @@ impl SpacePersistenceSyncService {
+          +        let setupStart = Instant::now();
+          @@ -434,0 +443,2 @@ impl SpacePersistenceSyncService {
+          +        recordSlowSyncStage("peer_setup", setupStart);
+          +        let departuresStart = Instant::now();
+          @@ -437 +447,5 @@ impl SpacePersistenceSyncService {
+          -        let localStateSummary = self.localStateSummary().await?;
+          +        recordSlowSyncStage("space_departures", departuresStart);
+          +        let localSummaryStartedAt = Instant::now();
+          +        let summaryResult = self.localStateSummary().await;
+          +        recordSlowSyncStage("local_state_summary", localSummaryStartedAt);
+          +        let localStateSummary = summaryResult?;
+          @@ -441,0 +456,2 @@ impl SpacePersistenceSyncService {
+          +        let pairedProjectionStartedAt = Instant::now();
+          +        let mut pairedProjectionCount = 0u64;
+          @@ -443,0 +460 @@ impl SpacePersistenceSyncService {
+          +            pairedProjectionCount += 1;
+          @@ -472,0 +490 @@ impl SpacePersistenceSyncService {
+          +        recordSlowSyncStageWithCount("paired_projections", pairedProjectionStartedAt, pairedProjectionCount);
+          @@ -474,0 +493,2 @@ impl SpacePersistenceSyncService {
+          +        let reachablePeerSyncStartedAt = Instant::now();
+          +        let mut reachablePeerSyncCount = 0u64;
+          @@ -493 +513,3 @@ impl SpacePersistenceSyncService {
+          -            if let Err(error) = self
+          +            reachablePeerSyncCount += 1;
+          +            let peerSyncStartedAt = Instant::now();
+          +            let peerSyncResult = self
+          @@ -495,2 +517,3 @@ impl SpacePersistenceSyncService {
+          -                .await
+          -            {
+          +                .await;
+          +            recordSlowSyncStageWithTarget("reachable_peer_sync", peerSyncStartedAt, &targetNodeId);
+          +            if let Err(error) = peerSyncResult {
+          @@ -503,0 +527 @@ impl SpacePersistenceSyncService {
+          +        recordSlowSyncStageWithCount("reachable_peers_total", reachablePeerSyncStartedAt, reachablePeerSyncCount);
+          @@ -1527,0 +1552,23 @@ fn pendingOperationIds(report: &Value) -> BTreeSet<String> {
+          +/// Reports slow sync phases without changing their scheduling or control flow.
+          +fn recordSlowSyncStage(stage: &str, startedAt: Instant) {
+          +    recordSlowSyncStageWithTarget(stage, startedAt, "-");
+          +}
+          +
+          +fn recordSlowSyncStageWithTarget(stage: &str, startedAt: Instant, target: &str) {
+          +    let elapsedMs = startedAt.elapsed().as_millis();
+          +    if elapsedMs >= 250 {
+          +        operit_util::AppLogger::AppLogger::trace("CoreSyncTrace", &format!(
+          +            "sync_stage.slow stage={stage} target={target} elapsedMs={elapsedMs}"
+          +        ));
+          +    }
+          +}
+          +
+          +fn recordSlowSyncStageWithCount(stage: &str, startedAt: Instant, count: u64) {
+          +    let elapsedMs = startedAt.elapsed().as_millis();
+          +    if elapsedMs >= 250 {
+          +        operit_util::AppLogger::AppLogger::trace("CoreSyncTrace", &format!(
+          +            "sync_stage.slow stage={stage} count={count} elapsedMs={elapsedMs}"
+          +        ));
+          +    }
+          +}
+          +
+          diff --git a/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs b/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          index 7a3d913bb4a6a21d507cd3f479c66281958ebbda..5a56bd9c8dbaf5eba986b9ad78cd6c67fcb1b2b4 100644
+          --- a/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          +++ b/core/crates/plugin/javascript-bridge/src/javascript/JsEngine.rs
+          @@ -7 +7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
+          -use std::time::Duration;
+          +use std::time::{Duration, Instant};
+          @@ -18,0 +19 @@ use crate::javascript::JsComposeCompiler::{normalizeModulePath, prepareComposeSo
+          +use operit_host_api::JsPollTrace::JsPollTrace;
+          @@ -62 +63 @@ thread_local! {
+          -    static CURRENT_CALL_RESULTS: RefCell<BTreeMap<String, JsExecutionResult<Value>>> = RefCell::new(BTreeMap::new());
+          +    static CURRENT_CALL_RESULTS: RefCell<BTreeMap<String, (JsExecutionResult<Value>, Instant)>> = RefCell::new(BTreeMap::new());
+          @@ -302,3 +303,50 @@ impl Drop for JsPendingScriptExecution {
+          -/// Owns the result sink independently from the lifetime of detached script work.
+          -type JsScriptCompletion =
+          -    Arc<Mutex<Option<tokio::sync::oneshot::Sender<JsExecutionResult<Option<Value>>>>>>;
+          +/// One monotonic origin per request. Diagnostics never retain a channel or a JS value.
+          +struct JsDeliveryTiming {
+          +    submitted: Instant,
+          +    dequeued: OnceLock<Instant>,
+          +    invoked: OnceLock<Instant>,
+          +    stored: OnceLock<Instant>,
+          +    terminal: OnceLock<Instant>,
+          +    sending: OnceLock<Instant>,
+          +    sent: OnceLock<Instant>,
+          +    received: OnceLock<Instant>,
+          +}
+          +
+          +impl JsDeliveryTiming {
+          +    fn new() -> Self {
+          +        Self {
+          +            submitted: Instant::now(),
+          +            dequeued: OnceLock::new(),
+          +            invoked: OnceLock::new(),
+          +            stored: OnceLock::new(),
+          +            terminal: OnceLock::new(),
+          +            sending: OnceLock::new(),
+          +            sent: OnceLock::new(),
+          +            received: OnceLock::new(),
+          +        }
+          +    }
+          +
+          +    /// Offsets from submission in ms. A receiver may run before send() returns.
+          +    fn summary(&self, finished: Instant) -> String {
+          +        let elapsed = finished.saturating_duration_since(self.submitted).as_millis();
+          +        if elapsed < 100 {
+          +            return String::new();
+          +        }
+          +        let offset = |slot: &OnceLock<Instant>| -> i128 {
+          +            slot.get().map_or(-1, |t| t.saturating_duration_since(self.submitted).as_millis() as i128)
+          +        };
+          +        format!(
+          +            " dequeueAtMs={} invokeReturnAtMs={} nativeAtMs={} terminalAtMs={} sendAtMs={} sentAtMs={} recvAtMs={} finishAtMs={elapsed}",
+          +            offset(&self.dequeued), offset(&self.invoked), offset(&self.stored),
+          +            offset(&self.terminal), offset(&self.sending), offset(&self.sent), offset(&self.received),
+          +        )
+          +    }
+          +}
+          +
+          +/// The caller holds only the timing data after enqueue, never the result sender.
+          +struct JsScriptSink {
+          +    sender: Mutex<Option<tokio::sync::oneshot::Sender<JsExecutionResult<Option<Value>>>>>,
+          +    timing: Arc<JsDeliveryTiming>,
+          +}
+          +
+          +type JsScriptCompletion = Arc<JsScriptSink>;
+          @@ -311,0 +360 @@ fn completeScriptExecution(
+          +        .sender
+          @@ -315,0 +365 @@ fn completeScriptExecution(
+          +        let _ = completion.timing.sending.set(Instant::now());
+          @@ -316,0 +367 @@ fn completeScriptExecution(
+          +        let _ = completion.timing.sent.set(Instant::now());
+          @@ -585 +636,5 @@ impl JsEngineWorker {
+          -            let completion = Arc::new(Mutex::new(Some(sender)));
+          +            let delivery = Arc::new(JsDeliveryTiming::new());
+          +            let completion = Arc::new(JsScriptSink {
+          +                sender: Mutex::new(Some(sender)),
+          +                timing: delivery.clone(),
+          +            });
+          @@ -612,0 +668,2 @@ impl JsEngineWorker {
+          +            let stateId = worker.stateHandle.id;
+          +            let startId = callId.clone();
+          @@ -616,0 +674,6 @@ impl JsEngineWorker {
+          +                    let _ = completionForStart.timing.dequeued.set(Instant::now());
+          +                    JsPollTrace::start_call(&startId);
+          +                    AppLogger::trace("JsNode", &format!(
+          +                        "build=2081 node=dequeue state={stateId} thread={:?} callId={startId}",
+          +                        std::thread::current().id(),
+          +                    ));
+          @@ -632,0 +696,4 @@ impl JsEngineWorker {
+          +            AppLogger::trace("JsNode", &format!(
+          +                "build=2081 node=queued state={stateId} callId={callId} timeoutMs={}",
+          +                deadline.map_or(0, |(_, millis)| millis),
+          +            ));
+          @@ -636 +703,3 @@ impl JsEngineWorker {
+          -                receiver.await.map_err(|_| {
+          +                let message = receiver.await;
+          +                let _ = delivery.received.set(Instant::now());
+          +                message.map_err(|_| {
+          @@ -653,0 +723 @@ impl JsEngineWorker {
+          +            let finished = Instant::now();
+          @@ -659 +729,2 @@ impl JsEngineWorker {
+          -                "kind=js_finish callId={callId} outcome={outcome}",
+          +                "kind=js_finish callId={callId} outcome={outcome} state={stateId} delivery=r3{}",
+          +                delivery.summary(finished),
+          @@ -1316,0 +1388 @@ impl JsEngineState {
+          +                JsPollTrace::node("initialize");
+          @@ -1325,0 +1398 @@ impl JsEngineState {
+          +                JsPollTrace::node("cancel");
+          @@ -1422,0 +1496 @@ impl JsEngineState {
+          +            JsPollTrace::node("register_source");
+          @@ -1427,0 +1502,4 @@ impl JsEngineState {
+          +            JsPollTrace::node("invoke");
+          +            AppLogger::trace("JsNode", &format!(
+          +                "build=2081 node=invoke thread={:?} callId={callId}", std::thread::current().id(),
+          +            ));
+          @@ -1438,0 +1517,2 @@ impl JsEngineState {
+          +            let _ = completion.timing.invoked.set(Instant::now());
+          +            JsPollTrace::node("invoke_return");
+          @@ -1770,0 +1851 @@ impl JsEngineState {
+          +        JsPollTrace::node("advance");
+          @@ -1771,0 +1853 @@ impl JsEngineState {
+          +        JsPollTrace::node("sessions");
+          @@ -1801,0 +1884,7 @@ impl JsEngineState {
+          +                let trace = &pending.completion.timing;
+          +                let _ = trace.terminal.set(Instant::now());
+          +                CURRENT_CALL_RESULTS.with(|results| {
+          +                    if let Some((_, stored)) = results.borrow().get(&callId) {
+          +                        let _ = trace.stored.set(*stored);
+          +                    }
+          +                });
+          @@ -1820,0 +1910 @@ impl JsEngineState {
+          +                JsPollTrace::node("publish");
+          @@ -1831,0 +1922 @@ impl JsEngineState {
+          +        JsPollTrace::node("list_detached");
+          @@ -1840,0 +1932 @@ impl JsEngineState {
+          +                    JsPollTrace::node("callback");
+          @@ -1850,0 +1943 @@ impl JsEngineState {
+          +            JsPollTrace::node("prepare_detached");
+          @@ -1864,0 +1958 @@ impl JsEngineState {
+          +                    JsPollTrace::node("callback");
+          @@ -1873,0 +1968 @@ impl JsEngineState {
+          +        JsPollTrace::node("active_detached");
+          @@ -1885,0 +1981 @@ impl JsEngineState {
+          +        JsPollTrace::node("finalize_detached");
+          @@ -1911,0 +2008 @@ impl JsEngineState {
+          +        JsPollTrace::node("jobs");
+          @@ -3166 +3263 @@ fn executeHostOperation(name: &str, arguments: Vec<impl Into<operit_host_api::Ho
+          '''.encode('utf-8'))
+      - &part_4
+        name: Write Nova 2083 patch part 5 of 6
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('.git/nova-host-perf-2083.patch').open('ab') as out:
+              out.write(r'''-                results.borrow_mut().insert(callId, Ok(value));
+          +                results.borrow_mut().insert(callId, (Ok(value), Instant::now()));
+          @@ -3614 +3711 @@ fn storeExecutionResult(callId: String, result: String) -> HostResult<()> {
+          -        results.borrow_mut().insert(callId, Ok(Value::String(result)));
+          +        results.borrow_mut().insert(callId, (Ok(Value::String(result)), Instant::now()));
+          @@ -3637 +3734 @@ fn storeExecutionError(callId: String, error: Value) -> HostResult<()> {
+          -        results.borrow_mut().insert(callId, Err(failure));
+          +        results.borrow_mut().insert(callId, (Err(failure), Instant::now()));
+          @@ -3829 +3926,3 @@ fn readNativeExecutionSession(callId: &str) -> Option<JsExecutionResult<Value>>
+          -    CURRENT_CALL_RESULTS.with(|results| results.borrow().get(callId).cloned())
+          +    CURRENT_CALL_RESULTS.with(|results| {
+          +        results.borrow().get(callId).map(|(result, _)| result.clone())
+          +    })
+          diff --git a/core/crates/runtime/application/src/core/application/OperitApplication.rs b/core/crates/runtime/application/src/core/application/OperitApplication.rs
+          index 99aaefe3aef2e01b967f57f6a76288971ee7095c..c43be32e139c089bdb05086129f9e4cf8c43b9bb 100644
+          --- a/core/crates/runtime/application/src/core/application/OperitApplication.rs
+          +++ b/core/crates/runtime/application/src/core/application/OperitApplication.rs
+          @@ -141,5 +141,18 @@ impl OperitApplication {
+          -            if !AppLogger::install_log_files_if_absent(
+          -                filesystem,
+          -                "/operitapp/data/logs/operit.log".into(),
+          -                "/operitapp/data/logs/toolpkg.log".into(),
+          -            ).expect("Runtime VFS log files must be writable") {
+          +            let bind = |directory: &str| {
+          +                AppLogger::install_log_files_if_absent(
+          +                    filesystem.clone(),
+          +                    format!("{directory}/operit.log"),
+          +                    format!("{directory}/toolpkg.log"),
+          +                )
+          +            };
+          +            const PRIVATE: &str = "/operitapp/data/logs";
+          +            #[cfg(target_os = "android")]
+          +            let installed = bind("/virtual/android/sdcard/Download/OperitNova/Logs").or_else(|error| {
+          +                let installed = bind(PRIVATE)?;
+          +                AppLogger::w("OperitApplication", &format!("Public logs unavailable; using {PRIVATE}: {error}"));
+          +                Ok::<bool, String>(installed)
+          +            });
+          +            #[cfg(not(target_os = "android"))]
+          +            let installed = bind(PRIVATE);
+          +            let installed_here = installed.expect("Runtime VFS log files must be writable");
+          +            if !installed_here {
+          @@ -150,0 +164,8 @@ impl OperitApplication {
+          +            #[cfg(target_os = "android")]
+          +            if installed_here {
+          +                let now = operit_host_api::TimeUtils::currentTimeMillisU128();
+          +                AppLogger::i("OperitApplication", &format!(
+          +                    "build=2083 session={now}-{} log={}", std::process::id(),
+          +                    AppLogger::get_log_file_path().unwrap_or_default(),
+          +                ));
+          +            }
+          diff --git a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgHookBridgeSupport.rs b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgHookBridgeSupport.rs
+          index 59f3ce07ef2fa6dc3d9c315e3941e93725ba91b6..e5a7c7e4d0a0a0cc88f1713cfe7c07ab9b697930 100644
+          --- a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgHookBridgeSupport.rs
+          +++ b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgHookBridgeSupport.rs
+          @@ -3,0 +4,2 @@ use operit_tools::tools::AIToolHandler::AIToolHandler;
+          +use std::sync::atomic::{AtomicU64, Ordering};
+          +use std::time::Instant;
+          @@ -40,0 +43,12 @@ impl ToolPkgBridgeRuntime {
+          +/// Carries enqueue time and event identity through the existing single-consumer queue.
+          +struct QueuedNotification {
+          +    task_name: String,
+          +    enqueued_at: Instant,
+          +    task: Box<dyn FnOnce() -> operit_plugin_sdk::javascript::JsExecutionFuture<()> + Send>,
+          +}
+          +
+          +struct NotificationQueue {
+          +    sender: tokio::sync::mpsc::UnboundedSender<QueuedNotification>,
+          +    pending: std::sync::Arc<AtomicU64>,
+          +}
+          +
+          @@ -43 +57 @@ pub fn scheduleToolPkgNotification(
+          -    task_name: &'static str,
+          +    task_name: impl Into<String>,
+          @@ -46,5 +60,2 @@ pub fn scheduleToolPkgNotification(
+          -    type Notification =
+          -        Box<dyn FnOnce() -> operit_plugin_sdk::javascript::JsExecutionFuture<()> + Send>;
+          -    static QUEUE: std::sync::OnceLock<
+          -        Result<tokio::sync::mpsc::UnboundedSender<Notification>, String>,
+          -    > = std::sync::OnceLock::new();
+          +    let task_name = task_name.into();
+          +    static QUEUE: std::sync::OnceLock<Result<NotificationQueue, String>> = std::sync::OnceLock::new();
+          @@ -52 +63,3 @@ pub fn scheduleToolPkgNotification(
+          -        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<Notification>();
+          +        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<QueuedNotification>();
+          +        let pending = std::sync::Arc::new(AtomicU64::new(0));
+          +        let consumer_pending = pending.clone();
+          @@ -59 +72,25 @@ pub fn scheduleToolPkgNotification(
+          -                            notification().await;
+          +                            consumer_pending.fetch_sub(1, Ordering::Relaxed);
+          +                            let queue_wait_ms = notification.enqueued_at.elapsed().as_millis();
+          +                            if queue_wait_ms >= 250 {
+          +                                operit_util::AppLogger::AppLogger::trace(
+          +                                    "ToolPkgHookTrace",
+          +                                    &format!(
+          +                                        "notification.queue_wait task={} waitMs={} backlog={}",
+          +                                        notification.task_name,
+          +                                        queue_wait_ms,
+          +                                        receiver.len(),
+          +                                    ),
+          +                                );
+          +                            }
+          +                            let started = Instant::now();
+          +                            (notification.task)().await;
+          +                            let work_ms = started.elapsed().as_millis();
+          +                            if work_ms >= 100 {
+          +                                operit_util::AppLogger::AppLogger::trace(
+          +                                    "ToolPkgHookTrace",
+          +                                    &format!(
+          +                                        "notification.elapsed task={} waitMs={} workMs={} backlog={}",
+          +                                        notification.task_name, queue_wait_ms, work_ms, receiver.len(),
+          +                                    ),
+          +                                );
+          +                            }
+          @@ -65 +102 @@ pub fn scheduleToolPkgNotification(
+          -        Ok(sender)
+          +        Ok(NotificationQueue { sender, pending })
+          @@ -68,3 +105,19 @@ pub fn scheduleToolPkgNotification(
+          -        Ok(sender) => sender
+          -            .send(Box::new(task))
+          -            .map_err(|error| error.to_string()),
+          +        Ok(queue) => {
+          +            let notification = QueuedNotification {
+          +                task_name: task_name.clone(),
+          +                enqueued_at: Instant::now(),
+          +                task: Box::new(task),
+          +            };
+          +            let queued = queue.pending.fetch_add(1, Ordering::Relaxed) + 1;
+          +            let sent = queue.sender.send(notification).map_err(|error| {
+          +                queue.pending.fetch_sub(1, Ordering::Relaxed);
+          +                error.to_string()
+          +            });
+          +            if sent.is_ok() && queued >= 8 && queued.is_power_of_two() {
+          +                operit_util::AppLogger::AppLogger::trace(
+          +                    "ToolPkgHookTrace",
+          +                    &format!("notification.queue_depth task={task_name} depth={queued}"),
+          +                );
+          +            }
+          +            sent
+          +        }
+          diff --git a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
+          index 40fb91a03ded747bbde10751332f126d8aa9a5c9..3f68e6e096193868cccafed1bed1fd50da844423 100644
+          --- a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
+          +++ b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgPreHookTimeout.rs
+          @@ -1,0 +2 @@ use std::collections::HashMap;
+          +use operit_util::AppLogger::AppLogger;
+          @@ -96,0 +98,3 @@ impl ToolPkgPreHookTimeout {
+          +                AppLogger::trace("JsNode", &format!(
+          +                    "build=2081 node=hook_enter package={packageName} stage={stage} remainingMs={timeout}",
+          +                ));
+          diff --git a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgToolLifecycleBridge.rs b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgToolLifecycleBridge.rs
+          index 6fb2a8ef52e53a7c52a02305d3cf39c57854a665..8579a1b4c3d4e6ad3b0594f28918cd68640bce13 100644
+          --- a/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgToolLifecycleBridge.rs
+          +++ b/core/crates/runtime/application/src/plugins/toolpkg/ToolPkgToolLifecycleBridge.rs
+          @@ -0,0 +1 @@
+          +use std::sync::atomic::{AtomicU64, Ordering};
+          @@ -1,0 +3 @@ use std::sync::Arc;
+          +use std::time::Instant;
+          @@ -218,0 +221,2 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          +    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+          +    let notificationId = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+          @@ -226 +230 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          -        "operit-toolpkg-notification",
+          +        format!("tool_lifecycle:{eventName} notificationId={notificationId}"),
+          @@ -231 +235,2 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          -                let manager = match RuntimePackageManager::readySnapshot(
+          +                let snapshotStart = Instant::now();
+          +                let snapshot = RuntimePackageManager::readySnapshot(
+          @@ -233 +238,8 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          -                ).await {
+          +                ).await;
+          +                let snapshotMs = snapshotStart.elapsed().as_millis();
+          +                if snapshotMs >= 100 {
+          +                    operit_util::AppLogger::AppLogger::trace("ToolPkgHookTrace", &format!(
+          +                        "lifecycle_hook.prepare notificationId={notificationId} event={eventName} stage=snapshot elapsedMs={snapshotMs}"
+          +                    ));
+          +                }
+          +                let manager = match snapshot {
+          @@ -247,0 +260 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          +                    let prepareStart = Instant::now();
+          @@ -258,0 +272,7 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          +                    let prepareMs = prepareStart.elapsed().as_millis();
+          +                    if prepareMs >= 100 {
+          +                        operit_util::AppLogger::AppLogger::trace("ToolPkgHookTrace", &format!(
+          +                            "lifecycle_hook.prepare notificationId={notificationId} event={eventName} stage=context_payload package={} hookId={} elapsedMs={prepareMs}",
+          +                            hook.containerPackageName, hook.hookId,
+          +                        ));
+          +                    }
+          @@ -270 +290,2 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          -                    match manager
+          +                    let hookStartedAt = Instant::now();
+          +                    let hookResult = manager
+          @@ -283,2 +304,16 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
+          -                        .await
+          -                    {
+          +                        .await;
+          +                    let hookElapsedMs = hookStartedAt.elapsed().as_millis();
+          +                    if hookElapsedMs >= 100 {
+          +                        operit_util::AppLogger::AppLogger::trace(
+          +                            "ToolPkgHookTrace",
+          +                            &format!(
+          +                                "lifecycle_hook.elapsed notificationId={notificationId} event={} package={} hookId={} elapsedMs={} outcome={}",
+          +                                eventName,
+          +                                hook.containerPackageName,
+          +                                hook.hookId,
+          +                                hookElapsedMs,
+          +                                if hookResult.is_ok() { "ok" } else { "error" },
+          +                            ),
+          +                        );
+          +                    }
+          +                    match hookResult {
+          diff --git a/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs b/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs
+          index a59898846bff7d5dc2338d9541eea44068f43734..673451a4bf0eda73552ecac2b18130c2d8cf019f 100644
+          --- a/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs
+          +++ b/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs
+          @@ -13,0 +14,3 @@ use operit_util::RuntimeStorageLayout::RUNTIME_SYNC_DIR_PATH;
+          +use std::collections::BTreeMap;
+          +use std::sync::{Mutex, OnceLock};
+          +use std::time::Instant;
+          @@ -54,7 +57,143 @@ pub(crate) async fn executePluginStorage(
+          -    context.requirePluginOwner()?;
+          -    let hosts = context.host().getContext();
+          -    let storage = hosts
+          -        .runtimeStorageHost
+          -        .ok_or("RuntimeStorageHost is not registered")?;
+          -    if let StorageRequest::Open { path, .. } | StorageRequest::OpenPreferences { path, .. } = &mut request {
+          -        *path = resolve_plugin_storage_path(path)?;
+          +    let (operation, group) = storageOperation(&request);
+          +    let owner = context.requirePluginOwner()?;
+          +    let startedAt = Instant::now();
+          +    let mut timing = StorageTiming::default();
+          +    let result = (|| -> Result<StorageRequestResultData, String> {
+          +        let hosts = context.host().getContext();
+          +        let storage = hosts.runtimeStorageHost.ok_or("RuntimeStorageHost is not registered")?;
+          +        if let StorageRequest::Open { path, .. } | StorageRequest::OpenPreferences { path, .. } = &mut request {
+          +            *path = resolve_plugin_storage_path(path)?;
+          +        }
+          +        let session = &context.host().storageSession;
+          +        let response = if session.isPreferencesRequest(&request).map_err(|error| error.to_string())? {
+          +            timedStorageCall(&mut timing.session_us, || session.requestPreferences(storage, request))
+          +        } else {
+          +            let sqlite = hosts.runtimeSqliteHost.ok_or("RuntimeSqliteHost is not registered")?;
+          '''.encode('utf-8'))
+      - &part_5
+        name: Write Nova 2083 patch part 6 of 6
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('.git/nova-host-perf-2083.patch').open('ab') as out:
+              out.write(r'''+            let deviceId = timedStorageCall(&mut timing.device_id_us, || {
+          +                SyncOperationStore::new(storage.clone(), RUNTIME_SYNC_DIR_PATH).localDeviceId()
+          +            }).map_err(|error| error.to_string())?;
+          +            timedStorageCall(&mut timing.session_us, || session.request(sqlite, storage, request, &deviceId))
+          +        }.map_err(|error| error.to_string())?;
+          +        Ok(StorageRequestResultData::from(response))
+          +    })();
+          +    timing.total_us = startedAt.elapsed().as_micros() as u64;
+          +    recordStorageRequest(&owner, operation, group, timing, result.is_ok());
+          +    result
+          +}
+          +
+          +/// Coarse request names and groups never include SQL, paths, keys, or stored values.
+          +fn storageOperation(request: &StorageRequest) -> (&'static str, usize) {
+          +    match request {
+          +        StorageRequest::Open { .. } => ("open", 2),
+          +        StorageRequest::OpenPreferences { .. } => ("open_preferences", 3),
+          +        StorageRequest::PreferencesSchema { .. } => ("preferences_schema", 3),
+          +        StorageRequest::PreferencesData { .. } => ("preferences_data", 3),
+          +        StorageRequest::PreferencesBeginEdit { .. } => ("preferences_begin_edit", 3),
+          +        StorageRequest::PreferencesFinishEdit { .. } => ("preferences_finish_edit", 3),
+          +        StorageRequest::PreferencesCancelEdit { .. } => ("preferences_cancel_edit", 3),
+          +        StorageRequest::Close { .. } => ("close", 2),
+          +        StorageRequest::Query { .. } => ("query", 0),
+          +        StorageRequest::Execute { .. } => ("execute", 1),
+          +        StorageRequest::Transaction { .. } => ("transaction", 1),
+          +        StorageRequest::DefineTable { .. } => ("define_table", 1),
+          +        StorageRequest::Get { .. } => ("get", 0),
+          +        StorageRequest::GetMany { .. } => ("get_many", 0),
+          +        StorageRequest::List { .. } => ("list", 0),
+          +        StorageRequest::Changes { .. } => ("changes", 0),
+          +        StorageRequest::Commit { .. } => ("commit", 1),
+          +    }
+          +}
+          +
+          +#[derive(Clone, Copy, Default)]
+          +struct StorageTiming {
+          +    total_us: u64,
+          +    device_id_us: u64,
+          +    session_us: u64,
+          +}
+          +
+          +/// Include failed calls in the same timing bucket as successful calls.
+          +fn timedStorageCall<T>(elapsed: &mut u64, call: impl FnOnce() -> T) -> T {
+          +    let start = Instant::now();
+          +    let result = call();
+          +    *elapsed = start.elapsed().as_micros() as u64;
+          +    result
+          +}
+          +
+          +#[derive(Clone, Default)]
+          +struct StorageOwnerStats {
+          +    count: u64,
+          +    failures: u64,
+          +    sums: StorageTiming,
+          +    max_us: u64,
+          +    groups: [u64; 4],
+          +    operations: BTreeMap<&'static str, u64>,
+          +}
+          +
+          +impl StorageOwnerStats {
+          +    /// Copy one coherent cumulative snapshot for every 128 completed requests.
+          +    fn update(&mut self, operation: &'static str, group: usize, timing: StorageTiming, success: bool) -> Option<Self> {
+          +        self.count += 1;
+          +        self.failures += u64::from(!success);
+          +        self.sums.total_us += timing.total_us;
+          +        self.sums.device_id_us += timing.device_id_us;
+          +        self.sums.session_us += timing.session_us;
+          +        self.max_us = self.max_us.max(timing.total_us);
+          +        self.groups[group] += 1;
+          +        *self.operations.entry(operation).or_default() += 1;
+          +        (self.count % 128 == 0).then(|| self.clone())
+          +    }
+          +}
+          +
+          +/// Never hold the registry lock across storage, formatting, or logger calls.
+          +fn recordStorageRequest(owner: &str, operation: &'static str, group: usize, timing: StorageTiming, success: bool) {
+          +    static STATS: OnceLock<Mutex<BTreeMap<String, StorageOwnerStats>>> = OnceLock::new();
+          +    let snapshot = {
+          +        let mut registry = STATS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+          +        let stats = match registry.get_mut(owner) {
+          +            Some(stats) => stats,
+          +            None => registry.entry(owner.to_owned()).or_default(),
+          +        };
+          +        stats.update(operation, group, timing, success)
+          +    };
+          +    if timing.total_us >= 100_000 {
+          +        operit_util::AppLogger::AppLogger::trace("StorageTrace", &format!(
+          +            "storage_request.slow owner={owner} op={operation} elapsedMs={} deviceIdUs={} sessionUs={} outcome={}",
+          +            timing.total_us / 1000, timing.device_id_us, timing.session_us,
+          +            if success { "ok" } else { "error" },
+          +        ));
+          +    }
+          +    if let Some(stats) = snapshot {
+          +        let operations = stats.operations.iter().map(|(name, count)| format!("{name}:{count}"))
+          +            .collect::<Vec<_>>().join(",");
+          +        let [reads, writes, openClose, preferences] = stats.groups;
+          +        operit_util::AppLogger::AppLogger::trace("StorageTrace", &format!(
+          +            "storage_request.total owner={owner} count={} failures={} totalMs={} averageUs={} maxMs={} deviceIdUs={} sessionUs={} reads={reads} writes={writes} openClose={openClose} preferences={preferences} ops={operations}",
+          +            stats.count, stats.failures, stats.sums.total_us / 1000, stats.sums.total_us / stats.count,
+          +            stats.max_us / 1000, stats.sums.device_id_us, stats.sums.session_us,
+          +        ));
+          +    }
+          +}
+          +
+          +#[cfg(test)]
+          +mod storage_trace_tests {
+          +    use super::*;
+          +
+          +    #[test]
+          +    fn cumulative_snapshots_preserve_submillisecond_calls_and_errors() {
+          +        let mut stats = StorageOwnerStats::default();
+          +        let timing = StorageTiming { total_us: 800, device_id_us: 35, session_us: 700 };
+          +        for i in 1..=256 {
+          +            let group = i % 4;
+          +            let snapshot = stats.update(["get", "commit", "close", "preferences_data"][group], group, timing, group != 1);
+          +            assert_eq!(snapshot.is_some(), i % 128 == 0);
+          +            if let Some(s) = snapshot {
+          +                assert_eq!(s.count, i as u64);
+          +                assert_eq!(s.groups, [s.count / 4; 4]);
+          +                assert_eq!(s.operations.values().sum::<u64>(), s.count);
+          +                assert_eq!(s.failures, s.count / 4);
+          +                assert_eq!(s.sums.total_us, s.count * 800);
+          +                assert_eq!(s.sums.device_id_us, s.count * 35);
+          +                assert_eq!(s.sums.session_us, s.count * 700);
+          +                assert_eq!(s.max_us, 800);
+          +            }
+          +        }
+          @@ -62,10 +200,0 @@ pub(crate) async fn executePluginStorage(
+          -    let session = &context.host().storageSession;
+          -    let response = if session.isPreferencesRequest(&request).map_err(|error| error.to_string())? {
+          -        session.requestPreferences(storage, request)
+          -    } else {
+          -        let sqlite = hosts.runtimeSqliteHost.ok_or("RuntimeSqliteHost is not registered")?;
+          -        let deviceId = SyncOperationStore::new(storage.clone(), RUNTIME_SYNC_DIR_PATH)
+          -            .localDeviceId().map_err(|error| error.to_string())?;
+          -        session.request(sqlite, storage, request, &deviceId)
+          -    }.map_err(|error| error.to_string())?;
+          -    Ok(StorageRequestResultData::from(response))
+          diff --git a/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs b/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs
+          index d8999fd3cff5199774cae13cf9d5f478176b137c..2e7b4dc4c7b928f083889371cd88ada75f140a95 100644
+          --- a/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs
+          +++ b/hosts/common/operit-host-native-scheduler/src/javascript_runtime.rs
+          @@ -1,0 +2 @@ use crate::javascript_engine::{NativeHostJavaScriptRuntime, MAX_PENDING_PROMISES
+          +use operit_host_api::JsPollTrace::JsPollTrace;
+          @@ -92,0 +94 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          +                    JsPollTrace::opening(stateId);
+          @@ -103,0 +106,7 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          +                        let kind = match &request {
+          +                            NativeJavaScriptStateRequest::Enqueue { .. } => "enqueue",
+          +                            NativeJavaScriptStateRequest::Execute { .. } => "sync",
+          +                            NativeJavaScriptStateRequest::ExecuteAsync { .. } => "async",
+          +                            NativeJavaScriptStateRequest::Shutdown => "shutdown",
+          +                        };
+          +                        JsPollTrace::begin(requestReceiver.len(), kind);
+          @@ -128 +137,4 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          -                            NativeJavaScriptStateRequest::Shutdown => break,
+          +                            NativeJavaScriptStateRequest::Shutdown => {
+          +                                JsPollTrace::finish();
+          +                                break;
+          +                            }
+          @@ -129,0 +142 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
+          +                        JsPollTrace::finish();
+          diff --git a/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs b/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs
+          index 7c5d0c7e01d6e3c3d7418f13fc4848e1437a8f4f..b552f36bfdee42ce091b51dc44f0eb45ee75b5f8 100644
+          --- a/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs
+          +++ b/hosts/common/operit-host-native-scheduler/src/task_poll_monitor.rs
+          @@ -2,0 +3 @@
+          +use operit_host_api::JsPollTrace::JsPollTrace;
+          @@ -22,0 +24 @@ struct TaskProgress {
+          +    js: Option<JsPollTrace>,
+          @@ -37 +39 @@ impl TaskProgress {
+          -    /// Claims one diagnostic per slow poll and optionally clears its execution state.
+          +    /// Samples a slow poll and clears its execution state when it returns.
+          @@ -42 +44,2 @@ impl TaskProgress {
+          -            if poll.reported || elapsed < ANR_THRESHOLD_MS {
+          +            // For JS, keep both the live stall snapshot and the final per-poll totals.
+          +            if elapsed < ANR_THRESHOLD_MS || (poll.reported && !(finished && self.js.is_some())) {
+          @@ -46 +49,6 @@ impl TaskProgress {
+          -            Some((elapsed, poll.thread))
+          +            let summary = self
+          +                .js
+          +                .as_ref()
+          +                .map(|trace| format!("{} pollStartMs={}", trace.summary(), poll.started))
+          +                .unwrap_or_default();
+          +            Some((elapsed, poll.thread, summary))
+          @@ -52,2 +60,2 @@ impl TaskProgress {
+          -        diagnostic.map(|(elapsed, thread)| format!(
+          -            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}",
+          +        diagnostic.map(|(elapsed, thread, summary)| format!(
+          +            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}{summary}",
+          @@ -82 +90,4 @@ impl<F: Future<Output = ()> + ?Sized> Future for MonitoredFuture<F> {
+          -        this.source.as_mut().poll(cx)
+          +        match &this.progress.js {
+          +            Some(trace) => trace.poll(|| this.source.as_mut().poll(cx)),
+          +            None => this.source.as_mut().poll(cx),
+          +        }
+          @@ -156,0 +168 @@ fn register(name: &str) -> HostResult<Arc<TaskProgress>> {
+          +        js: (name == "OperitJsEngine").then(JsPollTrace::default),
+          @@ -173,0 +186 @@ mod tests {
+          +            js: None,
+          @@ -194,0 +208,21 @@ mod tests {
+          +    #[test]
+          +    fn js_reports_a_live_node_and_final_totals_without_double_counting() {
+          +        let mut task = executing(10);
+          +        let trace = JsPollTrace::default();
+          +        task.js = Some(trace.clone());
+          +        trace.poll(|| {
+          +            JsPollTrace::opening(7);
+          +            JsPollTrace::begin(3, "enqueue");
+          +            JsPollTrace::node("invoke");
+          +            let live = task.sample(2_010, false).unwrap();
+          +            assert!(live.contains("phase=polling jsDiag=2081 state=7"));
+          +            assert!(live.contains("node=invoke"));
+          +            assert!(task.sample(3_010, false).is_none());
+          +            JsPollTrace::finish();
+          +        });
+          +        let end = task.sample(4_010, true).unwrap();
+          +        assert!(end.contains("phase=returned jsDiag=2081 state=7"));
+          +        assert!(end.contains("started=1 completed=1"));
+          +        assert!(task.sample(5_010, true).is_none());
+          +    }
+          +
+          '''.encode('utf-8'))
+      - &apply_diagnostics
+        name: Apply and verify the Nova 2083 source changes
+        shell: python
+        run: |
+          import hashlib, pathlib, subprocess
+
+          def git(*args):
+              return subprocess.check_output(['git', *args]).decode().strip()
+
+          if git('rev-parse', 'HEAD') != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
+              raise SystemExit('Unexpected Nova source baseline')
+          patch = pathlib.Path('.git/nova-host-perf-2083.patch').read_bytes()
+          if hashlib.sha256(patch).hexdigest() != '34c29b1ad0ccb76e672d67218e5f275e854eea05c1a02a391af6673cb9f0fb5f':
+              raise SystemExit('Diagnostic patch SHA-256 mismatch')
+          git_dir = pathlib.Path(git('rev-parse', '--git-dir'))
+          patch_file = git_dir / 'nova-host-perf-2083.patch'
+          git('apply', '--cached', '--unidiff-zero', '--whitespace=error', str(patch_file))
+          if git('write-tree') != '5b8466bec450396c498b6e6c7f91909508f10e10':
+              raise SystemExit('Unexpected source tree after patch')
+          paths = git('diff', '--cached', '--name-only', 'HEAD').splitlines()
+          if len(paths) != 35:
+              raise SystemExit('Expected 35 diagnostic files')
+          git('checkout-index', '-f', '--', *paths)
+          git('diff', '--exit-code', '--', *paths)
+          print('Verified Nova 2083 source tree 5b8466bec450396c498b6e6c7f91909508f10e10')
+
+      - name: Check workspace preview translations (2083)
+        shell: python
+        run: |
+          import json, re
+          from pathlib import Path
+
+          lib = Path('apps/flutter/app/lib')
+          preview = lib / 'ui/features/chat/components/workspace/file_preview/WorkspaceTextPreview.dart'
+          keys = set(re.findall(r'\bl10n\.(\w+)', preview.read_text(encoding='utf-8')))
+          keys.update(('workspaceCopyAll', 'workspaceShareFile'))
+          loc = lib / 'l10n'
+          problems = []
+          for lang in ('en', 'fr', 'zh'):
+              messages = json.loads((loc / f'app_{lang}.arb').read_text(encoding='utf-8'))
+              missing = sorted(k for k in keys if not messages.get(k))
+              if missing:
+                  problems.append(f'app_{lang}.arb missing {missing}')
+          for suffix in ('', '_en', '_fr', '_zh'):
+              dart = loc / 'generated' / f'app_localizations{suffix}.dart'
+              members = set(re.findall(r'\bString\s+(?:get\s+)?(\w+)', dart.read_text(encoding='utf-8')))
+              if keys - members:
+                  problems.append(f'{dart.name} missing {sorted(keys - members)}')
+          if problems:
+              raise SystemExit('\n'.join(problems))
+          print(f'Checked {len(keys)} workspace preview messages in en, fr, zh and the Dart interfaces')
+
+      - name: Test JS owner poll diagnostics
+        run: |
+          rustc --edition=2021 --test core/crates/foundation/host-contract/src/JsPollTrace.rs -o "$RUNNER_TEMP/js-poll-tests"
+          "$RUNNER_TEMP/js-poll-tests"
+
+      - name: Install Android runtime build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            build-essential \
+            bzip2 \
+            ca-certificates \
+            curl \
+            diffutils \
+            flex \
+            gawk \
+            gzip \
+            patch \
+            pkg-config \
+            tar \
+            unzip \
+            xz-utils
+
+      - name: Verify Android source download guards
+        run: python3 -B tools/tests/test_android_source_fetch.py
+
+      - name: Fetch Android runtime sources
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
+
+      - name: Fetch Android NDK
+        run: bash tools/runtime/android/fetch_ndk_wsl.sh
+
+      - name: Build Android terminal runtime
+        run: |
+          export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
+          bash tools/runtime/android/build_android_tools_wsl.sh
+          bash tools/runtime/android/build_alpine_rootfs_wsl.sh
+
+      - name: Upload Android terminal runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: operit2-android-runtime-${{ github.sha }}
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  build-android:
+    needs: build-android-runtime
+    permissions:
+      contents: write
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      RUSTFLAGS: -Awarnings
+      RUST_TOOLCHAIN_VERSION: 1.95.0
+      FVM_VERSION: 4.3.0
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: f350d64a284855f75ac7f13f84c28c2bd9dff2ed
+          persist-credentials: false
+      - *part_0
+      - *part_1
+      - *part_2
+      - *part_3
+      - *part_4
+      - *part_5
+      - *apply_diagnostics
+
+      - name: Verify Nova release guard regressions
+        shell: pwsh
+        run: |
+          python tools/tests/test_nova_release.py
+          python tools/tests/test_android_source_fetch.py
+
+      - name: Download Android terminal runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: operit2-android-runtime-${{ github.sha }}
+          path: apps/flutter/app/android/app/src/main
+
+      - name: Install bootstrap Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.11.5
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.10
+          actions-cache-folder: emsdk-cache
+
+      - name: Install plugin build tools
+        shell: pwsh
+        run: |
+          npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install FVM
+        shell: pwsh
+        run: |
+          dart pub global activate fvm $env:FVM_VERSION
+          "$env:APPDATA\Pub\Cache\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install project Flutter SDK
+        working-directory: apps/flutter/app
+        shell: pwsh
+        run: fvm install --skip-pub-get
+
+      - name: Install Android SDK cmake for boring-sys
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if ([string]::IsNullOrWhiteSpace($sdk)) { $sdk = $env:ANDROID_SDK_ROOT }
+          if ([string]::IsNullOrWhiteSpace($sdk)) {
+            throw "ANDROID_HOME and ANDROID_SDK_ROOT are both unset on this runner"
+          }
+          $cmake = Join-Path $sdk "cmake/3.22.1/bin/cmake.exe"
+          if (Test-Path -LiteralPath $cmake) {
+            Write-Host "cmake 3.22.1 already present at $cmake"
+            exit 0
+          }
+          $sdkmanager = Get-ChildItem -Path (Join-Path $sdk "cmdline-tools") -Recurse -Filter "sdkmanager.bat" -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $sdkmanager) {
+            throw "sdkmanager was not found under $(Join-Path $sdk 'cmdline-tools'); cannot install cmake;3.22.1"
+          }
+          Write-Host "Installing cmake;3.22.1 using $sdkmanager"
+          # boring-sys 5.6.1 builds BoringSSL with cmake and resolves it from the SDK path.
+          # Without this step the bridge crate fails with "is `cmake` not installed?" whenever
+          # the V8 source cache misses, so the failure looks intermittent but is deterministic.
+          "y`ny`ny`ny`ny`n" | & $sdkmanager "cmake;3.22.1"
+          if (-not (Test-Path -LiteralPath $cmake)) {
+            throw "cmake 3.22.1 was not installed at $cmake"
+          }
+          Write-Host "cmake 3.22.1 installed at $cmake"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          targets: aarch64-linux-android
+
+      - name: Prepare Android bindgen libclang
+        shell: pwsh
+        run: |
+          $version = "21.1.8"
+          $packageName = "libclang.runtime.win-x64.$version"
+          $toolsDir = "target/operit-build-tools"
+          $packageDir = Join-Path $toolsDir $packageName
+          $archive = Join-Path $toolsDir "$packageName.nupkg"
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/$version" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $packageDir -Force
+          $libclang = Join-Path $packageDir "runtimes/win-x64/native/libclang.dll"
+          if (-not (Test-Path -LiteralPath $libclang)) {
+            throw "Android bindgen libclang was not prepared at $libclang"
+          }
+
+      - name: Restore Android signing material
+        shell: pwsh
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: python tools/build_scripts/nova_release_support.py --restore-signing
+
+      - name: Cache source-built Android V8
+        uses: actions/cache@v4
+        with:
+          path: tools/release/work/android-v8
+          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+
+      - name: Build and package Android app
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
+          if ($version.Count -ne 1) {
+            throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
+          }
+          python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile --nova-release
+
+      - name: Verify Nova package identity and save provenance
+        shell: pwsh
+        run: |
+          $apks = @(Get-ChildItem -File tools/release/dist/operit2-app-android-arm64-v8a-*.apk)
+          if ($apks.Count -ne 1) { throw "Expected exactly one arm64 Nova APK" }
+          Rename-Item -LiteralPath $apks[0].FullName -NewName 'operit2-app-android-arm64-v8a-host-perf-2083.apk'
+          python tools/build_scripts/verify_nova_release.py --build-number 2083
+
+      - name: Verify compiled Nova rescue launcher
+        shell: python
+        run: |
+          import os, subprocess, pathlib, xml.etree.ElementTree as ET
+
+          def check_rescue(manifest, shortcuts):
+              a = '{http://schemas.android.com/apk/res/android}'
+              package = 'app.operit.test'
+              activity = 'app.operit.DataRescueActivity'
+              if manifest.get('package') != package:
+                  raise SystemExit('Unexpected Nova package')
+              if not any(e.get(a+'name') == activity and e.get(a+'exported') == 'true' and e.get(a+'enabled') != 'false' for e in manifest.findall('./application/activity')):
+                  raise SystemExit('Missing Nova rescue activity')
+              intents = [el.find('intent') for el in shortcuts.findall('shortcut') if el.get(a+'shortcutId') == 'data_rescue' and el.get(a+'enabled') != 'false']
+              if len(intents)!=1 or intents[0] is None or intents[0].get(a+'targetPackage')!=package or intents[0].get(a+'targetClass')!=activity:
+                  raise SystemExit('Invalid Nova rescue shortcut')
+              print('Verified packaged data rescue shortcut for', package)
+
+          sdk = pathlib.Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+          analyzer = sdk / 'cmdline-tools/latest/bin/apkanalyzer.bat'
+          apk = pathlib.Path('tools/release/dist/operit2-app-android-arm64-v8a-host-perf-2083.apk')
+          def read_xml(*args):
+              return ET.fromstring(subprocess.check_output([str(analyzer), *args, str(apk)]))
+          check_rescue(read_xml('manifest','print'), read_xml('resources','xml','--file','res/xml/shortcuts.xml'))
+      - name: Record diagnostic patch and source tree
+        shell: python
+        run: |
+          import json, pathlib, shutil
+          out = pathlib.Path('tools/release/dist')
+          shutil.copyfile('.git/nova-host-perf-2083.patch', out / 'nova-host-perf-2083.patch')
+          record = out / 'nova-provenance.json'
+          data = json.loads(record.read_text(encoding='utf-8'))
+          if data['commit'] != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
+              raise SystemExit('Unexpected release base')
+          data.update(diagnosticSourceTree='5b8466bec450396c498b6e6c7f91909508f10e10', diagnosticPatchSha256='34c29b1ad0ccb76e672d67218e5f275e854eea05c1a02a391af6673cb9f0fb5f', workflowCommit='${{ github.sha }}')
+          record.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+
+      - name: Run focused Flutter regressions
+        working-directory: apps/flutter/app
+        shell: pwsh
+        run: fvm flutter test test/structured_message_part_renderer_test.dart
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-host-perf-2083-${{ github.sha }}
+          path: |
+            tools/release/dist/operit2-app-android-arm64-v8a-*.apk
+            tools/release/dist/nova-provenance.json
+            tools/release/dist/nova-host-perf-2083.patch
+            tools/release/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Nova host performance diagnostic prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nova-host-perf-2083-${{ github.sha }}
+          name: Operit Nova 2083 · 宿主性能诊断版
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          body: |
+            在 Assets 中下载 `operit2-app-android-arm64-v8a-host-perf-2083.apk`。
+            适用于同签名的 `app.operit.test`，保留 DB34。请勿卸载或清空数据。
+            核心和 ToolPkg 日志默认明文写入 Download/OperitNova/Logs。仅限个人设备，分享前检查隐私。
+            复现慢插件 Hook 与高频存储操作后，导出全量日志。搜索 notification.queue_wait、lifecycle_hook.elapsed、storage_request.slow、storage_request.total、sync_stage.slow。
+            修正数据救援快捷方式并在救援界面显示 app.operit.test。保留 2082 全卷日志和 `js_finish delivery=r3` 记录。新增宿主通知队列等待、生命周期 Hook、存储请求和持久化同步阶段计时；不改变超时预算、拦截策略或 D17 observer/policy 分离。
+            源码基线 `f350d64a284855f75ac7f13f84c28c2bd9dff2ed` 加附件 `nova-host-perf-2083.patch`，工作流提交 `${{ github.sha }}`，签名指纹与 SHA-256 见附件。
+          files: |
+            tools/release/dist/operit2-app-android-arm64-v8a-host-perf-2083.apk
+            tools/release/dist/nova-provenance.json
+            tools/release/dist/nova-host-perf-2083.patch
+            tools/release/dist/SHA256SUMS
