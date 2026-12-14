@@ -1,0 +1,139 @@
+name: Nova Debug ARM64
+on:
+  push:
+    branches: [dev/nova-debug]
+permissions: {contents: read}
+concurrency:
+  group: nova-debug-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  terminal:
+    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/dev/nova-debug'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/cache@v4
+        id: rt
+        with:
+          key: nova-term-v1-${{ hashFiles('tools/runtime/android/**') }}
+          path: &runtime |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/*.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin*
+      - if: steps.rt.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bison build-essential bzip2 ca-certificates curl diffutils flex gawk gzip patch pkg-config tar unzip xz-utils
+          pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
+          bash tools/runtime/android/fetch_ndk_wsl.sh
+          export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
+          bash tools/runtime/android/build_android_tools_wsl.sh
+          bash tools/runtime/android/build_alpine_rootfs_wsl.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terminal
+          path: *runtime
+          if-no-files-found: error
+          retention-days: 1
+  debug:
+    needs: terminal
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env: {RUSTFLAGS: -Awarnings, CARGO_PROFILE_DEV_DEBUG: '1', CARGO_INCREMENTAL: '0'}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: terminal, path: apps/flutter/app/android/app/src/main}
+      - uses: dart-lang/setup-dart@v1
+        with: {sdk: 3.11.5}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: mymindstorm/setup-emsdk@v14
+        with: {version: 4.0.10, actions-cache-folder: emsdk-cache}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - uses: dtolnay/rust-toolchain@master
+        with: {toolchain: 1.95.0, targets: aarch64-linux-android}
+      - run: npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
+      - run: |
+          dart pub global activate fvm 4.3.0
+          "$env:APPDATA\Pub\Cache\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+      - run: |
+          $sdk = $env:ANDROID_HOME
+          if (!$sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (!(Test-Path "$sdk/cmake/3.22.1/bin/cmake.exe")) {
+            "y`ny`ny`ny`n" | & "$sdk/cmdline-tools/latest/bin/sdkmanager.bat" 'cmake;3.22.1'
+          }
+          $dir = 'target/operit-build-tools/libclang.runtime.win-x64.21.1.8'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest 'https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/21.1.8' -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir -Force
+      - uses: actions/cache@v4
+        with:
+          path: tools/release/work/android-v8
+          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+      - name: Debug signing
+        env:
+          STORE: ${{ secrets.NOVA_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if ($env:STORE) {
+            New-Item -ItemType Directory -Force "$HOME/.android" | Out-Null
+            [IO.File]::WriteAllBytes("$HOME/.android/debug.keystore", [Convert]::FromBase64String($env:STORE))
+          } else { Write-Warning 'Temporary Debug key' }
+      - shell: python
+        run: |
+          import json,os,sys,shutil,hashlib,subprocess,zipfile
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          sys.path.insert(0,'tools/build_scripts')
+          import build_flutter_android as b
+          root=b.FLUTTER_APP_DIR
+          def fix(path,old,new):
+              f=root/path
+              s=f.read_text(encoding='utf8')
+              if new in s: return
+              if s.count(old)!=1: raise SystemExit(path)
+              f.write_text(s.replace(old,new),encoding='utf8')
+          pkg='app.operit.test.debug'
+          fix('android/app/build.gradle.kts','Operit2 Debug','Operit Nova Debug')
+          fix('android/app/src/debug/res/xml/debug_shortcuts.xml','app.operit.debug',pkg)
+          fix('android/app/src/main/AndroidManifest.xml','Operit2 数据救援','Nova Debug 数据救援')
+          fix('lib/ui/rescue/DataRescueApp.dart',"title: const Text('Operit2 数据救援 / Data Rescue')",f"title: const Text('数据救援 · {pkg}')")
+          for lang,c,s in [('en','Copy all','Share file'),('zh','复制全部','分享文件'),('fr','Tout copier','Partager le fichier')]:
+              f=root/f'lib/l10n/app_{lang}.arb'
+              data=json.loads(f.read_text(encoding='utf8'))
+              data.setdefault('workspaceCopyAll',c)
+              data.setdefault('workspaceShareFile',s)
+              f.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
+          args=b.parse_args()
+          b.apply_app_build_options(args)
+          b.prepare_plugin_assets(flutter_assets=True)
+          flutter=b.flutter_command()
+          b.configure_android_flutter_sdk(flutter)
+          b.generate_dart_proxy_artifacts()
+          b.flutter_pub_get(enforce_lockfile=True)
+          b.run([flutter,'gen-l10n'],cwd=root)
+          b.run([flutter,'build','apk','--debug','--target-platform','android-arm64','--android-project-arg=operitRuntime=app','--android-project-arg=operitApplicationId=app.operit.test',*b.flutter_build_options(args)],cwd=root)
+          apk=root/'build/app/outputs/flutter-apk/app-debug.apk'
+          b.verify_android_runtime_assets(apk,'arm64-v8a')
+          sdk=Path(os.getenv('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+          def xml(*cmd):
+              return ET.fromstring(subprocess.check_output([str(sdk/'cmdline-tools/latest/bin/apkanalyzer.bat'),*cmd,str(apk)]))
+          a='{http://schemas.android.com/apk/res/android}'
+          m=xml('manifest','print')
+          if m.get('package')!=pkg or m.find('application').get(a+'debuggable')!='true': raise SystemExit('Wrong package')
+          intent=xml('resources','xml','--file','res/xml/debug_shortcuts.xml').find('shortcut/intent')
+          if intent.get(a+'targetPackage')!=pkg or intent.get(a+'targetClass')!='app.operit.DataRescueActivity': raise SystemExit('Wrong rescue target')
+          with zipfile.ZipFile(apk) as z:
+              for p in ['assets/flutter_assets/kernel_blob.bin','lib/arm64-v8a/liboperit_flutter_bridge.so','assets/companions/operit-accessibility.apk']:
+                  if not z.getinfo(p).file_size: raise SystemExit(p)
+          shutil.copyfile(apk,'nova-debug-arm64.apk')
+          with apk.open('rb') as f: print(pkg,hashlib.file_digest(f,'sha256').hexdigest())
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-debug-arm64
+          path: nova-debug-arm64.apk
+          if-no-files-found: error
+          retention-days: 7
