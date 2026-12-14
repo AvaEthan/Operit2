@@ -12,6 +12,8 @@ import '../../../../core/backup/ChatBackupService.dart';
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/bridge/PlatformCoreProxy.dart';
 import '../../../../core/logging/ClientLogger.dart';
+import '../../../../core/logging/DiagnosticArchive_stub.dart'
+    if (dart.library.io) '../../../../core/logging/DiagnosticArchive_io.dart';
 import '../../../../core/logging/DiagnosticLogExporter.dart';
 import '../../../../core/host/FileSaveService.dart';
 import '../../../../core/host/SelectedFileInput.dart' show SelectedFileInput;
@@ -442,13 +444,24 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
   }
 
   /// Exports merged Core/client diagnostics through the platform save dialog.
-  Future<void> _exportDiagnosticLogs() async {
+  Future<void> _exportDiagnosticLogs({bool archive = false}) async {
     final l10n = AppLocalizations.of(context)!;
     setState(() {
       _busy = true;
       _exportingLogs = true;
     });
     try {
+      if (archive) {
+        final saved = await saveLocalArchive();
+        final path = saved.path;
+        if (!mounted || path == null) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(saved.partial
+              ? l10n.settingsDataLogsExportPartial(path)
+              : l10n.savedTo(path))),
+        );
+        return;
+      }
       final exporter =
           widget.diagnosticLogExporter ??
           DiagnosticLogExporter(clients: widget.clients);
@@ -603,8 +616,17 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
           style: TextStyle(color: colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
+        if (supportsLocalArchive) ...[
+          FilledButton.icon(
+            onPressed: _busy ? null : () => _exportDiagnosticLogs(archive: true),
+            style: SettingsControlStyles.sectionFilledButton(),
+            icon: const Icon(Icons.archive_outlined, size: 18),
+            label: const Text('导出本机全部日志（ZIP）'),
+          ),
+          const SizedBox(height: 8),
+        ],
         FilledButton.tonalIcon(
-          onPressed: _busy ? null : _exportDiagnosticLogs,
+          onPressed: _busy ? null : () => _exportDiagnosticLogs(),
           style: SettingsControlStyles.sectionFilledButton(),
           icon: _exportingLogs
               ? const M3LoadingIndicator(size: 20)

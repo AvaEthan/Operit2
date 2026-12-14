@@ -1,4 +1,5 @@
 use crate::javascript_engine::{NativeHostJavaScriptRuntime, MAX_PENDING_PROMISES};
+use operit_host_api::JsPollTrace::JsPollTrace;
 use operit_host_api::{
     HostError, HostJavaScriptBootstrap, HostJavaScriptCodeCache, HostJavaScriptExecutionInterrupt,
     HostJavaScriptRuntime, HostJavaScriptRuntimeHost, HostJavaScriptRuntimeStateAsyncTask,
@@ -90,6 +91,7 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
             kind,
             Box::new(move || {
                 Box::pin(async move {
+                    JsPollTrace::opening(stateId);
                     let mut state = match factory() {
                         Ok(state) => {
                             let _ = createdSender.send(Ok(()));
@@ -101,6 +103,13 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
                         }
                     };
                     while let Some(request) = requestReceiver.recv().await {
+                        let kind = match &request {
+                            NativeJavaScriptStateRequest::Enqueue { .. } => "enqueue",
+                            NativeJavaScriptStateRequest::Execute { .. } => "sync",
+                            NativeJavaScriptStateRequest::ExecuteAsync { .. } => "async",
+                            NativeJavaScriptStateRequest::Shutdown => "shutdown",
+                        };
+                        JsPollTrace::begin(requestReceiver.len(), kind);
                         match request {
                             NativeJavaScriptStateRequest::Enqueue { task, interrupt } => {
                                 if let Err(error) = task(state.as_mut(), interrupt).await {
@@ -125,8 +134,12 @@ impl HostJavaScriptRuntimeHost for NativeHostJavaScriptRuntimeHost {
                                 let result = task(state.as_mut(), interrupt).await;
                                 let _ = response.send(result);
                             }
-                            NativeJavaScriptStateRequest::Shutdown => break,
+                            NativeJavaScriptStateRequest::Shutdown => {
+                                JsPollTrace::finish();
+                                break;
+                            }
                         }
+                        JsPollTrace::finish();
                     }
                 })
             }),

@@ -616,86 +616,21 @@ fn future_file_write_batches_flush_before_pending() {
     );
 }
 
-/// Builds one oversized log body with line-length-tagged records.
-fn oversize_log_body(records: usize, line_bytes: usize) -> String {
-    let filler = "x".repeat(line_bytes);
-    (0..records)
-        .map(|index| format!("record {index} {filler}\n"))
-        .collect()
-}
-
-/// Evicts the oldest records of an oversized log file and keeps the newest.
+/// An unfinished last record must survive startup byte-for-byte.
 #[test]
-fn oversize_log_file_evicts_oldest_records() {
+fn binding_rotates_oversized_legacy_log_file() {
     let host = Arc::new(TestFileSystemHost::default());
     let files = test_filesystem(host.clone());
     let path = "/operitapp/data/logs/operit.log";
     ensure_log_file(&files, path).unwrap();
-    let body = oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512);
-    files.writeFile(path, &body, true).unwrap();
-    assert!(host.storage.lock().unwrap().files[path].len() as i64 > LOG_FILE_MAX_BYTES);
-
-    evict_log_file_oldest(&files, path).unwrap();
-    let trimmed = host.storage.lock().unwrap().files[path].clone();
-    assert!(trimmed.contains("oldest records evicted"));
-    assert!(
-        trimmed.contains("record 639 "),
-        "newest records must survive"
-    );
-    assert!(
-        !trimmed.contains("record 0 "),
-        "oldest records must be evicted"
-    );
-    assert!(
-        trimmed.len() > LOG_FILE_KEEP_BYTES as usize / 2,
-        "roughly half the cap is kept"
-    );
-    assert!(trimmed.lines().next().unwrap().contains("AppLogger"));
-
-    let second_pass = trimmed.clone();
-    evict_log_file_oldest(&files, path).unwrap();
-    assert_eq!(
-        host.storage.lock().unwrap().files[path],
-        second_pass,
-        "must be a no-op under the cap"
-    );
-}
-
-/// Trims a legacy oversized log file when the logger binds its path.
-#[test]
-fn binding_trims_oversized_legacy_log_file() {
-    let host = Arc::new(TestFileSystemHost::default());
-    let path = "/operitapp/data/logs/operit.log";
-    {
-        let mut storage = host.storage.lock().unwrap();
-        storage.directories.insert("/operitapp/data/logs".into());
-        storage
-            .files
-            .insert(path.into(), oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512));
-    }
-    let files = test_filesystem(host.clone());
+    let original = "x".repeat(LOG_FILE_MAX_BYTES as usize + 1);
+    files.writeFile(path, &original, true).unwrap();
     ensure_log_file(&files, path).unwrap();
-    let trimmed = host.storage.lock().unwrap().files[path].clone();
-    assert!(trimmed.len() as i64 <= LOG_FILE_MAX_BYTES);
-    assert!(trimmed.contains("oldest records evicted"));
-}
-
-/// Keeps whole records only, including across multi-byte character cuts.
-#[test]
-fn newest_log_records_keeps_whole_lines_only() {
-    let content = "first\nsecond\nthird\n";
-    assert_eq!(newest_log_records(content, 50).as_deref(), Some(content));
-    assert_eq!(
-        newest_log_records(content, 8).as_deref(),
-        Some("third\n"),
-        "a cut inside a record drops that partial record"
-    );
-    assert_eq!(
-        newest_log_records("é\n中文记录\nlast\n", 6).as_deref(),
-        Some("last\n"),
-        "the cut advances past a split multi-byte character"
-    );
-    assert_eq!(newest_log_records("one-single-record", 4), None);
+    ensure_log_file(&files, path).unwrap();
+    let storage = host.storage.lock().unwrap();
+    assert!(storage.files[path].is_empty());
+    assert_eq!(storage.files[&format!("{path}.1")], original);
+    assert!(!storage.files.contains_key(&format!("{path}.2")));
 }
 
 /// Evicts the oldest in-memory records once the history exceeds its cap.
@@ -1029,24 +964,19 @@ fn repeated_rotation_shifts_generations_and_drops_only_the_oldest() {
     assert_eq!(storage.files.len(), 1 + LOG_ARCHIVE_GENERATIONS);
 }
 
-/// Surfaces errors while preparing an oversized legacy log for diagnostic export.
+/// Failed recreation must leave the old volume recoverable.
 #[test]
-fn binding_reports_legacy_log_trim_write_failures() {
+fn binding_reports_failed_recreation_after_rotation() {
     const LOG: &str = "/operitapp/data/logs/operit.log";
     let host = Arc::new(TestFileSystemHost {
         fail_write: Some(LOG.into()),
         ..Default::default()
     });
-    host.storage
-        .lock()
-        .unwrap()
-        .files
-        .insert(LOG.into(), oversize_log_body(640, LOG_FILE_MAX_BYTES as usize / 512));
-    let files = test_filesystem(host);
-    assert_eq!(
-        ensure_log_file(&files, LOG).unwrap_err(),
-        "Permission denied writing file"
-    );
+    let original = "x".repeat(LOG_FILE_MAX_BYTES as usize + 1);
+    host.storage.lock().unwrap().files.insert(LOG.into(), original.clone());
+    let files = test_filesystem(host.clone());
+    assert!(ensure_log_file(&files, LOG).unwrap_err().contains(LOG));
+    assert_eq!(host.storage.lock().unwrap().files[&format!("{LOG}.1")], original);
 }
 
 /// Keeps every record immediately visible while opening and inspecting the file only once.

@@ -50,7 +50,7 @@ class DiagnosticLogExporter {
       ..writeln('Exported at: ${now.toIso8601String()}')
       ..writeln('Sources: [CORE] selected Core; [CLIENT] this client')
       ..writeln(
-        'Ordering: local HH:mm:ss.SSS; dates are not recorded. '
+        'Ordering: local HH:mm:ss.SSS; legacy lines may lack dates. '
         'Midnight rollovers are inferred, assuming the same local clock. '
         'Ordering across time zones or gaps of whole days is approximate.',
       )
@@ -124,7 +124,7 @@ Future<_LogSource> _readSource(
 
 const int _dayMillis = 24 * 60 * 60 * 1000;
 final RegExp _timestamp = RegExp(
-  r'^(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s+[VDIWEA](?:[1-6])?/',
+  r'^(\d{2}):(\d{2}):(\d{2})\.(\d{3})(?: \d{4}-\d{2}-\d{2} [+-]\d{2}:\d{2})?\s+[VDIWEA](?:[1-6])?/',
 );
 
 /// Keeps unprefixed multiline payloads with their preceding timestamp.

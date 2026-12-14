@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 pub mod AtomicCounter;
+pub mod JsPollTrace;
 pub mod FileSystemResource;
 pub mod FileScan;
 pub mod BundledResourceHost;

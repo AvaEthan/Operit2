@@ -5254,6 +5254,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get workspaceRedo => 'Redo';
 
   @override
+  String get workspaceCopyAll => 'Copy all';
+
+  @override
+  String get workspaceShareFile => 'Share file';
+
+  @override
   String workspaceInsertSymbol(String symbol) {
     return 'Insert $symbol';
   }

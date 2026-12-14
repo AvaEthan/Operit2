@@ -82,7 +82,18 @@ void main() {
       '[CLIENT] 00:00:00.500 I/Client: after',
       '[CORE] 00:00:01.000 I/Core: after',
     ]);
-    expect(result.text, contains('dates are not recorded'));
+    expect(result.text, contains('legacy lines may lack dates'));
+  });
+
+  test('recognizes Android dates together with legacy client lines', () async {
+    final result = await collect(
+      '09:00:00.002 2026-10-07 +08:00 I/Core: late\n',
+      '09:00:00.001 I/Client: early\n',
+    );
+    expect(_entries(result), <String>[
+      '[CLIENT] 09:00:00.001 I/Client: early',
+      '[CORE] 09:00:00.002 2026-10-07 +08:00 I/Core: late',
+    ]);
   });
 
   test(

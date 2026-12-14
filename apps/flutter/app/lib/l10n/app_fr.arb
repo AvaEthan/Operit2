@@ -2723,6 +2723,8 @@
   "deviceSpaceNoRequests": "Aucune demande",
   "workspaceUndo": "Annuler",
   "workspaceRedo": "Rétablir",
+  "workspaceCopyAll": "Tout copier",
+  "workspaceShareFile": "Partager le fichier",
   "workspaceInsertSymbol": "Insérer {symbol}",
   "@workspaceInsertSymbol": {
     "placeholders": {

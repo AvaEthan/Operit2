@@ -1,5 +1,6 @@
 //! Reports an executing poll that fails to yield, independently of its blocked executor.
 
+use operit_host_api::JsPollTrace::JsPollTrace;
 use operit_host_api::{HostError, HostResult, HostRuntimeAsyncTask, HostRuntimeTaskSchedulerHost};
 use std::{
     future::Future,
@@ -20,6 +21,7 @@ struct ActivePoll {
 
 struct TaskProgress {
     name: String,
+    js: Option<JsPollTrace>,
     active: Mutex<Option<ActivePoll>>,
 }
 
@@ -34,23 +36,29 @@ impl TaskProgress {
         PollGuard(self.clone())
     }
 
-    /// Claims one diagnostic per slow poll and optionally clears its execution state.
+    /// Samples a slow poll and clears its execution state when it returns.
     fn sample(&self, now: u64, finished: bool) -> Option<String> {
         let mut active = self.active.lock().expect("task poll monitor mutex");
         let diagnostic = active.as_mut().and_then(|poll| {
             let elapsed = now.saturating_sub(poll.started);
-            if poll.reported || elapsed < ANR_THRESHOLD_MS {
+            // For JS, keep both the live stall snapshot and the final per-poll totals.
+            if elapsed < ANR_THRESHOLD_MS || (poll.reported && !(finished && self.js.is_some())) {
                 return None;
             }
             poll.reported = true;
-            Some((elapsed, poll.thread))
+            let summary = self
+                .js
+                .as_ref()
+                .map(|trace| format!("{} pollStartMs={}", trace.summary(), poll.started))
+                .unwrap_or_default();
+            Some((elapsed, poll.thread, summary))
         });
         if finished {
             *active = None;
         }
         drop(active);
-        diagnostic.map(|(elapsed, thread)| format!(
-            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}",
+        diagnostic.map(|(elapsed, thread, summary)| format!(
+            "ANR task={} thread={thread:?} pollElapsedMs={elapsed} thresholdMs={ANR_THRESHOLD_MS} phase={}{summary}",
             self.name, if finished { "returned" } else { "polling" },
         ))
     }
@@ -79,7 +87,10 @@ impl<F: Future<Output = ()> + ?Sized> Future for MonitoredFuture<F> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
         let _guard = this.progress.enter();
-        this.source.as_mut().poll(cx)
+        match &this.progress.js {
+            Some(trace) => trace.poll(|| this.source.as_mut().poll(cx)),
+            None => this.source.as_mut().poll(cx),
+        }
     }
 }
 
@@ -154,6 +165,7 @@ pub(crate) fn monitorFuture<F: Future<Output = ()> + ?Sized>(
 fn register(name: &str) -> HostResult<Arc<TaskProgress>> {
     let progress = Arc::new(TaskProgress {
         name: name.into(),
+        js: (name == "OperitJsEngine").then(JsPollTrace::default),
         active: Mutex::new(None),
     });
     registry()?
@@ -171,6 +183,7 @@ mod tests {
     fn executing(started: u64) -> TaskProgress {
         TaskProgress {
             name: "test-watch".into(),
+            js: None,
             active: Mutex::new(Some(ActivePoll {
                 started,
                 thread: std::thread::current().id(),
@@ -190,6 +203,27 @@ mod tests {
         assert!(task.sample(4_010, false).is_none());
         assert!(task.sample(4_010, true).is_none());
         assert!(task.active.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn js_reports_a_live_node_and_final_totals_without_double_counting() {
+        let mut task = executing(10);
+        let trace = JsPollTrace::default();
+        task.js = Some(trace.clone());
+        trace.poll(|| {
+            JsPollTrace::opening(7);
+            JsPollTrace::begin(3, "enqueue");
+            JsPollTrace::node("invoke");
+            let live = task.sample(2_010, false).unwrap();
+            assert!(live.contains("phase=polling jsDiag=2081 state=7"));
+            assert!(live.contains("node=invoke"));
+            assert!(task.sample(3_010, false).is_none());
+            JsPollTrace::finish();
+        });
+        let end = task.sample(4_010, true).unwrap();
+        assert!(end.contains("phase=returned jsDiag=2081 state=7"));
+        assert!(end.contains("started=1 completed=1"));
+        assert!(task.sample(5_010, true).is_none());
     }
 
     /// Idle subscriptions never report an ANR, and a later poll starts a fresh interval.

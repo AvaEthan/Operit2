@@ -5377,6 +5377,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get workspaceRedo => 'Rétablir';
 
   @override
+  String get workspaceCopyAll => 'Tout copier';
+
+  @override
+  String get workspaceShareFile => 'Partager le fichier';
+
+  @override
   String workspaceInsertSymbol(String symbol) {
     return 'Insérer $symbol';
   }

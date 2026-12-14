@@ -138,15 +138,36 @@ impl OperitApplication {
         }
         if let Some(runtimeStorageHost) = hostManager.runtimeStorageHost.clone() {
             let filesystem = Arc::new(hostManager.vfs().expect("Runtime VFS must be configured for logging"));
-            if !AppLogger::install_log_files_if_absent(
-                filesystem,
-                "/operitapp/data/logs/operit.log".into(),
-                "/operitapp/data/logs/toolpkg.log".into(),
-            ).expect("Runtime VFS log files must be writable") {
+            let bind = |directory: &str| {
+                AppLogger::install_log_files_if_absent(
+                    filesystem.clone(),
+                    format!("{directory}/operit.log"),
+                    format!("{directory}/toolpkg.log"),
+                )
+            };
+            const PRIVATE: &str = "/operitapp/data/logs";
+            #[cfg(target_os = "android")]
+            let installed = bind("/virtual/android/sdcard/Download/OperitNova/Logs").or_else(|error| {
+                let installed = bind(PRIVATE)?;
+                AppLogger::w("OperitApplication", &format!("Public logs unavailable; using {PRIVATE}: {error}"));
+                Ok::<bool, String>(installed)
+            });
+            #[cfg(not(target_os = "android"))]
+            let installed = bind(PRIVATE);
+            let installed_here = installed.expect("Runtime VFS log files must be writable");
+            if !installed_here {
                 AppLogger::w(
                     "OperitApplication",
                     "another application already owns the process log files; this instance shares the first identity's logs",
                 );
+            }
+            #[cfg(target_os = "android")]
+            if installed_here {
+                let now = operit_host_api::TimeUtils::currentTimeMillisU128();
+                AppLogger::i("OperitApplication", &format!(
+                    "build=2083 session={now}-{} log={}", std::process::id(),
+                    AppLogger::get_log_file_path().unwrap_or_default(),
+                ));
             }
             if !installDefaultRuntimeStorageHostIfAbsent(runtimeStorageHost) {
                 AppLogger::w(

@@ -21,6 +21,9 @@ import app.operit.core.tools.system.AndroidRootShell
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
+import android.system.Os
+import android.system.ErrnoException
 import java.util.Locale
 
 class AndroidPlatformChannel(
@@ -38,6 +41,10 @@ class AndroidPlatformChannel(
             "localDirectoryRoots" -> localDirectoryRoots(result)
             "localDirectoryList", "localDirectoryCreate" -> localDirectoryOperation(call, result)
             "androidRuntimePaths" -> androidRuntimePaths(result)
+            "prepareClientLog" -> runtimeHost.runRuntime(result) {
+                DiagnosticVolumes.prepareClient(runtimeHost.diagnosticDirectory(), call.arguments == true)
+            }
+            "exportDiagnosticVolumes" -> exportDiagnosticVolumes(result)
             "hostEventScheduleFailures" -> runtimeHost.runRuntime(result) {
                 AndroidHostEventScheduler.readUndelivered(activity).map { it.toMap() }
             }
@@ -190,6 +197,36 @@ class AndroidPlatformChannel(
             return
         }
         onboardingRequestPermission(call, result)
+    }
+
+    private fun exportDiagnosticVolumes(result: MethodChannel.Result) {
+        Thread({
+            try {
+                val inode = DiagnosticVolumes.Identity { file, stream ->
+                    try {
+                        if (stream == null) Os.lstat(file.path).st_ino else Os.fstat(stream.fd).st_ino
+                    } catch (error: ErrnoException) {
+                        throw java.io.FileNotFoundException(error.message)
+                    }
+                }
+                val target = File.createTempFile("nova-logs-", ".zip", activity.cacheDir)
+                try {
+                    val partial = DiagnosticVolumes().use { volumes ->
+                        volumes.capture(File("/sdcard/Download/OperitNova/Logs"), true, inode)
+                        volumes.capture(runtimeHost.diagnosticDirectory(), false, inode)
+                        volumes.write(target)
+                    }
+                    activity.runOnUiThread {
+                        result.success(mapOf("path" to target.absolutePath, "partial" to partial))
+                    }
+                } catch (error: Throwable) {
+                    target.delete()
+                    throw error
+                }
+            } catch (error: Throwable) {
+                activity.runOnUiThread { result.error("LOG_ARCHIVE_ERROR", error.message, null) }
+            }
+        }, "nova-log-export").start()
     }
 
     private fun androidRuntimePaths(result: MethodChannel.Result) {

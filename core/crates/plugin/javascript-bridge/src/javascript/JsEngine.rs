@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
@@ -16,6 +16,7 @@ use crate::javascript::JsJavaBridgeDelegates::{
 };
 use crate::javascript::JsLibraries::{buildRuntimeBootstrapScript, loadBootstrapLibrary};
 use crate::javascript::JsComposeCompiler::{normalizeModulePath, prepareComposeSources, PreparedComposeSources};
+use operit_host_api::JsPollTrace::JsPollTrace;
 use operit_host_api::HostManager::{
     defaultHostJavaScriptRuntimeHost, defaultHostRuntimeTaskSchedulerHost,
 };
@@ -59,7 +60,7 @@ thread_local! {
     static CURRENT_ACTIVE_CALL_CONTEXTS: RefCell<BTreeMap<String, JsCallContext>> = RefCell::new(BTreeMap::new());
     static CURRENT_CALL_CONTEXT: RefCell<Option<JsCallContext>> = RefCell::new(None);
     static CURRENT_REGISTRATION_CONFIG_PARAMS: RefCell<Option<BTreeMap<String, Value>>> = RefCell::new(None);
-    static CURRENT_CALL_RESULTS: RefCell<BTreeMap<String, JsExecutionResult<Value>>> = RefCell::new(BTreeMap::new());
+    static CURRENT_CALL_RESULTS: RefCell<BTreeMap<String, (JsExecutionResult<Value>, Instant)>> = RefCell::new(BTreeMap::new());
     static CURRENT_DETACHED_RESULTS: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
 }
 
@@ -299,9 +300,56 @@ impl Drop for JsPendingScriptExecution {
     }
 }
 
-/// Owns the result sink independently from the lifetime of detached script work.
-type JsScriptCompletion =
-    Arc<Mutex<Option<tokio::sync::oneshot::Sender<JsExecutionResult<Option<Value>>>>>>;
+/// One monotonic origin per request. Diagnostics never retain a channel or a JS value.
+struct JsDeliveryTiming {
+    submitted: Instant,
+    dequeued: OnceLock<Instant>,
+    invoked: OnceLock<Instant>,
+    stored: OnceLock<Instant>,
+    terminal: OnceLock<Instant>,
+    sending: OnceLock<Instant>,
+    sent: OnceLock<Instant>,
+    received: OnceLock<Instant>,
+}
+
+impl JsDeliveryTiming {
+    fn new() -> Self {
+        Self {
+            submitted: Instant::now(),
+            dequeued: OnceLock::new(),
+            invoked: OnceLock::new(),
+            stored: OnceLock::new(),
+            terminal: OnceLock::new(),
+            sending: OnceLock::new(),
+            sent: OnceLock::new(),
+            received: OnceLock::new(),
+        }
+    }
+
+    /// Offsets from submission in ms. A receiver may run before send() returns.
+    fn summary(&self, finished: Instant) -> String {
+        let elapsed = finished.saturating_duration_since(self.submitted).as_millis();
+        if elapsed < 100 {
+            return String::new();
+        }
+        let offset = |slot: &OnceLock<Instant>| -> i128 {
+            slot.get().map_or(-1, |t| t.saturating_duration_since(self.submitted).as_millis() as i128)
+        };
+        format!(
+            " dequeueAtMs={} invokeReturnAtMs={} nativeAtMs={} terminalAtMs={} sendAtMs={} sentAtMs={} recvAtMs={} finishAtMs={elapsed}",
+            offset(&self.dequeued), offset(&self.invoked), offset(&self.stored),
+            offset(&self.terminal), offset(&self.sending), offset(&self.sent), offset(&self.received),
+        )
+    }
+}
+
+/// The caller holds only the timing data after enqueue, never the result sender.
+struct JsScriptSink {
+    sender: Mutex<Option<tokio::sync::oneshot::Sender<JsExecutionResult<Option<Value>>>>>,
+    timing: Arc<JsDeliveryTiming>,
+}
+
+type JsScriptCompletion = Arc<JsScriptSink>;
 
 /// Completes a call once without holding the result lock while waking its caller.
 fn completeScriptExecution(
@@ -309,11 +357,14 @@ fn completeScriptExecution(
     result: JsExecutionResult<Option<Value>>,
 ) {
     let sender = completion
+        .sender
         .lock()
         .expect("JavaScript completion mutex poisoned")
         .take();
     if let Some(sender) = sender {
+        let _ = completion.timing.sending.set(Instant::now());
         let _ = sender.send(result);
+        let _ = completion.timing.sent.set(Instant::now());
     }
 }
 
@@ -582,7 +633,11 @@ impl JsEngineWorker {
                 .map(|traceId| JsIpcTiming::new(traceId.to_string(), callId.clone(), "execution", functionName.clone()))
                 .transpose().map_err(javaScriptExecutionErrorFromHost)?;
             let (sender, receiver) = tokio::sync::oneshot::channel();
-            let completion = Arc::new(Mutex::new(Some(sender)));
+            let delivery = Arc::new(JsDeliveryTiming::new());
+            let completion = Arc::new(JsScriptSink {
+                sender: Mutex::new(Some(sender)),
+                timing: delivery.clone(),
+            });
             let cancelled = Arc::new(AtomicBool::new(false));
             let mut lease = JsScriptRequestLease {
                 worker: worker.clone(),
@@ -610,10 +665,18 @@ impl JsEngineWorker {
             let completionForStart = completion.clone();
             let timingForStart = request.ipcTiming.clone();
             let aliveForStart = worker.alive.clone();
+            let stateId = worker.stateHandle.id;
+            let startId = callId.clone();
             let task = scriptRequestStepTask(JsScriptRequestStep::Start(request));
             worker.runtimeHost.enqueueHostJavaScriptRuntimeStateTask(
                 worker.stateHandle, interrupt,
                 Box::new(move |state, interrupt| Box::pin(scopedJavaScriptTask(async move {
+                    let _ = completionForStart.timing.dequeued.set(Instant::now());
+                    JsPollTrace::start_call(&startId);
+                    AppLogger::trace("JsNode", &format!(
+                        "build=2081 node=dequeue state={stateId} thread={:?} callId={startId}",
+                        std::thread::current().id(),
+                    ));
                     let result = async {
                         if let Some(timing) = &timingForStart {
                             timing.mark("schedulerWaitMs").map_err(javaScriptExecutionErrorFromHost)?;
@@ -630,10 +693,16 @@ impl JsEngineWorker {
                     Ok(Box::new(()) as HostJavaScriptRuntimeStateOutput)
                 }))),
             ).map_err(javaScriptExecutionErrorFromHost)?;
+            AppLogger::trace("JsNode", &format!(
+                "build=2081 node=queued state={stateId} callId={callId} timeoutMs={}",
+                deadline.map_or(0, |(_, millis)| millis),
+            ));
             // The queued task owns completion; dropping an unstarted task must disconnect its caller.
             drop(completion);
             let completion = async {
-                receiver.await.map_err(|_| {
+                let message = receiver.await;
+                let _ = delivery.received.set(Instant::now());
+                message.map_err(|_| {
                     JsExecutionError::worker_unavailable("JavaScript execution completion channel disconnected")
                 }).and_then(|result| result)
             };
@@ -651,12 +720,14 @@ impl JsEngineWorker {
                 }
                 None => completion.await,
             };
+            let finished = Instant::now();
             let outcome = match &result {
                 Ok(_) => "success".to_string(),
                 Err(error) => format!("error kind={:?} error={}", error.kind, summarizeText(&error.message)),
             };
             AppLogger::trace("JsExecutionTiming", &format!(
-                "kind=js_finish callId={callId} outcome={outcome}",
+                "kind=js_finish callId={callId} outcome={outcome} state={stateId} delivery=r3{}",
+                delivery.summary(finished),
             ));
             if let Some(timing) = ipcTiming {
                 timing.mark("resultReturnMs").map_err(javaScriptExecutionErrorFromHost)?;
@@ -1314,6 +1385,7 @@ impl JsEngineState {
                         "JavaScript execution was cancelled",
                     ));
                 }
+                JsPollTrace::node("initialize");
                 let pending = self.startScriptFunctionForRequest(request).await?;
                 if let Some(timing) = &pending.context.ipcTiming {
                     timing.mark("startSyncMs").map_err(javaScriptExecutionErrorFromHost)?;
@@ -1323,6 +1395,7 @@ impl JsEngineState {
                 self.advanceJavaScriptExecutions(interrupt).await
             }
             JsScriptRequestStep::Cancel(callId) => {
+                JsPollTrace::node("cancel");
                 if let Some(pending) = self.pendingScriptExecutions.remove(&callId) {
                     installThreadLocalCallContext(&pending.context);
                     self.cancelJavaScriptExecutionAsync(&callId).await;
@@ -1420,11 +1493,16 @@ impl JsEngineState {
             clearNativeExecutionSession(&callId);
             let invokeAtMs = currentTimeMillisU128();
             let scriptBytes = script.len();
+            JsPollTrace::node("register_source");
             let sourceCount = self.registeredScriptSources.len();
             let sourceId = self.registerScriptSourceAsync(&script).await.map_err(JsExecutionError::runtime)?;
             let sourceRegistered = self.registeredScriptSources.len() != sourceCount;
             let toolPkgContext = toolPkgCallContext(self.toolPkgContext.as_ref(), &effectiveParams)
                 .map_err(JsExecutionError::invalid_request)?;
+            JsPollTrace::node("invoke");
+            AppLogger::trace("JsNode", &format!(
+                "build=2081 node=invoke thread={:?} callId={callId}", std::thread::current().id(),
+            ));
             let invocation = self.runtime.executeHostJavaScriptCommand(HostJavaScriptCommand::Call(
                 "__operitExecuteScriptFunction",
                 &[
@@ -1436,6 +1514,8 @@ impl JsEngineState {
                     toolPkgContext,
                 ],
             )).await;
+            let _ = completion.timing.invoked.set(Instant::now());
+            JsPollTrace::node("invoke_return");
             let completedAtMs = currentTimeMillisU128();
             AppLogger::trace("JsExecutionTiming", &format!(
                 "kind=js_start callId={} function={} scriptBytes={} sourceRegistered={} queueMs={} initializeMs={} invokeMs={}",
@@ -1768,7 +1848,9 @@ impl JsEngineState {
     ) -> JsExecutionResult<()> {
         let _logBatch = AppLogger::batch_file_writes();
         let scope = ExecutionScope::enter(self, None);
+        JsPollTrace::node("advance");
         let jobs = self.advanceDetachedJavaScriptExecution().await;
+        JsPollTrace::node("sessions");
         let interruptedCall = CURRENT_SCRIPT_OWNER.with(|current| {
             current.borrow().as_ref().and_then(|(owner, token)| {
                 token.shouldInterrupt().then(|| (owner.clone(), token.didTimeOut()))
@@ -1799,6 +1881,13 @@ impl JsEngineState {
                     .pendingScriptExecutions
                     .remove(&callId)
                     .expect("terminal JavaScript session must remain registered");
+                let trace = &pending.completion.timing;
+                let _ = trace.terminal.set(Instant::now());
+                CURRENT_CALL_RESULTS.with(|results| {
+                    if let Some((_, stored)) = results.borrow().get(&callId) {
+                        let _ = trace.stored.set(*stored);
+                    }
+                });
                 installThreadLocalCallContext(&pending.context);
                 if result.is_ok() && CURRENT_DETACHED_RESULTS.with(|calls| calls.borrow_mut().remove(&callId)) {
                     let mut context = pending.context.clone();
@@ -1818,6 +1907,7 @@ impl JsEngineState {
                     }
                 }
                 // Retain detached context before publishing the primary result.
+                JsPollTrace::node("publish");
                 completeScriptExecution(&pending.completion, result);
             }
         }
@@ -1829,6 +1919,7 @@ impl JsEngineState {
     /// Advances detached JavaScript calls after their original request has returned.
     async fn advanceDetachedJavaScriptExecution(&mut self) -> Result<(), String> {
         self.installActiveCallContexts();
+        JsPollTrace::node("list_detached");
         let ids = self
             .runtime
             .executeHostJavaScriptCommand(HostJavaScriptCommand::Call("__operitGetDetachedCallIds", &[])).await
@@ -1838,6 +1929,7 @@ impl JsEngineState {
         loop {
             match self.asyncCallbackReceiver.try_recv() {
                 Ok(callback) => {
+                    JsPollTrace::node("callback");
                     self.deliverAsyncCallback(callback).await?;
                     self.runJavaScriptJobsAsync().await?;
                 }
@@ -1848,6 +1940,7 @@ impl JsEngineState {
             }
         }
         for callId in ids {
+            JsPollTrace::node("prepare_detached");
             let prepared = self
                 .runtime
                 .executeHostJavaScriptCommand(HostJavaScriptCommand::Call("__operitPrepareDetachedCall", &[Value::String(callId)])).await
@@ -1862,6 +1955,7 @@ impl JsEngineState {
         loop {
             match self.asyncCallbackReceiver.try_recv() {
                 Ok(callback) => {
+                    JsPollTrace::node("callback");
                     self.deliverAsyncCallback(callback).await?;
                     self.runJavaScriptJobsAsync().await?;
                 }
@@ -1871,6 +1965,7 @@ impl JsEngineState {
                 }
             }
         }
+        JsPollTrace::node("active_detached");
         let activeIds = self
             .runtime
             .executeHostJavaScriptCommand(HostJavaScriptCommand::Call("__operitGetDetachedCallIds", &[])).await
@@ -1883,6 +1978,7 @@ impl JsEngineState {
             .filter(|callId| !activeIds.iter().any(|activeId| activeId == *callId))
             .cloned()
             .collect::<Vec<_>>();
+        JsPollTrace::node("finalize_detached");
         for callId in completedCallIds {
             if self.hostTasks.cancel(&callId) {
                 self.runtime.executeHostJavaScriptCommand(HostJavaScriptCommand::Cancel(&callId)).await
@@ -1909,6 +2005,7 @@ impl JsEngineState {
 
     /// Lets the platform execute Promise jobs without synchronously blocking the caller.
     async fn runJavaScriptJobsAsync(&mut self) -> Result<(), String> {
+        JsPollTrace::node("jobs");
         self.runtime.executeHostJavaScriptCommand(HostJavaScriptCommand::Jobs).await
             .map(|_| ()).map_err(|error| error.to_string())
     }
@@ -3163,7 +3260,7 @@ fn executeHostOperation(name: &str, arguments: Vec<impl Into<operit_host_api::Ho
                 return Err(HostError::new("Completion requires an active owning call"));
             }
             CURRENT_CALL_RESULTS.with(|results| {
-                results.borrow_mut().insert(callId, Ok(value));
+                results.borrow_mut().insert(callId, (Ok(value), Instant::now()));
             });
             Ok(Value::Null)
         }
@@ -3611,7 +3708,7 @@ fn storeExecutionResult(callId: String, result: String) -> HostResult<()> {
         return Err(HostError::new("Completion requires an active owning call"));
     }
     CURRENT_CALL_RESULTS.with(|results| {
-        results.borrow_mut().insert(callId, Ok(Value::String(result)));
+        results.borrow_mut().insert(callId, (Ok(Value::String(result)), Instant::now()));
     });
     Ok(())
 }
@@ -3634,7 +3731,7 @@ fn storeExecutionError(callId: String, error: Value) -> HostResult<()> {
         listener.on_failed(&callId, &payload);
     }
     CURRENT_CALL_RESULTS.with(|results| {
-        results.borrow_mut().insert(callId, Err(failure));
+        results.borrow_mut().insert(callId, (Err(failure), Instant::now()));
     });
     Ok(())
 }
@@ -3826,7 +3923,9 @@ fn parseBooleanFlag(value: &str) -> bool {
 
 #[allow(non_snake_case)]
 fn readNativeExecutionSession(callId: &str) -> Option<JsExecutionResult<Value>> {
-    CURRENT_CALL_RESULTS.with(|results| results.borrow().get(callId).cloned())
+    CURRENT_CALL_RESULTS.with(|results| {
+        results.borrow().get(callId).map(|(result, _)| result.clone())
+    })
 }
 
 #[allow(non_snake_case)]

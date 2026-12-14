@@ -2615,6 +2615,8 @@
   "deviceSpaceNoRequests": "暂无申请",
   "workspaceUndo": "撤销",
   "workspaceRedo": "重做",
+  "workspaceCopyAll": "复制全部",
+  "workspaceShareFile": "分享文件",
   "workspaceInsertSymbol": "插入 {symbol}",
   "@workspaceInsertSymbol": {
     "placeholders": {

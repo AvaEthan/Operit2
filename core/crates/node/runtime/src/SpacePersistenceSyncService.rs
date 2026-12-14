@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Instant;
 
 use crate::CoreNodeRouter::{CoreNodeLocalRuntime, CoreNodeRouter};
 
@@ -410,9 +411,12 @@ impl SpacePersistenceSyncService {
         // policy no longer admits this device it retires itself here, and a
         // duplicate delivery of the same command is a no-op.
         {
+            let stageStartedAt = Instant::now();
             let service = crate::RuntimeRemoteLinkService::RuntimeRemoteLinkService::newWithRouter(
                 (*self.state.localRuntime).clone(), self.state.nodeRouter.clone());
-            if let Err(error) = service.retireRemovedDevice().await {
+            let retirementResult = service.retireRemovedDevice().await;
+            recordSlowSyncStage("retire_removed_device", stageStartedAt);
+            if let Err(error) = retirementResult {
                 operit_util::AppLogger::AppLogger::w(
                     "SpacePersistenceSyncService",
                     &format!("Removed-device retirement check failed: {error}"),
@@ -421,10 +425,14 @@ impl SpacePersistenceSyncService {
         }
         let mut errors = Vec::new();
         if scanWorkspace {
-            if let Err(error) = crate::fault_isolation::run("scan workspace files", || self.workspaceFiles().scan().map(|_| ())) {
+            let stageStartedAt = Instant::now();
+            let scanResult = crate::fault_isolation::run("scan workspace files", || self.workspaceFiles().scan().map(|_| ()));
+            recordSlowSyncStage("workspace_scan", stageStartedAt);
+            if let Err(error) = scanResult {
                 errors.push(error);
             }
         }
+        let setupStart = Instant::now();
         let services = self.state.nodeRouter.nodeServices()?;
         let activePeers = services.peers().activePeerNodeIds().map_err(|error| error.to_string())?;
         let localNodeId = self.state.nodeRouter.localNodeId();
@@ -432,15 +440,24 @@ impl SpacePersistenceSyncService {
         services.peers().publishConnectionState().map_err(|error| error.to_string())?;
         let service = crate::RuntimeRemoteLinkService::RuntimeRemoteLinkService::newWithRouter(
             (*self.state.localRuntime).clone(), self.state.nodeRouter.clone());
+        recordSlowSyncStage("peer_setup", setupStart);
+        let departuresStart = Instant::now();
         if let Err(error) = crate::fault_isolation::operation("deliver Space departures",
             crate::NodeSpaceService::space_departure::synchronize(&service)).await { errors.push(error); }
-        let localStateSummary = self.localStateSummary().await?;
+        recordSlowSyncStage("space_departures", departuresStart);
+        let localSummaryStartedAt = Instant::now();
+        let summaryResult = self.localStateSummary().await;
+        recordSlowSyncStage("local_state_summary", localSummaryStartedAt);
+        let localStateSummary = summaryResult?;
         let mut cycleDecisions = BTreeMap::<String, bool>::new();
         let membershipBeforeExchange = self.state.spaceStore.space()?.members.into_iter().collect::<BTreeSet<_>>();
         // An authenticated carrier is duplex. The listener must reconcile its
         // inbound peers too before using the old member projection for routing.
+        let pairedProjectionStartedAt = Instant::now();
+        let mut pairedProjectionCount = 0u64;
         for peerNodeId in services.peers().pairedPeers().map_err(|error| error.to_string())?.into_iter().map(|peer| peer.nodeId) {
             if !activePeers.contains(&peerNodeId) { continue; }
+            pairedProjectionCount += 1;
             match control.nodeIsDisconnected(&peerNodeId) {
                 Ok(false) => {},
                 Ok(true) => continue,
@@ -470,8 +487,11 @@ impl SpacePersistenceSyncService {
                 cycleDecisions.insert(peerNodeId.clone(), false);
             }
         }
+        recordSlowSyncStageWithCount("paired_projections", pairedProjectionStartedAt, pairedProjectionCount);
         let space = self.state.spaceStore.space()?;
         self.state.progress.retain(&space.spaceId, &space.members);
+        let reachablePeerSyncStartedAt = Instant::now();
+        let mut reachablePeerSyncCount = 0u64;
         for targetNodeId in space.members {
             if targetNodeId == localNodeId {
                 continue;
@@ -490,10 +510,13 @@ impl SpacePersistenceSyncService {
             {
                 continue;
             }
-            if let Err(error) = self
+            reachablePeerSyncCount += 1;
+            let peerSyncStartedAt = Instant::now();
+            let peerSyncResult = self
                 .synchronizeReachablePeerForReason(targetNodeId.clone(), 512, "change_gate")
-                .await
-            {
+                .await;
+            recordSlowSyncStageWithTarget("reachable_peer_sync", peerSyncStartedAt, &targetNodeId);
+            if let Err(error) = peerSyncResult {
                 errors.push(format!(
                     "CoreNode {} reachable persistence sync: {error}",
                     targetNodeId
@@ -501,6 +524,7 @@ impl SpacePersistenceSyncService {
                 continue;
             }
         }
+        recordSlowSyncStageWithCount("reachable_peers_total", reachablePeerSyncStartedAt, reachablePeerSyncCount);
         if !errors.is_empty() {
             return Err(errors.join(" | "));
         }
@@ -1523,6 +1547,29 @@ where
 fn pendingOperationIds(report: &Value) -> BTreeSet<String> {
     report.get("pendingOperationIds").and_then(Value::as_array).into_iter().flatten()
         .filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// Reports slow sync phases without changing their scheduling or control flow.
+fn recordSlowSyncStage(stage: &str, startedAt: Instant) {
+    recordSlowSyncStageWithTarget(stage, startedAt, "-");
+}
+
+fn recordSlowSyncStageWithTarget(stage: &str, startedAt: Instant, target: &str) {
+    let elapsedMs = startedAt.elapsed().as_millis();
+    if elapsedMs >= 250 {
+        operit_util::AppLogger::AppLogger::trace("CoreSyncTrace", &format!(
+            "sync_stage.slow stage={stage} target={target} elapsedMs={elapsedMs}"
+        ));
+    }
+}
+
+fn recordSlowSyncStageWithCount(stage: &str, startedAt: Instant, count: u64) {
+    let elapsedMs = startedAt.elapsed().as_millis();
+    if elapsedMs >= 250 {
+        operit_util::AppLogger::AppLogger::trace("CoreSyncTrace", &format!(
+            "sync_stage.slow stage={stage} count={count} elapsedMs={elapsedMs}"
+        ));
+    }
 }
 
 /// Reports slow synchronization steps without logging business payloads or adding another dispatch path.

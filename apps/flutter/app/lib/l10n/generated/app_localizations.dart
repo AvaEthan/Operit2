@@ -9288,6 +9288,18 @@ abstract class AppLocalizations {
   /// **'Redo'**
   String get workspaceRedo;
 
+  /// No description provided for @workspaceCopyAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy all'**
+  String get workspaceCopyAll;
+
+  /// No description provided for @workspaceShareFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Share file'**
+  String get workspaceShareFile;
+
   /// No description provided for @workspaceInsertSymbol.
   ///
   /// In en, this message translates to:

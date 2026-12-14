@@ -258,12 +258,15 @@ internal object OperitDocumentManagement {
             setDataAndType(DocumentsContract.buildRootUri("${activity.packageName}.data.documents", "private"),
                 Root.MIME_TYPE_ITEM)
         }
-        val manager = checkNotNull(activity.packageManager.queryIntentActivities(intent,
-            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY).firstOrNull()) {
-            "No system document manager can browse the application data root"
-        }
+        val manager = activity.packageManager.queryIntentActivities(intent,
+            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY).firstOrNull()
+            ?: return openDirectory(activity, File(activity.applicationInfo.dataDir))
         // Resolve the exact browse contract and exclude Operit's attachment VIEW handler.
         intent.setClassName(manager.activityInfo.packageName, manager.activityInfo.name)
-        activity.startActivity(intent)
+        try {
+            activity.startActivity(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            openDirectory(activity, File(activity.applicationInfo.dataDir))
+        }
     }
 }

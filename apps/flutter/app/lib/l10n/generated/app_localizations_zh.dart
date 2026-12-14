@@ -5043,6 +5043,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get workspaceRedo => '重做';
 
   @override
+  String get workspaceCopyAll => '复制全部';
+
+  @override
+  String get workspaceShareFile => '分享文件';
+
+  @override
   String workspaceInsertSymbol(String symbol) {
     return '插入 $symbol';
   }

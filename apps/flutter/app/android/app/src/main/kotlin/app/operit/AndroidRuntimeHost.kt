@@ -245,6 +245,11 @@ class AndroidRuntimeHost(context: Context) {
         }
     }
 
+    /** Resolve only the selected identity, without preparing terminal assets. */
+    fun diagnosticDirectory(): File = synchronized(runtimeLock) {
+        File(configuredStorageRootsLocked().first, "logs")
+    }
+
     /** Prepares Android runtime assets for the configured storage roots. */
     fun prepareAndroidRuntimePaths(): AndroidRuntimePaths {
         val roots = synchronized(runtimeLock) { configuredStorageRootsLocked() }

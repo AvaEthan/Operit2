@@ -2722,6 +2722,8 @@
   "deviceSpaceNoRequests": "No requests",
   "workspaceUndo": "Undo",
   "workspaceRedo": "Redo",
+  "workspaceCopyAll": "Copy all",
+  "workspaceShareFile": "Share file",
   "workspaceInsertSymbol": "Insert {symbol}",
   "@workspaceInsertSymbol": {
     "placeholders": {

@@ -1,4 +1,6 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -216,6 +218,8 @@ fn build_base_payload(tool: &AITool) -> Value {
 
 /// Delivers lifecycle notifications to their actual registered main-runtime handlers.
 fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value) {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    let notificationId = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let runtime = runtime.to_owned();
     let eventName = eventName.to_owned();
     // The shared pipeline enters this hook's scope before dispatching its notification.
@@ -223,14 +227,22 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
         .expect("Tool lifecycle notifications require the native invocation context");
     let executionContext = invocationContext.turnSnapshot().cloned();
     super::ToolPkgHookBridgeSupport::scheduleToolPkgNotification(
-        "operit-toolpkg-notification",
+        format!("tool_lifecycle:{eventName} notificationId={notificationId}"),
         move || {
             Box::pin(invocationContext.scope(async move {
                 let runtime = &runtime;
                 let eventName = &eventName;
-                let manager = match RuntimePackageManager::readySnapshot(
+                let snapshotStart = Instant::now();
+                let snapshot = RuntimePackageManager::readySnapshot(
                     runtime.tool_handler().getOrCreatePackageManager(),
-                ).await {
+                ).await;
+                let snapshotMs = snapshotStart.elapsed().as_millis();
+                if snapshotMs >= 100 {
+                    operit_util::AppLogger::AppLogger::trace("ToolPkgHookTrace", &format!(
+                        "lifecycle_hook.prepare notificationId={notificationId} event={eventName} stage=snapshot elapsedMs={snapshotMs}"
+                    ));
+                }
+                let manager = match snapshot {
                     Ok(manager) => manager,
                     Err(error) => {
                         ChainLogger::error(PLUGIN_CHAIN, "plugin.toolpkg.tool_lifecycle.snapshot.error", &[("error", error)]);
@@ -245,6 +257,7 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
                         functionSource: hook.functionSource,
                     }));
                 for hook in hooks {
+                    let prepareStart = Instant::now();
                     let ownerContext = match ToolPkgToolLifecycleBridge::executionContextForOwner(
                         &manager, executionContext.as_ref(), &hook.containerPackageName,
                     ) {
@@ -256,6 +269,13 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
                     };
                     let mut payload = eventPayload.clone();
                     payload["runtimeContext"] = ownerContext;
+                    let prepareMs = prepareStart.elapsed().as_millis();
+                    if prepareMs >= 100 {
+                        operit_util::AppLogger::AppLogger::trace("ToolPkgHookTrace", &format!(
+                            "lifecycle_hook.prepare notificationId={notificationId} event={eventName} stage=context_payload package={} hookId={} elapsedMs={prepareMs}",
+                            hook.containerPackageName, hook.hookId,
+                        ));
+                    }
                     ChainLogger::verbose_with_level(
                         PLUGIN_CHAIN,
                         "plugin.toolpkg.tool_lifecycle.run.start",
@@ -267,7 +287,8 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
                         ],
                         operit_util::AppLogger::VERBOSE_LEVEL_3,
                     );
-                    match manager
+                    let hookStartedAt = Instant::now();
+                    let hookResult = manager
                         .runToolPkgMainHook(
                             &hook.containerPackageName,
                             &hook.functionName,
@@ -280,8 +301,22 @@ fn deliver(runtime: &ToolPkgBridgeRuntime, eventName: &str, eventPayload: Value)
                             None,
                             None,
                         )
-                        .await
-                    {
+                        .await;
+                    let hookElapsedMs = hookStartedAt.elapsed().as_millis();
+                    if hookElapsedMs >= 100 {
+                        operit_util::AppLogger::AppLogger::trace(
+                            "ToolPkgHookTrace",
+                            &format!(
+                                "lifecycle_hook.elapsed notificationId={notificationId} event={} package={} hookId={} elapsedMs={} outcome={}",
+                                eventName,
+                                hook.containerPackageName,
+                                hook.hookId,
+                                hookElapsedMs,
+                                if hookResult.is_ok() { "ok" } else { "error" },
+                            ),
+                        );
+                    }
+                    match hookResult {
                         Ok(_) => ChainLogger::verbose_with_level(
                             PLUGIN_CHAIN,
                             "plugin.toolpkg.tool_lifecycle.run.done",

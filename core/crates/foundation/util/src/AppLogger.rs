@@ -38,10 +38,8 @@ pub const VERBOSE_LEVEL_6: i32 = 6;
 
 const TOOLPKG_LOG_TAG: &str = "ToolPkg";
 
-/// Size cap for one log file; crossing it evicts the oldest records.
+/// Rotate whole volumes, including oversized files left by an interrupted run.
 const LOG_FILE_MAX_BYTES: i64 = 32 * 1024 * 1024;
-/// Newest bytes kept after one log file eviction pass.
-const LOG_FILE_KEEP_BYTES: i64 = 16 * 1024 * 1024;
 /// Archive generations retained beside the live log (`.1` newest … `.N` oldest).
 const LOG_ARCHIVE_GENERATIONS: usize = 15;
 /// Cap for the in-memory entry history.
@@ -719,53 +717,7 @@ fn push_entry_capped(entries: &mut Vec<LogEntry>, entry: LogEntry) {
     }
 }
 
-/// Drops the oldest records of one log file once it exceeds the size cap.
-/// Returns preparation failures without re-entering the logger.
-fn evict_log_file_oldest(
-    file_system_host: &Arc<VisualFileSystem>,
-    path: &str,
-) -> Result<(), String> {
-    let metadata = file_system_host
-        .fileExists(path)
-        .map_err(|error| error.to_string())?;
-    if !metadata.exists || metadata.isDirectory || metadata.size <= LOG_FILE_MAX_BYTES {
-        return Ok(());
-    }
-    let content = file_system_host
-        .readFile(path)
-        .map_err(|error| error.to_string())?;
-    let Some(kept) = newest_log_records(&content, LOG_FILE_KEEP_BYTES as usize) else {
-        return Err(format!(
-            "Oversized log contains no complete records to retain: '{path}'"
-        ));
-    };
-    let mut trimmed = format!(
-        "{} I/AppLogger: log file exceeded the size limit; oldest records evicted\n",
-        format_timestamp_ms(operit_host_api::TimeUtils::currentTimeMillisU128())
-    );
-    trimmed.push_str(&kept);
-    file_system_host
-        .writeFile(path, &trimmed, false)
-        .map_err(|error| error.to_string())
-}
-
-/// Returns the newest records of one log text, keeping at most `keep_bytes`
-/// bytes and starting at a record boundary; `None` when nothing can be kept.
-fn newest_log_records(content: &str, keep_bytes: usize) -> Option<String> {
-    if content.len() <= keep_bytes {
-        return Some(content.to_string());
-    }
-    let mut cut = content.len() - keep_bytes;
-    while cut < content.len() && !content.is_char_boundary(cut) {
-        cut += 1;
-    }
-    match content[cut..].find('\n') {
-        Some(offset) => Some(content[cut + offset + 1..].to_string()),
-        None => None,
-    }
-}
-
-/// Creates an empty log file through the host when the path is absent.
+/// Preserve the previous run as a complete generation, even without a final newline.
 fn ensure_log_file(file_system_host: &Arc<VisualFileSystem>, path: &str) -> Result<(), String> {
     let _file_guard = FILE_WRITE_LOCK
         .lock()
@@ -790,9 +742,14 @@ fn ensure_log_file(file_system_host: &Arc<VisualFileSystem>, path: &str) -> Resu
         file_system_host
             .writeFile(path, "", false)
             .map_err(|error| format!("Cannot create log file '{path}': {}", error.to_string()))?;
-    } else if !metadata.isDirectory {
-        // Trims oversized logs left behind by previous runs at bind time.
-        evict_log_file_oldest(file_system_host, path)?;
+    } else if metadata.size > LOG_FILE_MAX_BYTES {
+        rotate_log_file(file_system_host, path)
+            .map_err(|()| format!("Cannot rotate oversized log file: {path}"))?;
+    }
+    #[cfg(target_os = "android")]
+    if path.starts_with("/virtual/android/sdcard/") {
+        // An existing public file can be readable but not writable after revocation.
+        file_system_host.openAppendFile(path)?;
     }
     Ok(())
 }
@@ -900,7 +857,11 @@ fn format_timestamp_ms(timestamp_ms: u128) -> String {
     };
     datetime
         .with_timezone(&Local)
-        .format("%H:%M:%S%.3f")
+        .format(if cfg!(target_os = "android") {
+            "%H:%M:%S%.3f %Y-%m-%d %:z"
+        } else {
+            "%H:%M:%S%.3f"
+        })
         .to_string()
 }
 

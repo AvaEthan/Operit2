@@ -483,7 +483,7 @@ class _DataRescueScreenState extends State<_DataRescueScreen> {
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Operit2 数据救援 / Data Rescue'),
+          title: const Text('数据救援 · app.operit.test'),
           automaticallyImplyLeading: false,
         ),
         body: Center(
@@ -523,6 +523,8 @@ class _DataRescueScreenState extends State<_DataRescueScreen> {
                         icon: const Icon(Icons.folder_open),
                         label: const Text('管理应用文件'),
                       ),
+                    if (widget.canManageFiles)
+                      const Text('私有数据目录（含终端文件）。建议先复制备份，勿移动或删除原件。'),
                     if (files != null)
                       FilledButton.icon(
                         onPressed: ready ? _restore : null,

@@ -2,6 +2,9 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import '../bridge/PlatformCoreProxy.dart';
 import '../bridge/ProxyCoreRuntimeBridge.dart';
@@ -23,6 +26,20 @@ String? _lastWriteError;
 
 /// Tracked size of the persistent log in bytes; drives oldest-first eviction.
 int _fileBytes = 0;
+
+const _channel = MethodChannel('operit/runtime');
+const _androidVolumeBytes = 4 * 1024 * 1024;
+
+Future<int> _prepareClient({bool clear = false}) async {
+  final size = await _channel.invokeMethod<int>('prepareClientLog', clear);
+  if (size == null) throw StateError('Client log size unavailable');
+  return size;
+}
+
+Future<bool> flushForArchive() async {
+  await _writeQueue;
+  return _logPath != null && _lastWriteError == null && _pendingLines.isEmpty;
+}
 
 /// Initializes the memory-backed logger backend.
 Future<void> initialize() async {
@@ -85,6 +102,7 @@ Future<void> clear() async {
     _fileBytes = 0;
     final path = _logPath;
     if (path != null) {
+      if (Platform.isAndroid) await _prepareClient(clear: true);
       await _clients.repositoryRuntimeStorageRepository.writeText(
         path: path,
         content: '',
@@ -132,6 +150,11 @@ void _requireInitialized() {
 Future<void> _attachPersistentStorageNow() async {
   final path = await _clients.repositoryRuntimeStorageRepository
       .clientLogPath();
+  if (Platform.isAndroid) {
+    _fileBytes = await _prepareClient();
+    _logPath = path;
+    return;
+  }
   _logPath = path;
   // Seeds the byte counter from the current sink contents; runtime storage
   // exposes no stat API, so legacy oversized logs are read once here and
@@ -161,6 +184,10 @@ Future<void> _flushPendingLines() async {
 /// Drops the oldest records once the persistent log crosses its byte cap.
 Future<void> _evictOldestRecordsIfOversized(String path, String appended) async {
   _fileBytes += utf8.encode(appended).length;
+  if (Platform.isAndroid) {
+    if (_fileBytes > _androidVolumeBytes) _fileBytes = await _prepareClient();
+    return;
+  }
   if (_fileBytes <= clientLogMaxBytes) {
     return;
   }

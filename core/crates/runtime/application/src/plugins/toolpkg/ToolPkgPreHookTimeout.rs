@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use operit_util::AppLogger::AppLogger;
 
 use crate::data::preferences::ApiPreferences::ApiPreferences;
 use operit_host_api::TimeUtils::currentTimeMillis;
@@ -94,6 +95,9 @@ impl ToolPkgPreHookTimeout {
         match budget {
             Some(budget) => {
                 let timeout = budget.remainingForHook(manager, packageName, hookId, stage)?;
+                AppLogger::trace("JsNode", &format!(
+                    "build=2081 node=hook_enter package={packageName} stage={stage} remainingMs={timeout}",
+                ));
                 let result = manager
                     .runToolPkgMainHookWithTimeoutMillis(
                         packageName,
