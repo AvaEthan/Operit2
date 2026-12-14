@@ -1964,6 +1964,7 @@ mod tests {
                 let mut runtime = template.clone();
                 runtime.packageName = format!("plugin-{index}");
                 runtime.messageProcessingPlugins.push(crate::toolpkg::ToolPkgParser::ToolPkgFunctionHookRuntime {
+                    nova_observer: false,
                     id: "display".into(), function: "display".into(),
                     functionSource: Some("x".repeat(128 * 1024)),
                 });

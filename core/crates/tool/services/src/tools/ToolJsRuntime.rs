@@ -606,6 +606,7 @@ mod dependency_api_tests {
             version: "1.1.0".to_string(),
             publicApi: Some("api.ts".to_string()),
             publicApis: vec![ToolPkgRegisteredFunctionHook {
+                nova_observer: false,
                 id: "run".to_string(),
                 function: "runExport".to_string(),
                 ..Default::default()

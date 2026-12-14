@@ -97,7 +97,7 @@ final class DiagnosticVolumes implements Closeable {
         if (inputs.isEmpty()) throw new IOException("No local log files available");
         boolean core = false, client = false;
         byte[] buffer = new byte[65536];
-        StringBuilder index = new StringBuilder("Operit Nova 2083; snapshot epochMs=")
+        StringBuilder index = new StringBuilder("Operit Nova 2084; snapshot epochMs=")
                 .append(System.currentTimeMillis()).append("\n.1 newest archive; larger numbers older. Review before sharing.\n");
         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(target)))) {
             zip.setLevel(1);

@@ -53,3 +53,20 @@ pub mod WaifuMessageProcessor;
 pub mod exceptions;
 pub mod stream;
 pub mod streamnative;
+
+pub mod nova_lanes;
+
+/// Count the serialized payload without allocating a second copy for admission.
+pub fn nova_json_bytes<T: serde::Serialize + ?Sized>(value: &T) -> Result<usize, String> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut count = Counter(0);
+    serde_json::to_writer(&mut count, value).map_err(|_| "JSON size unavailable".to_string())?;
+    Ok(count.0)
+}

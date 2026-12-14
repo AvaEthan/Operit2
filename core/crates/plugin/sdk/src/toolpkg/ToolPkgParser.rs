@@ -135,6 +135,8 @@ pub struct ToolPkgAppLifecycleHookRuntime {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ToolPkgFunctionHookRuntime {
+    #[serde(default)]
+    pub nova_observer: bool,
     pub id: String,
     pub function: String,
     #[serde(rename = "functionSource", alias = "function_source")]
@@ -386,6 +388,8 @@ pub struct ToolPkgRegisteredAppLifecycleHook {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ToolPkgRegisteredFunctionHook {
+    #[serde(default)]
+    pub nova_observer: bool,
     pub id: String,
     pub function: String,
     #[serde(rename = "functionSource", alias = "function_source")]
@@ -2215,6 +2219,7 @@ fn validateFunctionHooks(
             return Err(format!("{registryName}[{index}].function is required"));
         }
         runtimes.push(ToolPkgFunctionHookRuntime {
+            nova_observer: hook.nova_observer,
             id,
             function,
             functionSource: hook.functionSource.clone(),
@@ -3503,6 +3508,7 @@ mod public_api_tests {
             |_, _, _, _, _| std::future::ready(ToolPkgMainRegistrationParseResult::Success {
                 registration: ToolPkgMainRegistration {
                     publicApis: (0..methods).map(|_| ToolPkgRegisteredFunctionHook {
+                        nova_observer: false,
                         id: "run".to_string(), function: "runExport".to_string(), ..Default::default()
                     }).collect(),
                     ..Default::default()

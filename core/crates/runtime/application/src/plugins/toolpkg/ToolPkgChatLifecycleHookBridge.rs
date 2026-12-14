@@ -435,6 +435,7 @@ mod tests {
         ToolPkgContainerRuntime {
             packageName: owner.to_string(),
             chatLifecycleHooks: vec![ToolPkgFunctionHookRuntime {
+                nova_observer: false,
                 id: "creation".to_string(),
                 function: "beforeCreate".to_string(),
                 functionSource: None,
@@ -527,6 +528,7 @@ mod tests {
         duplicate
             .chatLifecycleHooks
             .push(ToolPkgFunctionHookRuntime {
+                nova_observer: false,
                 id: "another".to_string(),
                 function: "other".to_string(),
                 functionSource: None,

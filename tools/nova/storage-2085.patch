@@ -1,0 +1,61 @@
+diff --git a/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs b/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs
+index 673451a4bf0eda73552ecac2b18130c2d8cf019f..a0e78bb3845f597f6325e59c287246d8c0dbcec2 100644
+--- a/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs
++++ b/core/crates/tool/services/src/tools/defaultTool/standard/StandardStorageTools.rs
+@@ -49,6 +49,9 @@ impl SharedToolExecutor for StorageToolExecutor {
+     }
+ }
+ 
++#[path = "nova_storage.rs"]
++mod nova_storage;
++
+ /// Executes plugin storage through the current engine's owned session and runtime Hosts.
+ pub(crate) async fn executePluginStorage(
+     mut request: StorageRequest,
+@@ -56,6 +59,28 @@ pub(crate) async fn executePluginStorage(
+ ) -> Result<StorageRequestResultData, String> {
+     let (operation, group) = storageOperation(&request);
+     let owner = context.requirePluginOwner()?;
++    static GATE: OnceLock<nova_storage::Gate> = OnceLock::new();
++    let bytes = operit_util::nova_json_bytes(&request)?;
++    let registry = context.host().getOrCreatePackageManager();
++    let generation = registry.lock().map_err(|_| "Package manager mutex poisoned")?.nova_registry_generation();
++    let key = format!("{:p}:{owner}", std::sync::Arc::as_ptr(&registry));
++    let write = group == 1 || matches!(&request,
++        StorageRequest::Open { .. } | StorageRequest::OpenPreferences { .. }
++        | StorageRequest::PreferencesSchema { .. } | StorageRequest::PreferencesFinishEdit { .. });
++    let queuedAt = Instant::now();
++    let permit = GATE.get_or_init(Default::default).acquire(key, bytes, write).await.map_err(|reason| {
++        operit_util::AppLogger::AppLogger::e("StorageTrace", &format!(
++            "storage_gate.reject owner={owner} op={operation} bytes={bytes} reason={reason}"));
++        reason.to_owned()
++    })?;
++    let waitUs = queuedAt.elapsed().as_micros();
++    // The caller owns the actual I/O. No deferred writes on rejection or cancellation.
++    if context.requirePluginOwner()? != owner
++        || !std::sync::Arc::ptr_eq(&registry, &context.host().getOrCreatePackageManager())
++        || registry.lock().map_err(|_| "Package manager mutex poisoned")?.nova_registry_generation() != generation
++    {
++        return Err("storage_owner_changed".into());
++    }
+     let startedAt = Instant::now();
+     let mut timing = StorageTiming::default();
+     let result = (|| -> Result<StorageRequestResultData, String> {
+@@ -77,6 +102,17 @@ pub(crate) async fn executePluginStorage(
+         Ok(StorageRequestResultData::from(response))
+     })();
+     timing.total_us = startedAt.elapsed().as_micros() as u64;
++    let active = permit.active;
++    let queued = permit.queued;
++    drop(permit);
++    let outcome = match &result {
++        Ok(_) => "ok",
++        Err(e) if e.contains("Storage version conflict:") || e.contains("DataStore edit conflict:") => "conflict",
++        Err(_) => "error",
++    };
++    operit_util::AppLogger::AppLogger::trace("StorageTrace", &format!(
++        "storage_gate.elapsed owner={owner} op={operation} write={write} bytes={bytes} waitUs={waitUs} workUs={} active={active} queued={queued} outcome={outcome}",
++        timing.total_us));
+     recordStorageRequest(&owner, operation, group, timing, result.is_ok());
+     result
+ }

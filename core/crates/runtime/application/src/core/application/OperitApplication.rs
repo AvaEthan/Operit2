@@ -165,7 +165,7 @@ impl OperitApplication {
             if installed_here {
                 let now = operit_host_api::TimeUtils::currentTimeMillisU128();
                 AppLogger::i("OperitApplication", &format!(
-                    "build=2083 session={now}-{} log={}", std::process::id(),
+                    "build=2084 session={now}-{} log={}", std::process::id(),
                     AppLogger::get_log_file_path().unwrap_or_default(),
                 ));
             }

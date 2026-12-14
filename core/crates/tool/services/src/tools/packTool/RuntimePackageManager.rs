@@ -513,6 +513,9 @@ impl RuntimePackageManager {
         Self::withReady(manager, |manager| Ok(manager.clone())).await
     }
 
+    /// Detect stale lifecycle deliveries after a registry rescan.
+    pub fn nova_registry_generation(&self) -> u64 { self.registryScanGeneration }
+
     /// Captures only request-owned state after readiness without holding the owner across await.
     pub(crate) async fn withReady<T>(
         manager: Arc<Mutex<Self>>,
@@ -5883,6 +5886,7 @@ mod public_api_selection_tests {
     /// Creates a public-method declaration with an explicit exported handler.
     fn declaration(name: &str, function: &str) -> ToolPkgRegisteredFunctionHook {
         ToolPkgRegisteredFunctionHook {
+            nova_observer: false,
             id: name.to_string(),
             function: function.to_string(),
             functionSource: None,

@@ -674,7 +674,16 @@ pub fn buildToolPkgRegistrationBridgeScript(restrictHostCapabilities: bool) -> S
                 .implement(registerFunction('chatRuntimeHooks', 'registerChatRuntimeHook')),
             registerChatResponseHook: registerFunction('chatResponseHooks', 'registerChatResponseHook'),
             registerHostEventHook: registerFunction('hostEventHooks', 'registerHostEventHook'),
-            registerToolLifecycleHook: registerFunction('toolLifecycleHooks', 'registerToolLifecycleHook'),
+            registerToolLifecycleHook: function(definition) {
+                var hook = normalizeFunctionField(definition, 'function', 'registerToolLifecycleHook');
+                hook.nova_observer = false;
+                capture.toolLifecycleHooks.push(normalizeSpec(hook));
+            },
+            registerToolLifecycleObserver: function(definition) {
+                var hook = normalizeFunctionField(definition, 'function', 'registerToolLifecycleObserver');
+                hook.nova_observer = true;
+                capture.toolLifecycleHooks.push(normalizeSpec(hook));
+            },
             registerToolPermissionHook: registerFunction('toolPermissionHooks', 'registerToolPermissionHook'),
             registerPromptInputHook: registerFunction('promptInputHooks', 'registerPromptInputHook'),
             registerPromptHistoryHook: registerFunction('promptHistoryHooks', 'registerPromptHistoryHook'),

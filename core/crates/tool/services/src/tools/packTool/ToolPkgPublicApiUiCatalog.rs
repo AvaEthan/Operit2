@@ -114,6 +114,7 @@ mod tests {
             packageName: package.to_string(),
             publicApi: Some("src/api.ts".to_string()),
             publicApis: vec![ToolPkgRegisteredFunctionHook {
+                nova_observer: false,
                 id: api.to_string(),
                 function: "publishedCallback".to_string(),
                 functionSource: None,
