@@ -35,7 +35,7 @@ jobs:
           patch = pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch'
           subprocess.run(['git','apply','--cached',str(patch)],check=True)
           tree = subprocess.check_output(['git','write-tree'],text=True).strip()
-          if tree != '6dffbb7d68698c4c1d584e4718a080767e55496b': raise SystemExit('Unexpected Debug tree ' + tree)
+          if tree != '834370566b499b6fa69f9dc4c17434f4d658cc06': raise SystemExit('Unexpected Debug tree ' + tree)
           paths = subprocess.check_output(['git','diff','--cached','--name-only','-z'])
           subprocess.run(['git','checkout-index','--force','-z','--stdin'],input=paths,check=True)
           subprocess.run(['git','diff','--exit-code','--quiet'],check=True)
@@ -47,6 +47,8 @@ jobs:
           path: &runtime |
             apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/*.so
             apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin*
+      - name: Test download fallback and integrity
+        run: python3 tools/tests/test_android_source_fetch.py
       - if: steps.rt.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
@@ -91,7 +93,7 @@ jobs:
           patch = pathlib.Path(os.environ['RUNNER_TEMP']) / 'nova-debug.patch'
           subprocess.run(['git','apply','--cached',str(patch)],check=True)
           tree = subprocess.check_output(['git','write-tree'],text=True).strip()
-          if tree != '6dffbb7d68698c4c1d584e4718a080767e55496b': raise SystemExit('Unexpected Debug tree ' + tree)
+          if tree != '834370566b499b6fa69f9dc4c17434f4d658cc06': raise SystemExit('Unexpected Debug tree ' + tree)
           paths = subprocess.check_output(['git','diff','--cached','--name-only','-z'])
           subprocess.run(['git','checkout-index','--force','-z','--stdin'],input=paths,check=True)
           subprocess.run(['git','diff','--exit-code','--quiet'],check=True)
