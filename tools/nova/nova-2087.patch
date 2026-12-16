@@ -1,0 +1,1046 @@
+diff --git a/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java b/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java
+index f9e555eed990a46160cdfade3396df328036e971..aefd879683506ab3eba7d409fa224ce5f8a25e74 100644
+--- a/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java
++++ b/apps/flutter/app/android/app/src/main/java/app/operit/DiagnosticVolumes.java
+@@ -97,7 +97,7 @@ final class DiagnosticVolumes implements Closeable {
+         if (inputs.isEmpty()) throw new IOException("No local log files available");
+         boolean core = false, client = false;
+         byte[] buffer = new byte[65536];
+-        StringBuilder index = new StringBuilder("Operit Nova 2086; snapshot epochMs=")
++        StringBuilder index = new StringBuilder("Operit Nova 2087; snapshot epochMs=")
+                 .append(System.currentTimeMillis()).append("\n.1 newest archive; larger numbers older. Review before sharing.\n");
+         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(target)))) {
+             zip.setLevel(1);
+diff --git a/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventHandoff.kt b/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventHandoff.kt
+index 6997377081f9ab50e3ff33ae614ee111a0103fd9..f0c123d95df1ad59d60fc8d4f0263f4caafdb0f0 100644
+--- a/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventHandoff.kt
++++ b/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventHandoff.kt
+@@ -42,7 +42,7 @@ internal data class UndeliveredHostEventFire(
+ }
+ 
+ internal sealed class HostEventHandoffOutcome {
+-    /** Accepted by the executor; delivery has not necessarily completed. */
++    /** Accepted by the Android service or executor; delivery has not necessarily completed. */
+     object Submitted : HostEventHandoffOutcome()
+ 
+     object Delivered : HostEventHandoffOutcome()
+@@ -60,22 +60,32 @@ internal sealed class HostEventHandoffOutcome {
+ 
+ /** Separates delivery failures from failures to persist their diagnostic records. */
+ internal object HostEventHandoff {
++    /** Transfers a firing to Android without submitting native work on the receiver thread. */
+     fun begin(
+         schedule: AndroidHostEventSchedule,
+         firedAtMillis: Long,
+         storageReady: () -> Boolean,
+-        startCore: () -> Unit,
+-        submitBackground: (AndroidHostEventSchedule, Long) -> Unit,
++        startCore: (AndroidHostEventSchedule, Long) -> Unit,
+         retain: (UndeliveredHostEventFire) -> Unit,
+     ): HostEventHandoffOutcome {
+         try {
+             if (!storageReady()) {
+                 return HostEventHandoffOutcome.WaitingForStorage
+             }
+-            startCore()
++            startCore(schedule, firedAtMillis)
+         } catch (error: Throwable) {
+             return retainFailure(retain, schedule, firedAtMillis, HostEventHandoffStage.START_CORE, error)
+         }
++        return HostEventHandoffOutcome.Submitted
++    }
++
++    /** Submits native delivery only after the service has established foreground protection. */
++    fun submitDelivery(
++        schedule: AndroidHostEventSchedule,
++        firedAtMillis: Long,
++        submitBackground: (AndroidHostEventSchedule, Long) -> Unit,
++        retain: (UndeliveredHostEventFire) -> Unit,
++    ): HostEventHandoffOutcome {
+         try {
+             submitBackground(schedule, firedAtMillis)
+         } catch (error: Throwable) {
+@@ -84,6 +94,7 @@ internal object HostEventHandoff {
+         return HostEventHandoffOutcome.Submitted
+     }
+ 
++    /** Reports the actual Core acknowledgement separately from task acceptance. */
+     fun completeDelivery(
+         schedule: AndroidHostEventSchedule,
+         firedAtMillis: Long,
+@@ -98,6 +109,7 @@ internal object HostEventHandoff {
+         return HostEventHandoffOutcome.Delivered
+     }
+ 
++    /** Retains one failure while preserving any independent diagnostic storage error. */
+     private fun retainFailure(
+         retain: (UndeliveredHostEventFire) -> Unit,
+         schedule: AndroidHostEventSchedule,
+diff --git a/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventScheduler.kt b/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventScheduler.kt
+index 9c2b17c49902bedbcf42ef4f23decaa892d11a73..a0de906fb183fd73ab94b12fe4eb6724979ffe15 100644
+--- a/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventScheduler.kt
++++ b/apps/flutter/app/android/app/src/main/kotlin/app/operit/HostEventScheduler.kt
+@@ -288,6 +288,29 @@ object AndroidHostEventScheduler {
+         }
+     }
+ 
++    /** Records actual delivery results without treating service or executor acceptance as success. */
++    internal fun recordHandoffOutcome(context: Context, scheduleId: String, outcome: HostEventHandoffOutcome) {
++        when (outcome) {
++            is HostEventHandoffOutcome.Delivered -> recordDeliverySuccess(context, scheduleId)
++            is HostEventHandoffOutcome.Undelivered -> {
++                recordDeliveryFailure(context, scheduleId)
++                val retention = if (outcome.retentionError == null) "failure retained" else "failure NOT retained"
++                Log.e(
++                    logTag,
++                    "Host event delivery failed (scheduleId=${outcome.fire.scheduleId}, " +
++                        "stage=${outcome.fire.stage}); $retention; no retry",
++                    outcome.cause,
++                )
++                outcome.retentionError?.let { error ->
++                    Log.e(logTag, "Could not persist the undelivered host event ${outcome.fire.scheduleId}", error)
++                }
++            }
++            is HostEventHandoffOutcome.Submitted,
++            is HostEventHandoffOutcome.WaitingForStorage,
++            -> {}
++        }
++    }
++
+     /** Clears the consecutive failure count after one fire reached the runtime. */
+     internal fun recordDeliverySuccess(context: Context, scheduleId: String) {
+         val applicationContext = context.applicationContext
+@@ -418,10 +441,9 @@ class HostEventScheduleReceiver : BroadcastReceiver() {
+         private const val LOG_TAG = "HostEventScheduleReceiver"
+     }
+ 
+-    /** Consumes one alarm and transfers broadcast completion to an accepted background task. */
++    /** Consumes one alarm and finishes the broadcast after Android accepts the service intent. */
+     override fun onReceive(context: Context, intent: Intent) {
+         val pendingResult = goAsync()
+-        var submitted = false
+         try {
+             val scheduleId = intent.getStringExtra("scheduleId")
+             if (scheduleId.isNullOrBlank()) {
+@@ -452,46 +474,12 @@ class HostEventScheduleReceiver : BroadcastReceiver() {
+                 schedule = schedule,
+                 firedAtMillis = System.currentTimeMillis(),
+                 storageReady = { storageConfigured(context) },
+-                startCore = { OperitCoreService.start(context) },
+-                submitBackground = { fired, atMillis ->
+-                    val runtimeHost = AndroidCoreRuntime.get(context)
+-                    runtimeHost.runBackground {
+-                        try {
+-                            val delivery = HostEventHandoff.completeDelivery(
+-                                schedule = fired,
+-                                firedAtMillis = atMillis,
+-                                emit = {
+-                                    val handle = runtimeHost.ensureRuntimeHandle()
+-                                    val response = JSONObject(OperitRuntimeNative.emitHostRuntimeEventSchedule(
+-                                        handle,
+-                                        fired.scheduleId,
+-                                        fired.nextFireAtMillis,
+-                                        atMillis,
+-                                    ))
+-                                    check(response.getBoolean("ok")) {
+-                                        response.optString("error", "Core rejected Android host event schedule")
+-                                    }
+-                                },
+-                                retain = retain,
+-                            )
+-                            if (delivery is HostEventHandoffOutcome.Undelivered) {
+-                                AndroidHostEventScheduler.recordDeliveryFailure(context, fired.scheduleId)
+-                                logUndelivered(delivery)
+-                            } else {
+-                                AndroidHostEventScheduler.recordDeliverySuccess(context, fired.scheduleId)
+-                            }
+-                        } finally {
+-                            pendingResult.finish()
+-                        }
+-                    }
+-                },
++                startCore = { fired, atMillis -> OperitCoreService.deliverSchedule(context, fired, atMillis) },
+                 retain = retain,
+             )
+-            submitted = outcome is HostEventHandoffOutcome.Submitted
+             when (outcome) {
+                 is HostEventHandoffOutcome.Undelivered -> {
+-                    AndroidHostEventScheduler.recordDeliveryFailure(context, schedule.scheduleId)
+-                    logUndelivered(outcome)
++                    AndroidHostEventScheduler.recordHandoffOutcome(context, schedule.scheduleId, outcome)
+                 }
+                 is HostEventHandoffOutcome.WaitingForStorage -> {
+                     AndroidHostEventScheduler.recordDeliveryFailure(context, schedule.scheduleId)
+@@ -508,9 +496,7 @@ class HostEventScheduleReceiver : BroadcastReceiver() {
+         } catch (error: Exception) {
+             Log.e(LOG_TAG, "Host event schedule dispatch failed", error)
+         } finally {
+-            if (!submitted) {
+-                pendingResult.finish()
+-            }
++            pendingResult.finish()
+         }
+     }
+ 
+@@ -518,17 +504,4 @@ class HostEventScheduleReceiver : BroadcastReceiver() {
+     internal fun storageConfigured(context: Context): Boolean {
+         return AndroidCoreRuntime.get(context).isStorageConfigured()
+     }
+-
+-    private fun logUndelivered(outcome: HostEventHandoffOutcome.Undelivered) {
+-        val retention = if (outcome.retentionError == null) "failure retained" else "failure NOT retained"
+-        Log.e(
+-            LOG_TAG,
+-            "Host event delivery failed (scheduleId=${outcome.fire.scheduleId}, " +
+-                "stage=${outcome.fire.stage}); $retention; no retry",
+-            outcome.cause,
+-        )
+-        outcome.retentionError?.let { error ->
+-            Log.e(LOG_TAG, "Could not persist the undelivered host event ${outcome.fire.scheduleId}", error)
+-        }
+-    }
+ }
+diff --git a/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitCoreService.kt b/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitCoreService.kt
+index be1487d343589dc983193e7a1f621d448a5c1fc8..5d5b8fee162d2a98de67932d2050b7ba0088a60f 100644
+--- a/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitCoreService.kt
++++ b/apps/flutter/app/android/app/src/main/kotlin/app/operit/OperitCoreService.kt
+@@ -8,7 +8,10 @@ import android.os.Build
+ import android.os.Handler
+ import android.os.IBinder
+ import android.os.Looper
++import android.os.PowerManager
+ import android.util.Log
++import java.util.UUID
++import org.json.JSONObject
+ import java.util.concurrent.atomic.AtomicBoolean
+ 
+ class OperitCoreService : Service() {
+@@ -17,6 +20,19 @@ class OperitCoreService : Service() {
+         private const val notificationChannelId = "operit_core_runtime"
+         private const val notificationId = 2401
+         private const val actionStart = "app.operit.action.START_CORE_RUNTIME"
++        private const val actionSchedule = "app.operit.action.DELIVER_HOST_EVENT_SCHEDULE"
++        private const val extraSchedule = "schedule"
++        private const val extraWakeToken = "scheduleWakeToken"
++        private const val startupTimeoutMillis = 120_000L
++        // Both the alarm receiver and service callbacks run on the application main thread.
++        private val startupLocks = mutableMapOf<String, PowerManager.WakeLock>()
++
++        private fun releaseStartup(token: String?) {
++            val lock = startupLocks.remove(token ?: return) ?: return
++            if (lock.isHeld) lock.release()
++        }
++
++        private const val extraFiredAtMillis = "firedAtMillis"
+ 
+         /** Starts the process-level Core foreground service. */
+         fun start(context: Context) {
+@@ -27,13 +43,42 @@ class OperitCoreService : Service() {
+             startService(applicationContext, intent)
+         }
+ 
++        /** Transfers an alarm to the service before entering the native task scheduler. */
++        internal fun deliverSchedule(
++            context: Context,
++            schedule: AndroidHostEventSchedule,
++            firedAtMillis: Long,
++        ) {
++            val applicationContext = context.applicationContext
++            val intent = Intent(applicationContext, OperitCoreService::class.java).apply {
++                action = actionSchedule
++                putExtra(extraSchedule, schedule.toJson().toString())
++                putExtra(extraFiredAtMillis, firedAtMillis)
++            }
++            val power = checkNotNull(applicationContext.getSystemService(PowerManager::class.java))
++            val token = UUID.randomUUID().toString()
++            intent.putExtra(extraWakeToken, token)
++            val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${applicationContext.packageName}:host-event-handoff")
++            lock.setReferenceCounted(false)
++            lock.acquire(startupTimeoutMillis)
++            startupLocks[token] = lock
++            try {
++                Handler(applicationContext.mainLooper).postDelayed({ releaseStartup(token) }, startupTimeoutMillis)
++                startService(applicationContext, intent)
++            } catch (error: Throwable) {
++                releaseStartup(token)
++                throw error
++            }
++        }
++
+         /** Starts the Android service using the required foreground-service API. */
+         private fun startService(applicationContext: Context, intent: Intent) {
+-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                 applicationContext.startForegroundService(intent)
+             } else {
+                 applicationContext.startService(intent)
+             }
++            checkNotNull(started) { "Android could not start Core service" }
+         }
+     }
+ 
+@@ -45,7 +90,6 @@ class OperitCoreService : Service() {
+     /** Creates the foreground service and starts the persistent Runtime. */
+     override fun onCreate() {
+         super.onCreate()
+-        runtimeHost = AndroidCoreRuntime.get(applicationContext)
+         KeepAliveServiceHost.attach(
+             this,
+             notificationChannelId,
+@@ -54,6 +98,7 @@ class OperitCoreService : Service() {
+             getString(R.string.operit_core_service_status),
+             R.drawable.ic_stat_operit,
+         )
++        runtimeHost = AndroidCoreRuntime.get(applicationContext)
+         ensureRuntimeStarted()
+     }
+ 
+@@ -61,6 +106,7 @@ class OperitCoreService : Service() {
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         ensureRuntimeStarted()
+         when (intent?.action) {
++            actionSchedule -> deliverScheduledEvent(intent)
+             KeepAliveServiceHost.STOP_WORK_ACTION -> {
+                 val workId = requireNotNull(intent.getStringExtra(KeepAliveServiceHost.WORK_ID_EXTRA))
+                 runtimeHost.stopBackgroundWork(workId)
+@@ -73,6 +119,63 @@ class OperitCoreService : Service() {
+         return START_STICKY
+     }
+ 
++    /** Dispatches the consumed alarm only after onCreate established foreground protection. */
++    private fun deliverScheduledEvent(intent: Intent) {
++        try {
++            submitScheduledEvent(intent)
++        } finally {
++            releaseStartup(intent.getStringExtra(extraWakeToken))
++        }
++    }
++
++    private fun submitScheduledEvent(intent: Intent) {
++        val schedule = AndroidHostEventSchedule.fromStored(
++            JSONObject(requireNotNull(intent.getStringExtra(extraSchedule))),
++        )
++        check(intent.hasExtra(extraFiredAtMillis)) { "Scheduled event firing time is required" }
++        val firedAtMillis = intent.getLongExtra(extraFiredAtMillis, 0L)
++        val retain: (UndeliveredHostEventFire) -> Unit = {
++            AndroidHostEventScheduler.retainUndelivered(applicationContext, it)
++        }
++        val submission = HostEventHandoff.submitDelivery(
++            schedule = schedule,
++            firedAtMillis = firedAtMillis,
++            submitBackground = { fired, atMillis ->
++                KeepAliveServiceHost.beginHostEventSchedule()
++                try {
++                    runtimeHost.runBackground {
++                        try {
++                            val outcome = HostEventHandoff.completeDelivery(
++                                schedule = fired,
++                                firedAtMillis = atMillis,
++                                emit = {
++                                    val response = JSONObject(OperitRuntimeNative.emitHostRuntimeEventSchedule(
++                                        runtimeHost.ensureRuntimeHandle(),
++                                        fired.scheduleId,
++                                        fired.nextFireAtMillis,
++                                        atMillis,
++                                    ))
++                                    check(response.getBoolean("ok")) {
++                                        response.optString("error", "Core rejected Android host event schedule")
++                                    }
++                                },
++                                retain = retain,
++                            )
++                            AndroidHostEventScheduler.recordHandoffOutcome(applicationContext, fired.scheduleId, outcome)
++                        } finally {
++                            mainHandler.post { KeepAliveServiceHost.endHostEventSchedule() }
++                        }
++                    }
++                } catch (error: Throwable) {
++                    KeepAliveServiceHost.endHostEventSchedule()
++                    throw error
++                }
++            },
++            retain = retain,
++        )
++        AndroidHostEventScheduler.recordHandoffOutcome(applicationContext, schedule.scheduleId, submission)
++    }
++
+     /** Exposes no binder because Flutter communicates through its platform channel. */
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
+diff --git a/apps/flutter/app/android/app/src/test/kotlin/app/operit/AndroidHostEventSchedulerTest.kt b/apps/flutter/app/android/app/src/test/kotlin/app/operit/AndroidHostEventSchedulerTest.kt
+index 8eddd2c278c00da4694fe5d1da98959ee6ac4724..b98d53883bd31b35417a13347c35326da3a9f2d7 100644
+--- a/apps/flutter/app/android/app/src/test/kotlin/app/operit/AndroidHostEventSchedulerTest.kt
++++ b/apps/flutter/app/android/app/src/test/kotlin/app/operit/AndroidHostEventSchedulerTest.kt
+@@ -1,6 +1,9 @@
+ package app.operit
+ 
+ import android.app.AlarmManager
++import android.content.ComponentName
++import android.os.Handler
++import android.os.PowerManager
+ import android.app.PendingIntent
+ import android.content.BroadcastReceiver
+ import android.content.Context
+@@ -24,6 +27,23 @@ import org.mockito.Mockito
+ 
+ class AndroidHostEventSchedulerTest {
+     private val context = Mockito.mock(Context::class.java)
++    private val wakeLock = Mockito.mock(PowerManager.WakeLock::class.java)
++
++    private fun withStartupLock(block: () -> Unit) {
++        val power = Mockito.mock(PowerManager::class.java)
++        Mockito.`when`(context.getSystemService(PowerManager::class.java)).thenReturn(power)
++        Mockito.`when`(power.newWakeLock(Mockito.eq(PowerManager.PARTIAL_WAKE_LOCK), anyString())).thenReturn(wakeLock)
++        Mockito.`when`(wakeLock.isHeld).thenReturn(true)
++        Mockito.mockConstruction(Handler::class.java).use { handlers ->
++            block()
++            Mockito.verify(wakeLock).acquire(120_000L)
++            val timeout = org.mockito.ArgumentCaptor.forClass(Runnable::class.java)
++            Mockito.verify(handlers.constructed().single()).postDelayed(timeout.capture(), Mockito.eq(120_000L))
++            timeout.value.run()
++            Mockito.verify(wakeLock, Mockito.times(1)).release()
++        }
++    }
++
+     private val preferences = Mockito.mock(SharedPreferences::class.java)
+     private val editor = Mockito.mock(SharedPreferences.Editor::class.java)
+     private val stored = mutableMapOf<String, String>()
+@@ -118,8 +138,7 @@ class AndroidHostEventSchedulerTest {
+         val outcome = HostEventHandoff.begin(
+             schedule, 1234L,
+             storageReady = { true },
+-            startCore = { throw deliveryError },
+-            submitBackground = { _, _ -> throw AssertionError("must not submit") },
++            startCore = { _, _ -> throw deliveryError },
+             retain = { AndroidHostEventScheduler.retainUndelivered(context, it) },
+         ) as HostEventHandoffOutcome.Undelivered
+ 
+@@ -176,8 +195,9 @@ class AndroidHostEventSchedulerTest {
+         val failure = SecurityException("service start denied")
+         Mockito.`when`(context.startService(Mockito.any(Intent::class.java))).thenThrow(failure)
+         Mockito.`when`(context.startForegroundService(Mockito.any(Intent::class.java))).thenThrow(failure)
+-        Mockito.mockConstruction(Intent::class.java).use {
+-            receive("hook-1")
++        withStartupLock {
++            Mockito.mockConstruction(Intent::class.java).use { receive("hook-1") }
++            Mockito.verify(wakeLock).release()
+         }
+ 
+         val retained = AndroidHostEventScheduler.readUndelivered(context).single()
+@@ -187,6 +207,48 @@ class AndroidHostEventSchedulerTest {
+         assertEquals(1, AndroidHostEventScheduler.consecutiveDeliveryFailures(context, "hook-1"))
+     }
+ 
++    /** Returning from a successful receiver must require no native library or task executor. */
++    @Test
++    fun acceptedFireFinishesBroadcastAndTransfersOriginalScheduleToService() {
++        stored["schedules"] = """[{"scheduleId":"hook-1","kind":"timer","delayMs":1000,"intervalMs":null,"nextFireAtMillis":1234}]"""
++        val component = Mockito.mock(ComponentName::class.java)
++        Mockito.`when`(context.startService(Mockito.any(Intent::class.java))).thenReturn(component)
++        withStartupLock {
++            val before = System.currentTimeMillis()
++            Mockito.mockConstruction(Intent::class.java).use { intents ->
++                receive("hook-1")
++                val serviceIntent = intents.constructed().single()
++                Mockito.verify(serviceIntent).setAction("app.operit.action.DELIVER_HOST_EVENT_SCHEDULE")
++                val payload = org.mockito.ArgumentCaptor.forClass(String::class.java)
++                Mockito.verify(serviceIntent).putExtra(Mockito.eq("schedule"), payload.capture())
++                val schedule = AndroidHostEventSchedule.fromStored(JSONObject(payload.value))
++                assertEquals("hook-1", schedule.scheduleId)
++                assertEquals(1234L, schedule.nextFireAtMillis)
++                val firingTime = org.mockito.ArgumentCaptor.forClass(Long::class.javaObjectType)
++                Mockito.verify(serviceIntent).putExtra(Mockito.eq("firedAtMillis"), firingTime.capture())
++                assertTrue(firingTime.value in before..System.currentTimeMillis())
++                Mockito.verify(context).startService(serviceIntent)
++            }
++            Mockito.verify(wakeLock, Mockito.never()).release()
++        }
++        assertEquals("[]", stored["schedules"])
++        assertTrue(AndroidHostEventScheduler.readUndelivered(context).isEmpty())
++        assertEquals(0, AndroidHostEventScheduler.consecutiveDeliveryFailures(context, "hook-1"))
++    }
++
++    /** Acceptance does not erase prior delivery failures before Core acknowledges the event. */
++    @Test
++    fun handoffAccountingUsesActualDeliveryAcknowledgement() {
++        AndroidHostEventScheduler.recordDeliveryFailure(context, "hook-1")
++        AndroidHostEventScheduler.recordHandoffOutcome(context, "hook-1", HostEventHandoffOutcome.Submitted)
++        assertEquals(1, AndroidHostEventScheduler.consecutiveDeliveryFailures(context, "hook-1"))
++        val failure = HostEventHandoffOutcome.Undelivered(fire(), IllegalStateException("failed"), null)
++        AndroidHostEventScheduler.recordHandoffOutcome(context, "hook-1", failure)
++        assertEquals(2, AndroidHostEventScheduler.consecutiveDeliveryFailures(context, "hook-1"))
++        AndroidHostEventScheduler.recordHandoffOutcome(context, "hook-1", HostEventHandoffOutcome.Delivered)
++        assertEquals(0, AndroidHostEventScheduler.consecutiveDeliveryFailures(context, "hook-1"))
++    }
++
+     @Test
+     fun waitingForStorageSkipsDeliveryWithoutRetentionAndCountsTowardBackoff() {
+         val fireAt = System.currentTimeMillis() + 60_000L
+diff --git a/apps/flutter/app/android/app/src/test/kotlin/app/operit/HostEventHandoffTest.kt b/apps/flutter/app/android/app/src/test/kotlin/app/operit/HostEventHandoffTest.kt
+index b7e5625eabee2d7ab60f57924dd27f9d5751e1ae..741f4681604fa0b5e2c669a47bb38aab56aa4d11 100644
+--- a/apps/flutter/app/android/app/src/test/kotlin/app/operit/HostEventHandoffTest.kt
++++ b/apps/flutter/app/android/app/src/test/kotlin/app/operit/HostEventHandoffTest.kt
+@@ -18,8 +18,9 @@ class HostEventHandoffTest {
+     private val retained = mutableListOf<UndeliveredHostEventFire>()
+ 
+ 
++    /** Keeps service acceptance separate from native submission and actual Core acknowledgement. */
+     @Test
+-    fun broadcastCompletionDeliversWithoutRetaining() {
++    fun serviceAcceptancePrecedesExecutorSubmissionAndDelivery() {
+         var started = 0
+         var submitted = 0
+         var emitted = 0
+@@ -28,10 +29,26 @@ class HostEventHandoffTest {
+             schedule = schedule,
+             firedAtMillis = firedAtMillis,
+             storageReady = { true },
+-            startCore = { started++ },
+-            submitBackground = { _, _ -> submitted++ },
++            startCore = { fired, atMillis ->
++                assertEquals(schedule, fired)
++                assertEquals(firedAtMillis, atMillis)
++                started++
++            },
++            retain = { retained.add(it) },
++        )
++        assertEquals(HostEventHandoffOutcome.Submitted, beginOutcome)
++        assertEquals(0, submitted)
++        assertEquals(0, emitted)
++        val submissionOutcome = HostEventHandoff.submitDelivery(
++            schedule, firedAtMillis,
++            submitBackground = { fired, atMillis ->
++                assertEquals(schedule, fired)
++                assertEquals(firedAtMillis, atMillis)
++                submitted++
++            },
+             retain = { retained.add(it) },
+         )
++        assertEquals(HostEventHandoffOutcome.Submitted, submissionOutcome)
+         val deliveryOutcome = HostEventHandoff.completeDelivery(
+             schedule = schedule,
+             firedAtMillis = firedAtMillis,
+@@ -56,8 +73,7 @@ class HostEventHandoffTest {
+             schedule = schedule,
+             firedAtMillis = firedAtMillis,
+             storageReady = { false },
+-            startCore = { started++ },
+-            submitBackground = { _, _ -> throw AssertionError("must not submit while storage is unready") },
++            startCore = { _, _ -> started++ },
+             retain = { retained.add(it) },
+         )
+ 
+@@ -72,8 +88,7 @@ class HostEventHandoffTest {
+             schedule = schedule,
+             firedAtMillis = firedAtMillis,
+             storageReady = { true },
+-            startCore = { throw IllegalStateException("core service unavailable") },
+-            submitBackground = { _, _ -> throw AssertionError("must not submit after a start failure") },
++            startCore = { _, _ -> throw IllegalStateException("core service unavailable") },
+             retain = { retained.add(it) },
+         )
+ 
+@@ -91,11 +106,9 @@ class HostEventHandoffTest {
+     fun backgroundSubmitFailureIsRetainedOnceWithoutRetry() {
+         var submitCalls = 0
+ 
+-        val outcome = HostEventHandoff.begin(
++        val outcome = HostEventHandoff.submitDelivery(
+             schedule = schedule,
+             firedAtMillis = firedAtMillis,
+-            storageReady = { true },
+-            startCore = {},
+             submitBackground = { _, _ ->
+                 submitCalls++
+                 throw IllegalStateException("bridge not ready")
+@@ -174,8 +187,7 @@ class HostEventHandoffTest {
+             schedule = schedule,
+             firedAtMillis = firedAtMillis,
+             storageReady = { true },
+-            startCore = { throw failure },
+-            submitBackground = { _, _ -> throw AssertionError("must not submit after a start failure") },
++            startCore = { _, _ -> throw failure },
+             retain = { retained.add(it) },
+         )
+ 
+@@ -193,8 +205,7 @@ class HostEventHandoffTest {
+         val outcome = HostEventHandoff.begin(
+             schedule, firedAtMillis,
+             storageReady = { true },
+-            startCore = { throw deliveryError },
+-            submitBackground = { _, _ -> throw AssertionError("must not submit") },
++            startCore = { _, _ -> throw deliveryError },
+             retain = { retentionCalls++; throw storageError },
+         ) as HostEventHandoffOutcome.Undelivered
+ 
+@@ -208,10 +219,8 @@ class HostEventHandoffTest {
+     fun submissionFailureAndRetentionErrorAreBothReported() {
+         val deliveryError = java.util.concurrent.RejectedExecutionException("executor stopped")
+         val storageError = AssertionError("storage failed")
+-        val outcome = HostEventHandoff.begin(
++        val outcome = HostEventHandoff.submitDelivery(
+             schedule, firedAtMillis,
+-            storageReady = { true },
+-            startCore = {},
+             submitBackground = { _, _ -> throw deliveryError },
+             retain = { throw storageError },
+         ) as HostEventHandoffOutcome.Undelivered
+diff --git a/apps/flutter/app/pubspec.yaml b/apps/flutter/app/pubspec.yaml
+index 817bc7e28959187cc7ebedc48b2c6b0697d2506c..d55382046bbafa63a3994d7598958702d1e2a690 100644
+--- a/apps/flutter/app/pubspec.yaml
++++ b/apps/flutter/app/pubspec.yaml
+@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+ # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+ # In Windows, build-name is used as the major, minor, and patch parts
+ # of the product and file versions while build-number is used as the build suffix.
+-version: 2.0.0+2086
++version: 2.0.0+2087
+ 
+ environment:
+   sdk: ^3.10.8
+diff --git a/apps/flutter/thirdparty/operit_keep_alive/android/build.gradle.kts b/apps/flutter/thirdparty/operit_keep_alive/android/build.gradle.kts
+index d5846ac6ad406d24956bb88ea287938224755ea3..53c24993b8006066eb3f4e7428d1c6830af376c5 100644
+--- a/apps/flutter/thirdparty/operit_keep_alive/android/build.gradle.kts
++++ b/apps/flutter/thirdparty/operit_keep_alive/android/build.gradle.kts
+@@ -16,6 +16,7 @@ android {
+ 
+ dependencies {
+     testImplementation("junit:junit:4.13.2")
++    testImplementation("org.json:json:20240303")
+     testImplementation("org.mockito:mockito-core:5.23.0")
+     testImplementation("org.robolectric:robolectric:4.16")
+ }
+diff --git a/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/CoreCpuPolicy.java b/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/CoreCpuPolicy.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..b2a2a8ad9b1cf52cc5c0c555f9eee0f1f4be89a6
+--- /dev/null
++++ b/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/CoreCpuPolicy.java
+@@ -0,0 +1,48 @@
++package app.operit.keep_alive;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/** Main-thread state shared across service attachments. Only a confirmed idle snapshot permits sleep. */
++final class CoreCpuPolicy {
++    private boolean interactive = true;
++    private boolean idle;
++    private long revision = -1;
++    private int deliveries;
++
++    void setInteractive(boolean value) { interactive = value; }
++
++    /** Rejects out-of-order snapshots. Missing end times include running and waiting work. */
++    boolean accept(JSONObject snapshot) throws JSONException {
++        if (snapshot.getInt("schemaVersion") != 1) throw new JSONException("Unsupported work schema");
++        long next = nonNegativeLong(snapshot.get("revision"));
++        if (next <= revision) return false;
++        JSONArray works = snapshot.getJSONArray("works");
++        boolean finished = true;
++        for (int i = 0; i < works.length(); i++) {
++            JSONObject work = works.getJSONObject(i);
++            if (work.isNull("endedAtMillis")) finished = false;
++            else nonNegativeLong(work.get("endedAtMillis"));
++        }
++        revision = next;
++        idle = finished;
++        return true;
++    }
++
++    private static long nonNegativeLong(Object value) throws JSONException {
++        if ((value instanceof Long || value instanceof Integer) && ((Number) value).longValue() >= 0) {
++            return ((Number) value).longValue();
++        }
++        throw new JSONException("Expected a non-negative integer in work snapshot");
++    }
++
++    void invalidate() { idle = false; }
++    void resetForTest() { interactive = true; idle = false; revision = -1; deliveries = 0; }
++    void beginDelivery() { deliveries++; }
++    void endDelivery() {
++        if (deliveries == 0) throw new IllegalStateException("Unbalanced schedule delivery");
++        deliveries--;
++    }
++    boolean shouldHoldCpu() { return interactive || !idle || deliveries > 0; }
++}
+diff --git a/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/KeepAliveServiceHost.java b/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/KeepAliveServiceHost.java
+index d076d03a239e25ac0d23782392a34d3a21d60773..c17c83082e4f406055c5cdaa42b2011a026f8e0e 100644
+--- a/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/KeepAliveServiceHost.java
++++ b/apps/flutter/thirdparty/operit_keep_alive/android/src/main/java/app/operit/keep_alive/KeepAliveServiceHost.java
+@@ -5,7 +5,9 @@ import android.app.NotificationChannel;
+ import android.app.NotificationManager;
+ import android.app.PendingIntent;
+ import android.app.Service;
++import android.content.BroadcastReceiver;
+ import android.content.Context;
++import android.content.IntentFilter;
+ import android.content.Intent;
+ import android.os.Build;
+ import android.os.Handler;
+@@ -29,6 +31,8 @@ public final class KeepAliveServiceHost {
+     private static final Set<MethodChannel> OBSERVERS = new HashSet<>();
+     private static Service service;
+     private static PowerManager.WakeLock cpuLock;
++    private static final CoreCpuPolicy CPU = new CoreCpuPolicy();
++    private static BroadcastReceiver screenReceiver;
+     private static WorkNotificationPresenter workPresenter;
+     private static WorkKeepAliveOverlay workOverlay;
+     private static String workSnapshot;
+@@ -39,11 +43,18 @@ public final class KeepAliveServiceHost {
+     /** Retains the latest Core revision independently of service and Flutter attachment. */
+     public static void publishWorkSnapshot(String encoded) {
+         requireMainThread();
++        org.json.JSONObject snapshot;
++        try {
++            snapshot = new org.json.JSONObject(encoded);
++            if (!CPU.accept(snapshot)) return;
++        } catch (org.json.JSONException | RuntimeException error) {
++            CPU.invalidate();
++            syncCpuLock();
++            throw new IllegalArgumentException("Invalid Core work snapshot", error);
++        }
++        workSnapshot = encoded;
++        syncCpuLock();
+         try {
+-            org.json.JSONObject snapshot = new org.json.JSONObject(encoded);
+-            if (snapshot.getInt("schemaVersion") != 1) throw new IllegalArgumentException("Unsupported work schema");
+-            if (workSnapshot != null && snapshot.getLong("revision") <= new org.json.JSONObject(workSnapshot).getLong("revision")) return;
+-            workSnapshot = encoded;
+             NovaPower.snapshot(snapshot);
+             if (workOverlay != null) workOverlay.update(snapshot);
+             if (workPresenter != null) workPresenter.update(encoded);
+@@ -106,7 +117,8 @@ public final class KeepAliveServiceHost {
+     public static void attach(Service owner, String channelId, int notificationId,
+                               String title, String text, int icon) {
+         requireMainThread();
+-        if (service != null && service != owner) {
++        if (service == owner) return;
++        if (service != null) {
+             throw new IllegalStateException("Another Core service already owns keep-alive");
+         }
+         try {
+@@ -133,14 +145,21 @@ public final class KeepAliveServiceHost {
+             owner.startForeground(notificationId, notification);
+             PowerManager power = owner.getSystemService(PowerManager.class);
+             if (power == null) throw new IllegalStateException("Power manager is unavailable");
+-            if (cpuLock != null) throw new IllegalStateException("Core CPU lease is already attached");
+-            PowerManager.WakeLock acquired = power.newWakeLock(
+-                PowerManager.PARTIAL_WAKE_LOCK, owner.getPackageName() + ":core-runtime");
+-            acquired.setReferenceCounted(false);
+-            acquired.acquire();
+-            cpuLock = acquired;
+-            NovaPower.acquired(acquired);
+             service = owner;
++            IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
++            filter.addAction(Intent.ACTION_SCREEN_ON);
++            BroadcastReceiver receiver = new BroadcastReceiver() {
++                @Override public void onReceive(Context context, Intent intent) {
++                    if (screenReceiver != this) return;
++                    CPU.setInteractive(power.isInteractive());
++                    syncCpuLock();
++                }
++            };
++            if (Build.VERSION.SDK_INT >= 33) owner.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
++            else owner.registerReceiver(receiver, filter);
++            screenReceiver = receiver;
++            CPU.setInteractive(power.isInteractive());
++            syncCpuLock();
+             workOverlay = new WorkKeepAliveOverlay(owner);
+             workPresenter = new WorkNotificationPresenter(owner, channelId, notificationId, icon, notification);
+             if (workSnapshot != null) {
+@@ -156,6 +175,7 @@ public final class KeepAliveServiceHost {
+             PENDING.clear();
+             publish();
+         } catch (RuntimeException error) {
++            detach(owner);
+             for (String id : new ArrayList<>(PENDING.keySet())) {
+                 failPending(id, error.getMessage());
+             }
+@@ -163,17 +183,60 @@ public final class KeepAliveServiceHost {
+         }
+     }
+ 
++    /** Acquires CPU protection before a scheduled event enters the runtime executor. */
++    public static void beginHostEventSchedule() {
++        requireMainThread();
++        if (service == null) throw new IllegalStateException("Core service is not attached");
++        CPU.beginDelivery();
++        try { syncCpuLock(); }
++        catch (RuntimeException error) {
++            CPU.endDelivery();
++            throw error;
++        }
++    }
++
++    /** Balances a rejected submission or completed delivery on the main thread. */
++    public static void endHostEventSchedule() {
++        requireMainThread();
++        CPU.endDelivery();
++        syncCpuLock();
++    }
++
++    private static void syncCpuLock() {
++        if (service == null) return;
++        if (!CPU.shouldHoldCpu()) {
++            releaseCpuLock();
++            return;
++        }
++        if (cpuLock != null && cpuLock.isHeld()) return;
++        PowerManager power = service.getSystemService(PowerManager.class);
++        if (power == null) throw new IllegalStateException("Power manager is unavailable");
++        PowerManager.WakeLock lock = power.newWakeLock(
++            PowerManager.PARTIAL_WAKE_LOCK, service.getPackageName() + ":core-runtime");
++        lock.setReferenceCounted(false);
++        lock.acquire();
++        cpuLock = lock;
++        NovaPower.acquired(lock);
++    }
++
++    private static void releaseCpuLock() {
++        if (cpuLock == null) return;
++        if (cpuLock.isHeld()) cpuLock.release();
++        cpuLock = null;
++        NovaPower.released();
++    }
++
+     /** Releases the CPU resource when the actual Core service is destroyed. */
+     public static void detach(Service owner) {
+         requireMainThread();
+         if (service != owner) return;
++        releaseCpuLock();
++        if (screenReceiver != null) {
++            owner.unregisterReceiver(screenReceiver);
++            screenReceiver = null;
++        }
+         if (workOverlay != null) workOverlay.close();
+         workOverlay = null;
+-        if (cpuLock != null) {
+-            cpuLock.release();
+-            NovaPower.released();
+-            cpuLock = null;
+-        }
+         if (workPresenter != null) workPresenter.close();
+         workPresenter = null;
+         service = null;
+@@ -242,7 +305,9 @@ public final class KeepAliveServiceHost {
+     /** Reports the native service lease separately from Flutter client leases. */
+     static Map<String, Object> report() {
+         Map<String, Object> value = new HashMap<>();
+-        boolean attached = service != null && cpuLock != null && cpuLock.isHeld();
++        boolean attached = service != null;
++        boolean held = cpuLock != null && cpuLock.isHeld();
++        value.put("cpuHeld", held);
+         value.put("protection", attached ? "continuous" : "unavailable");
+         value.put("closeToTray", false);
+         value.put("activeLeases", LEASES.size() + (attached ? 1 : 0));
+@@ -251,11 +316,13 @@ public final class KeepAliveServiceHost {
+             NotificationManager manager = service.getSystemService(NotificationManager.class);
+             notificationVisible = manager != null && manager.areNotificationsEnabled();
+         }
+-        value.put("detail", attached
+-            ? (notificationVisible
+-                ? "Core foreground service and partial CPU lock are active; Android retains final process control."
+-                : "Core foreground service and CPU lock are active, but Android notification permission is disabled; enable notifications to show the status-bar entry.")
+-            : "Core foreground service has not attached; no execution protection is active.");
++        String detail = "Core foreground service has not attached; no execution protection is active.";
++        if (attached) {
++            detail = held ? "Core foreground service and partial CPU lock are active."
++                : "Core foreground service is active. CPU lock released while idle with screen off.";
++            if (!notificationVisible) detail += " Android notification permission is disabled.";
++        }
++        value.put("detail", detail);
+         return value;
+     }
+ 
+diff --git a/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuHostTest.java b/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuHostTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..db0cff3c678110ca2d96590b20188dfe61bc8899
+--- /dev/null
++++ b/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuHostTest.java
+@@ -0,0 +1,66 @@
++package app.operit.keep_alive;
++
++import android.app.Activity;
++import android.app.Service;
++import android.content.Intent;
++import android.content.pm.PackageManager;
++import android.os.IBinder;
++import android.os.Looper;
++import android.os.PowerManager;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.Robolectric;
++import org.robolectric.RobolectricTestRunner;
++import org.robolectric.annotation.Config;
++import org.robolectric.util.ReflectionHelpers;
++import static org.junit.Assert.*;
++import static org.mockito.Mockito.*;
++import static org.robolectric.Shadows.shadowOf;
++
++@RunWith(RobolectricTestRunner.class)
++@Config(sdk = 28, manifest = Config.NONE)
++public class CoreCpuHostTest {
++    public static class TestService extends Service {
++        @Override public IBinder onBind(Intent intent) { return null; }
++    }
++
++    private PowerManager.WakeLock lock() {
++        return ReflectionHelpers.getStaticField(KeepAliveServiceHost.class, "cpuLock");
++    }
++
++    @Test public void foregroundSurvivesIdleAndProtectsDeliveryUntilLastCompletion() {
++        Service owner = spy(Robolectric.buildService(TestService.class).create().get());
++        PackageManager packages = mock(PackageManager.class);
++        when(packages.getLaunchIntentForPackage(owner.getPackageName())).thenReturn(new Intent(owner, Activity.class));
++        doReturn(packages).when(owner).getPackageManager();
++        PowerManager power = owner.getSystemService(PowerManager.class);
++        shadowOf(power).setIsInteractive(false);
++        KeepAliveServiceHost.attach(owner, "core", 2401, "Core", "Running", android.R.drawable.ic_dialog_info);
++        try {
++            PowerManager.WakeLock initial = lock();
++            assertTrue(initial.isHeld());
++            KeepAliveServiceHost.publishWorkSnapshot("{\"schemaVersion\":1,\"revision\":1,\"works\":[]}");
++            assertFalse(initial.isHeld());
++            assertEquals("continuous", KeepAliveServiceHost.report().get("protection"));
++            KeepAliveServiceHost.beginHostEventSchedule();
++            KeepAliveServiceHost.beginHostEventSchedule();
++            PowerManager.WakeLock delivery = lock();
++            KeepAliveServiceHost.endHostEventSchedule();
++            assertTrue(delivery.isHeld());
++            KeepAliveServiceHost.endHostEventSchedule();
++            assertFalse(delivery.isHeld());
++            assertThrows(IllegalArgumentException.class, () -> KeepAliveServiceHost.publishWorkSnapshot("{}"));
++            assertTrue(lock().isHeld());
++            KeepAliveServiceHost.publishWorkSnapshot("{\"schemaVersion\":1,\"revision\":2,\"works\":[]}");
++            assertNull(lock());
++            shadowOf(power).setIsInteractive(true);
++            owner.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));
++            shadowOf(Looper.getMainLooper()).idle();
++            assertTrue(lock().isHeld());
++        } finally {
++            KeepAliveServiceHost.detach(owner);
++        }
++        assertNull(lock());
++        assertEquals("unavailable", KeepAliveServiceHost.report().get("protection"));
++    }
++}
+diff --git a/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuPolicyTest.java b/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuPolicyTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..6678be7c4f6a13c214e4c2f6fd0da1810e630a29
+--- /dev/null
++++ b/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuPolicyTest.java
+@@ -0,0 +1,60 @@
++package app.operit.keep_alive;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++import org.junit.Test;
++import static org.junit.Assert.*;
++
++public class CoreCpuPolicyTest {
++    private final CoreCpuPolicy policy = new CoreCpuPolicy();
++
++    private boolean publish(int revision, String works) throws JSONException {
++        return policy.accept(new JSONObject().put("schemaVersion", 1).put("revision", revision)
++            .put("works", new JSONArray(works)));
++    }
++
++    @Test public void screenOffWaitsForLastWorkAndReacquiresForWaiting() throws Exception {
++        policy.setInteractive(false);
++        assertTrue(policy.shouldHoldCpu());
++        publish(0, "[]");
++        assertFalse(policy.shouldHoldCpu());
++        policy.setInteractive(true);
++        assertTrue(policy.shouldHoldCpu());
++        publish(1, "[{\"endedAtMillis\":null}]");
++        policy.setInteractive(false);
++        assertTrue(policy.shouldHoldCpu());
++        publish(2, "[{\"endedAtMillis\":1700000000123}]");
++        assertFalse(policy.shouldHoldCpu());
++        publish(3, "[{\"endedAtMillis\":5},{\"status\":\"waiting\"}]");
++        assertTrue(policy.shouldHoldCpu());
++        assertFalse(publish(2, "[]"));
++        assertFalse(publish(3, "[]"));
++        assertTrue(policy.shouldHoldCpu());
++    }
++
++    @Test public void invalidSnapshotCannotAdvanceRevision() throws Exception {
++        policy.setInteractive(false);
++        publish(1, "[]");
++        assertThrows(JSONException.class, () -> publish(2, "[{\"endedAtMillis\":false}]"));
++        policy.invalidate();
++        assertTrue(policy.shouldHoldCpu());
++        assertTrue(publish(2, "[]"));
++        assertFalse(policy.shouldHoldCpu());
++    }
++
++    @Test public void overlappingAlarmsAndWorkAreIndependent() throws Exception {
++        policy.setInteractive(false);
++        publish(1, "[]");
++        policy.beginDelivery();
++        policy.beginDelivery();
++        policy.endDelivery();
++        assertTrue(policy.shouldHoldCpu());
++        publish(2, "[{}]");
++        policy.endDelivery();
++        assertTrue(policy.shouldHoldCpu());
++        publish(3, "[]");
++        assertFalse(policy.shouldHoldCpu());
++        assertThrows(IllegalStateException.class, policy::endDelivery);
++    }
++}
+diff --git a/core/crates/runtime/application/src/core/application/OperitApplication.rs b/core/crates/runtime/application/src/core/application/OperitApplication.rs
+index 562ada37adc0976dcd117d490692862069b37c6c..784c50a2c90a8a7119749c376398e87524470444 100644
+--- a/core/crates/runtime/application/src/core/application/OperitApplication.rs
++++ b/core/crates/runtime/application/src/core/application/OperitApplication.rs
+@@ -165,7 +165,7 @@ impl OperitApplication {
+             if installed_here {
+                 let now = operit_host_api::TimeUtils::currentTimeMillisU128();
+                 AppLogger::i("OperitApplication", &format!(
+-                    "build=2086 session={now}-{} log={}", std::process::id(),
++                    "build=2087 session={now}-{} log={}", std::process::id(),
+                     AppLogger::get_log_file_path().unwrap_or_default(),
+                 ));
+             }
+diff --git a/docs/android-host-event-schedules.md b/docs/android-host-event-schedules.md
+index 10a3b45331697a82eef72b814fdd858ed2c1a084..9d43ad35253319dd8e95698f419396befecff4db 100644
+--- a/docs/android-host-event-schedules.md
++++ b/docs/android-host-event-schedules.md
+@@ -2,7 +2,9 @@
+ 
+ `AndroidHostEventScheduler` validates timer and interval commands from Core and their persisted copies before registering or consuming alarms. Invalid kinds, nonpositive delays or intervals, inconsistent timer fields, negative stored fire times, and arithmetic overflow are reported explicitly.
+ 
+-`HostEventScheduleReceiver` consumes the alarm, starts the Core service, and submits delivery to the runtime executor. The receiver finishes its asynchronous broadcast on synchronous exits; an accepted background task finishes it in `finally` when delivery ends. Executor submission is not a delivery acknowledgement.
++`HostEventScheduleReceiver` consumes the alarm and sends the original schedule and firing time to `OperitCoreService` in its start intent. The receiver finishes its asynchronous broadcast when Android accepts the intent, including on all synchronous exits. The service establishes its foreground notification before obtaining the runtime host, then submits delivery from `onStartCommand`. Service acceptance and executor submission are not delivery acknowledgements.
++
++The receiver must not submit runtime tasks after `startForegroundService()`: native task submission can load the bridge library on the receiver's main thread, preventing Android from running the service's `onCreate()` and `startForeground()` within its deadline. Runtime submission belongs to the already-promoted service.
+ 
+ Before starting the Core service the receiver checks the runtime storage roots. While the roots are not configured — typically a process started by an alarm or the keep-alive service before the Flutter engine finished its bootstrap — the firing is skipped as `WaitingForStorage`: the Core service is not started, nothing is retained in `undelivered_fires`, and the skip still counts as a missed delivery for backoff. This mirrors the Core service itself, which waits for Flutter storage roots instead of failing.
+ 
+diff --git a/tools/tests/android_runtime_contracts.test.mjs b/tools/tests/android_runtime_contracts.test.mjs
+index 6f8a6036a5a6f62fb1d9d69cb0ade969c5b27f7a..f841e5daf1473059c5a1f18936516a0b799477c4 100644
+--- a/tools/tests/android_runtime_contracts.test.mjs
++++ b/tools/tests/android_runtime_contracts.test.mjs
+@@ -10,6 +10,20 @@ function source(path) {
+   return readFileSync(new URL(path, root), 'utf8');
+ }
+ 
++/** Keeps native library loading outside the foreground-service startup deadline. */
++test('Android scheduled events enter native dispatch only after foreground promotion', () => {
++  const scheduler = source(`${android}src/main/kotlin/app/operit/HostEventScheduler.kt`);
++  const receiver = scheduler.slice(scheduler.indexOf('class HostEventScheduleReceiver'));
++  assert.match(receiver, /OperitCoreService\.deliverSchedule\(context, fired, atMillis\)/);
++  assert.doesNotMatch(receiver, /runBackground|OperitRuntimeNative|ensureRuntimeHandle/);
++  const service = source(`${android}src/main/kotlin/app/operit/OperitCoreService.kt`);
++  const create = service.slice(service.indexOf('override fun onCreate()'), service.indexOf('override fun onStartCommand('));
++  assert.ok(create.indexOf('KeepAliveServiceHost.attach(') >= 0);
++  assert.ok(create.indexOf('KeepAliveServiceHost.attach(') < create.indexOf('AndroidCoreRuntime.get('));
++  assert.ok(create.indexOf('KeepAliveServiceHost.attach(') < create.indexOf('ensureRuntimeStarted()'));
++  assert.match(service, /actionSchedule -> deliverScheduledEvent\(intent\)/);
++});
++
+ /** Extracts synchronized scopes while ignoring braces in Kotlin strings and comments. */
+ function synchronizedScopes(content, lock) {
+   const code = content.replace(

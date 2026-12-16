@@ -1,4 +1,4 @@
-name: Operit Nova 2086 power diagnostics
+name: Operit Nova 2087 screen-off idle pre-release
 
 on:
   push:
@@ -2360,7 +2360,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [2086]
+        version: [2087]
     env:
       NOVA_VERSION: ${{ matrix.version }}
       RUSTFLAGS: -Awarnings
@@ -2637,6 +2637,33 @@ jobs:
           subprocess.run(['git','diff','--exit-code','--',*paths],check=True)
           print('Verified Nova 2086 tree 84cafe6c7b3813cc9f9e65a3159c7a592faafd38')
 
+      - name: Checkout triggering commit's pinned 2087 patch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: nova-input
+          persist-credentials: false
+          sparse-checkout: tools/nova/nova-2087.patch
+          sparse-checkout-cone-mode: false
+
+      - name: Apply and verify Nova 2087 source tree
+        shell: python
+        run: |
+          import hashlib, pathlib, subprocess
+          def git(*args):
+              return subprocess.check_output(['git', *args]).decode().strip()
+          patch = pathlib.Path('.git/nova-2087.patch')
+          patch.write_bytes(pathlib.Path('nova-input/tools/nova/nova-2087.patch').read_bytes().replace(b'\r\n', b'\n'))
+          if hashlib.sha256(patch.read_bytes()).hexdigest() != '3be1b569d7642408ae29583882f6c15162502de78db3eee0dd8078aceb133d5e':
+              raise SystemExit('2087 patch digest mismatch')
+          if git('write-tree') != '84cafe6c7b3813cc9f9e65a3159c7a592faafd38': raise SystemExit('Unexpected 2086 tree')
+          git('apply', '--cached', '--whitespace=error', str(patch))
+          if git('write-tree') != '351206ff0e9b5d4b6ce07ed778b37f04239a2516': raise SystemExit('Unexpected 2087 tree')
+          paths = git('diff', '--cached', '--name-only', '84cafe6c7b3813cc9f9e65a3159c7a592faafd38').splitlines()
+          if len(paths) != 15: raise SystemExit('Unexpected 2087 patch scope')
+          git('checkout-index', '-f', '--', *paths)
+          git('diff', '--exit-code', '--', *paths)
+
       - name: Verify Nova release guard regressions
         shell: pwsh
         run: |
@@ -2658,6 +2685,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Check Android scheduled-event handoff contract
+        run: node --test --test-name-pattern="Android scheduled events" tools/tests/android_runtime_contracts.test.mjs
 
       - name: Install Emscripten
         uses: mymindstorm/setup-emsdk@v14
@@ -2794,23 +2824,38 @@ jobs:
               return ET.fromstring(subprocess.check_output([str(analyzer), *args, str(apk)]))
           check_rescue(read_xml('manifest','print'), read_xml('resources','xml','--file','res/xml/shortcuts.xml'))
 
+      - name: Run Android CPU lease and schedule regressions
+        shell: pwsh
+        working-directory: apps/flutter/app/android
+        run: |
+          .\gradlew.bat --stacktrace "-PoperitRuntime=app" "-Ptarget-platform=android-arm64" "-PoperitApplicationId=app.operit.test" "-PoperitDebuggableRelease=true" :operit_keep_alive:testReleaseUnitTest --tests "app.operit.keep_alive.CoreCpu*Test" :app:testReleaseUnitTest --tests "app.operit.HostEventHandoffTest" --tests "app.operit.AndroidHostEventSchedulerTest"
+
       - name: Record diagnostic patch and source tree
         shell: python
         run: |
-          import json, os, pathlib, shutil
+          import hashlib, json, os, pathlib, shutil
           variant = os.environ['NOVA_VERSION']
-          trees = {'2086': '84cafe6c7b3813cc9f9e65a3159c7a592faafd38'}
+          trees = {'2087': '351206ff0e9b5d4b6ce07ed778b37f04239a2516'}
           out = pathlib.Path('tools/release/dist')
           shutil.copyfile('.git/nova-host-perf-2084-2085.patch', out / 'nova-host-perf-2084-2085.patch')
-          if variant == '2086':
-              shutil.copyfile('tools/nova/storage-2085.patch', out / 'nova-storage-2085.patch')
+          shutil.copyfile('.git/nova-2087.patch', out / 'nova-2087.patch')
+          shutil.copyfile('tools/nova/storage-2085.patch', out / 'nova-storage-2085.patch')
           shutil.copyfile('.git/nova-2086.patch', out / 'nova-2086.patch')
           record = out / 'nova-provenance.json'
           data = json.loads(record.read_text(encoding='utf-8'))
           if data['commit'] != 'f350d64a284855f75ac7f13f84c28c2bd9dff2ed':
               raise SystemExit('Unexpected release base')
-          data.update(diagnosticSourceTree=trees[variant], diagnosticPatchSha256='fc2a997058a6fb488de0df1eb8e847b2056c5c662612a454c6b0dd52d4cb8399', timingPatchSha256='671992543dc1623d50c97d7899c843f357ae4b03a8911166e6b93d0925498083', diagnosticVariant=variant, workflowCommit='${{ github.sha }}')
+          data.update(diagnosticSourceTree=trees[variant], diagnosticPatchSha256='fc2a997058a6fb488de0df1eb8e847b2056c5c662612a454c6b0dd52d4cb8399', timingPatchSha256='671992543dc1623d50c97d7899c843f357ae4b03a8911166e6b93d0925498083', diagnosticVariant=variant, policyPatchSha256='3be1b569d7642408ae29583882f6c15162502de78db3eee0dd8078aceb133d5e', policyBaseTree='84cafe6c7b3813cc9f9e65a3159c7a592faafd38', storagePatchSha256=hashlib.sha256((out/'nova-storage-2085.patch').read_bytes()).hexdigest(), workflowCommit='${{ github.sha }}')
           record.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+
+          apk = out / data['apk']
+          def digest(file):
+              with file.open('rb') as f: return hashlib.file_digest(f, 'sha256').hexdigest()
+          if data['applicationId'] != 'app.operit.test' or str(data['versionCode']) != variant or digest(apk) != data['sha256']:
+              raise SystemExit('APK identity or hash mismatch')
+          files = [apk, record, *sorted(out.glob('nova-*.patch'))]
+          if len(files) != 6: raise SystemExit('Expected four source patches')
+          (out/'SHA256SUMS').write_bytes(''.join(f'{digest(p)}  {p.name}\n' for p in files).encode('ascii'))
 
       - name: Run focused Flutter regressions
         working-directory: apps/flutter/app
@@ -2827,6 +2872,54 @@ jobs:
             tools/release/dist/nova-host-perf-2084-2085.patch
             tools/release/dist/nova-storage-2085.patch
             tools/release/dist/nova-2086.patch
+            tools/release/dist/nova-2087.patch
             tools/release/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
+
+  prerelease:
+    needs: build-android
+    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2084-2085'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nova-host-perf-2087-${{ github.sha }}
+          path: dist
+      - name: Verify release assets before creating release
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 7
+          sha256sum --strict -c SHA256SUMS
+          jq -e --arg sha "$GITHUB_SHA" '.workflowCommit == $sha and .diagnosticSourceTree == "351206ff0e9b5d4b6ce07ed778b37f04239a2516" and .policyPatchSha256 == "3be1b569d7642408ae29583882f6c15162502de78db3eee0dd8078aceb133d5e"' nova-provenance.json
+      - name: Create unique 2087 pre-release, upload, and verify metadata and SHA-256
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: nova-idle-2087-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          digest=$(jq -er .sha256 nova-provenance.json)
+          notes=$(printf '%s\n\n%s\n\n%s\n\n%s' 'app.operit.test · ARM64 · DB34 · 自用预发布。' '息屏且所有工作结束后释放 Core CPU 锁；维持前台服务及 RTC_WAKEUP 系统闹钟。活动、等待工作及调度交接保持锁。未完成实机/OEM 耗电验证。' "APK SHA-256: $digest" "[Actions run]($run_url)")
+          jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --arg body "$notes" '{tag_name:$tag,target_commitish:$sha,name:"Operit Nova 2087 · 息屏空闲低耗版",body:$body,prerelease:true,make_latest:"false",draft:false}' | gh api -X POST "repos/$GH_REPO/releases" --input - --jq .html_url
+          gh release upload "$TAG" SHA256SUMS nova-provenance.json nova-*.patch *.apk
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          r=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'release.json').read_text())
+          assert r['tag_name']==os.environ['TAG'] and r['prerelease'] and not r['draft']
+          a={x['name']:x for x in r['assets']}
+          assert len(a)==7
+          for f in pathlib.Path('.').iterdir():
+              x=a[f.name]
+              assert x['size']==f.stat().st_size>0
+              with f.open('rb') as q: h='sha256:'+hashlib.file_digest(q,'sha256').hexdigest()
+              assert x['digest']==h, f.name
+              print(f.name,x['size'],h)
+          PY
