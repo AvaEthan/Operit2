@@ -855,16 +855,17 @@ index d076d03a239e25ac0d23782392a34d3a21d60773..c17c83082e4f406055c5cdaa42b2011a
  
 diff --git a/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuHostTest.java b/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuHostTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..db0cff3c678110ca2d96590b20188dfe61bc8899
+index 0000000000000000000000000000000000000000..0e4bc48558ca05db841c62dd541888fa9869c9bb
 --- /dev/null
 +++ b/apps/flutter/thirdparty/operit_keep_alive/android/src/test/java/app/operit/keep_alive/CoreCpuHostTest.java
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,70 @@
 +package app.operit.keep_alive;
 +
 +import android.app.Activity;
 +import android.app.Service;
++import android.content.ComponentName;
 +import android.content.Intent;
-+import android.content.pm.PackageManager;
++import android.content.IntentFilter;
 +import android.os.IBinder;
 +import android.os.Looper;
 +import android.os.PowerManager;
@@ -875,7 +876,6 @@ index 0000000000000000000000000000000000000000..db0cff3c678110ca2d96590b20188dfe
 +import org.robolectric.annotation.Config;
 +import org.robolectric.util.ReflectionHelpers;
 +import static org.junit.Assert.*;
-+import static org.mockito.Mockito.*;
 +import static org.robolectric.Shadows.shadowOf;
 +
 +@RunWith(RobolectricTestRunner.class)
@@ -890,10 +890,14 @@ index 0000000000000000000000000000000000000000..db0cff3c678110ca2d96590b20188dfe
 +    }
 +
 +    @Test public void foregroundSurvivesIdleAndProtectsDeliveryUntilLastCompletion() {
-+        Service owner = spy(Robolectric.buildService(TestService.class).create().get());
-+        PackageManager packages = mock(PackageManager.class);
-+        when(packages.getLaunchIntentForPackage(owner.getPackageName())).thenReturn(new Intent(owner, Activity.class));
-+        doReturn(packages).when(owner).getPackageManager();
++        Service owner = Robolectric.buildService(TestService.class).create().get();
++        ComponentName launcher = new ComponentName(owner, Activity.class);
++        IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
++        filter.addCategory(Intent.CATEGORY_LAUNCHER);
++        var packages = shadowOf(owner.getPackageManager());
++        packages.addActivityIfNotPresent(launcher);
++        packages.addIntentFilterForActivity(launcher, filter);
++        assertNotNull(owner.getPackageManager().getLaunchIntentForPackage(owner.getPackageName()));
 +        PowerManager power = owner.getSystemService(PowerManager.class);
 +        shadowOf(power).setIsInteractive(false);
 +        KeepAliveServiceHost.attach(owner, "core", 2401, "Core", "Running", android.R.drawable.ic_dialog_info);
