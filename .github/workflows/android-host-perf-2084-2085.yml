@@ -2941,6 +2941,32 @@ jobs:
           end = source.index('        fun failTransaction()', prop)
           path.write_text(source[:init] + source[prop:end] + source[init:prop] + source[end:], encoding='utf-8')
 
+      - name: Configure disposable signing for the embedded companion in recovery tests
+        if: ${{ startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
+        shell: python
+        run: |
+          import os, pathlib, secrets, subprocess, sys, tempfile
+          sys.path.insert(0, 'tools/build_scripts')
+          from common import ANDROID_LOCAL_PROPERTIES, read_properties, write_properties
+
+          # Release unit tests stage :accessibilityCompanion:packageRelease as an app asset.
+          # It inherits :app's four signing properties. Only the original archive can be published.
+          local = read_properties(ANDROID_LOCAL_PROPERTIES)
+          if not local.get('flutter.sdk') or any(k.startswith('RELEASE_') for k in local):
+              raise RuntimeError('Expected a prepared recovery project without release signing')
+          store = pathlib.Path(tempfile.mkdtemp(dir=os.environ['RUNNER_TEMP'])) / 'companion.jks'
+          password = secrets.token_hex(24)
+          alias = 'nova-unit-test'
+          subprocess.run([
+              'keytool', '-genkeypair', '-keystore', str(store), '-storetype', 'JKS',
+              '-storepass:env', 'TEST_PASS', '-keypass:env', 'TEST_PASS', '-alias', alias,
+              '-keyalg', 'RSA', '-keysize', '2048', '-validity', '7', '-dname', 'CN=Nova unit tests',
+              '-noprompt',
+          ], check=True, env={**os.environ, 'TEST_PASS': password})
+          local.update(RELEASE_STORE_FILE=str(store.resolve(strict=True)), RELEASE_STORE_PASSWORD=password,
+                       RELEASE_KEY_ALIAS=alias, RELEASE_KEY_PASSWORD=password)
+          write_properties(ANDROID_LOCAL_PROPERTIES, local)
+
       - name: Run Android CPU lease and schedule regressions
         shell: pwsh
         working-directory: apps/flutter/app/android
