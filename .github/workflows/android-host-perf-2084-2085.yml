@@ -2786,6 +2786,20 @@ jobs:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.toml') }}
 
+      - name: Install the pinned Android test Gradle distribution
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+          cache-disabled: true
+
+      - name: Verify Gradle before preparing the test project
+        shell: pwsh
+        working-directory: apps/flutter/app/android
+        run: |
+          $distribution = Get-Content -LiteralPath gradle/wrapper/gradle-wrapper.properties -Raw
+          if ($distribution -notmatch 'gradle-8[.]14-all[.]zip') { throw 'Review Gradle version for Android unit tests' }
+          gradle --version
+
       - name: Select APK source
         id: source
         shell: python
@@ -2811,6 +2825,7 @@ jobs:
           flutter = build.flutter_command()
           build.prepare_nova_flutter_sdk(flutter)
           build.configure_android_flutter_sdk(flutter)
+          build.run([flutter, 'precache', '--android'], cwd=build.FLUTTER_APP_DIR)
           build.generate_dart_proxy_artifacts()
           build.flutter_pub_get(enforce_lockfile=True)
           # pub get includes integration_test, which is absent from release's Gradle classpath.
@@ -2930,7 +2945,7 @@ jobs:
         shell: pwsh
         working-directory: apps/flutter/app/android
         run: |
-          .\gradlew.bat --continue --stacktrace "-PoperitRuntime=app" "-Ptarget-platform=android-arm64" "-PoperitApplicationId=app.operit.test" "-PoperitDebuggableRelease=true" :operit_keep_alive:testReleaseUnitTest --tests "app.operit.keep_alive.CoreCpu*Test" :app:testReleaseUnitTest --tests "app.operit.HostEventHandoffTest" --tests "app.operit.AndroidHostEventSchedulerTest"
+          gradle --continue --stacktrace "-PoperitRuntime=app" "-Ptarget-platform=android-arm64" "-PoperitApplicationId=app.operit.test" "-PoperitDebuggableRelease=true" :operit_keep_alive:testReleaseUnitTest --tests "app.operit.keep_alive.CoreCpu*Test" :app:testReleaseUnitTest --tests "app.operit.HostEventHandoffTest" --tests "app.operit.AndroidHostEventSchedulerTest"
 
       - name: Print failing Android unit test cases
         if: failure()
