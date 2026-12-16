@@ -2353,6 +2353,9 @@ jobs:
 
   build-android:
     needs: build-android-runtime
+    outputs:
+      source: ${{ steps.source.outputs.commit }}
+      buildrun: ${{ steps.source.outputs.run }}
     permissions:
       contents: read
     runs-on: windows-2025
@@ -2768,6 +2771,7 @@ jobs:
           }
 
       - name: Restore Android signing material
+        if: ${{ !startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
         shell: pwsh
         env:
           ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
@@ -2782,7 +2786,46 @@ jobs:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.toml') }}
 
+      - name: Select APK source
+        id: source
+        shell: python
+        env:
+          REUSE: ${{ startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
+        run: |
+          import os
+          reuse = os.environ['REUSE'] == 'true'
+          commit = 'ab73fe3552dbf99407fbc7a3db8162c6e1c18aef' if reuse else os.environ['GITHUB_SHA']
+          run = '49757645257' if reuse else os.environ['GITHUB_RUN_ID']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'commit={commit}', file=output)
+              print(f'run={run}', file=output)
+
+      - name: Prepare the pinned Flutter project for unit tests without packaging an APK
+        if: ${{ startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
+        shell: python
+        run: |
+          import sys, pathlib, re
+          sys.path.insert(0, 'tools/build_scripts')
+          import build_flutter_android as build
+          build.prepare_plugin_assets(flutter_assets=True)
+          flutter = build.flutter_command()
+          build.prepare_nova_flutter_sdk(flutter)
+          build.configure_android_flutter_sdk(flutter)
+          build.generate_dart_proxy_artifacts()
+          build.flutter_pub_get(enforce_lockfile=True)
+          # pub get includes integration_test, which is absent from release's Gradle classpath.
+          registrant = build.FLUTTER_APP_DIR / 'android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java'
+          java = registrant.read_text(encoding='utf-8')
+          if 'IntegrationTestPlugin' in java:
+              start = java.rindex('    try {', 0, java.index('IntegrationTestPlugin'))
+              end = java.index('    }', java.index('catch (Exception', start)) + 5
+              block = java[start:end]
+              if block.count('getPlugins().add(') != 1 or 'IntegrationTestPlugin' not in block:
+                  raise RuntimeError('Unexpected dev-only registrant block')
+              registrant.write_text(java[:start] + java[end:], encoding='utf-8')
+
       - name: Build and package Android app
+        if: ${{ !startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
         shell: pwsh
         run: |
           $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
@@ -2792,6 +2835,7 @@ jobs:
           python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile --nova-release
 
       - name: Verify Nova package identity and save provenance
+        if: ${{ !startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
         shell: pwsh
         run: |
           $apks = @(Get-ChildItem -File tools/release/dist/operit2-app-android-arm64-v8a-*.apk)
@@ -2800,6 +2844,7 @@ jobs:
           python tools/build_scripts/verify_nova_release.py --build-number ${{ matrix.version }}
 
       - name: Verify compiled Nova rescue launcher
+        if: ${{ !startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
         shell: python
         run: |
           import os, subprocess, pathlib, xml.etree.ElementTree as ET
@@ -2825,6 +2870,7 @@ jobs:
           check_rescue(read_xml('manifest','print'), read_xml('resources','xml','--file','res/xml/shortcuts.xml'))
 
       - name: Record diagnostic patch and source tree
+        if: ${{ !startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
         shell: python
         run: |
           import hashlib, json, os, pathlib, shutil
@@ -2852,6 +2898,7 @@ jobs:
           (out/'SHA256SUMS').write_bytes(''.join(f'{digest(p)}  {p.name}\n' for p in files).encode('ascii'))
 
       - name: Upload Android artifacts
+        if: ${{ !startsWith(github.event.head_commit.message, 'Nova 2087 recovery:') }}
         uses: actions/upload-artifact@v4
         with:
           name: nova-host-perf-${{ matrix.version }}-${{ github.sha }}
@@ -2866,11 +2913,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Declare cachedService before the Kotlin test fixture initializes it
+        shell: python
+        run: |
+          import hashlib, pathlib
+          path = pathlib.Path('apps/flutter/app/android/app/src/test/kotlin/app/operit/AndroidTerminalPrivilegesTest.kt')
+          source = path.read_text(encoding='utf-8')
+          if hashlib.sha256(source.encode()).hexdigest() != 'f352b7968809f9efe7c25fb008849ff6bd07840d4cee9e5c896a978a01bcf843':
+              raise RuntimeError('Recheck the pinned Kotlin test fixture')
+          init = source.index('        init {')
+          prop = source.index('        var cachedService: IBinder?', init)
+          end = source.index('        fun failTransaction()', prop)
+          path.write_text(source[:init] + source[prop:end] + source[init:prop] + source[end:], encoding='utf-8')
+
       - name: Run Android CPU lease and schedule regressions
         shell: pwsh
         working-directory: apps/flutter/app/android
         run: |
           .\gradlew.bat --continue --stacktrace "-PoperitRuntime=app" "-Ptarget-platform=android-arm64" "-PoperitApplicationId=app.operit.test" "-PoperitDebuggableRelease=true" :operit_keep_alive:testReleaseUnitTest --tests "app.operit.keep_alive.CoreCpu*Test" :app:testReleaseUnitTest --tests "app.operit.HostEventHandoffTest" --tests "app.operit.AndroidHostEventSchedulerTest"
+
+      - name: Print failing Android unit test cases
+        if: failure()
+        shell: python
+        run: |
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for report in Path('apps/flutter/app/build').glob('*/test-results/testReleaseUnitTest/TEST-*.xml'):
+              for case in ET.parse(report).iter('testcase'):
+                  for error in case.findall('failure'):
+                      print(case.get('classname'), case.get('name'), (error.text or '')[:1600])
 
       - name: Run focused Flutter regressions
         working-directory: apps/flutter/app
@@ -2884,30 +2955,47 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: write
+      actions: read
+    env:
+      SOURCE_SHA: ${{ needs.build-android.outputs.source }}
+      BUILD_RUN: ${{ needs.build-android.outputs.buildrun }}
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: nova-host-perf-2087-${{ github.sha }}
-          path: dist
+      - name: Download the exact verified build archive from GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+            test "$SOURCE_SHA" = 'ab73fe3552dbf99407fbc7a3db8162c6e1c18aef'
+            test "$BUILD_RUN" = 49757645257
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16982934735" | jq -e --arg sha "$SOURCE_SHA" '.workflow_run.id == 49757645257 and .workflow_run.head_sha == $sha and (.expired|not) and .name == ("nova-host-perf-2087-" + $sha)'
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16982934735/zip" > "$RUNNER_TEMP/nova.zip"
+            echo "586dec78c8687af2a784b4f640fae60f854036453e9f531f00c3c03e1237a86c  $RUNNER_TEMP/nova.zip" | sha256sum --strict -c -
+            unzip -q "$RUNNER_TEMP/nova.zip" -d dist
+          else
+            gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" -n "nova-host-perf-2087-$SOURCE_SHA" -D dist
+          fi
       - name: Verify release assets before creating release
         working-directory: dist
         run: |
           set -euo pipefail
           test "$(find . -maxdepth 1 -type f | wc -l)" -eq 7
           sha256sum --strict -c SHA256SUMS
-          jq -e --arg sha "$GITHUB_SHA" '.workflowCommit == $sha and .diagnosticSourceTree == "6cc722139654a540f5111e48a1b8609925e51420" and .policyPatchSha256 == "e3c7a53f8b49635f2b0560df04f0a8bd596a978478519efc2554a540c8e120cd"' nova-provenance.json
+          test "$(sha256sum nova-2087.patch | cut -d ' ' -f1)" = "e3c7a53f8b49635f2b0560df04f0a8bd596a978478519efc2554a540c8e120cd"
+          test "$(sha256sum operit2-app-android-arm64-v8a-host-perf-2087.apk | cut -d ' ' -f1)" = "$(jq -er '.sha256' nova-provenance.json)"
+          jq -e --arg sha "$SOURCE_SHA" '.applicationId == "app.operit.test" and (.versionCode|tostring) == "2087" and .workflowCommit == $sha and .diagnosticSourceTree == "6cc722139654a540f5111e48a1b8609925e51420" and .policyPatchSha256 == "e3c7a53f8b49635f2b0560df04f0a8bd596a978478519efc2554a540c8e120cd"' nova-provenance.json
       - name: Create unique 2087 pre-release, upload, and verify metadata and SHA-256
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: nova-idle-2087-${{ github.sha }}
+          TAG: nova-idle-2087-${{ needs.build-android.outputs.source }}
         run: |
           set -euo pipefail
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           digest=$(jq -er .sha256 nova-provenance.json)
-          notes=$(printf '%s\n\n%s\n\n%s\n\n%s' 'app.operit.test · ARM64 · DB34 · 自用预发布。' '息屏且所有工作结束后释放 Core CPU 锁；维持前台服务及 RTC_WAKEUP 系统闹钟。活动、等待工作及调度交接保持锁。未完成实机/OEM 耗电验证。' "APK SHA-256: $digest" "[Actions run]($run_url)")
-          jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --arg body "$notes" '{tag_name:$tag,target_commitish:$sha,name:"Operit Nova 2087 · 息屏空闲低耗版",body:$body,prerelease:true,make_latest:"false",draft:false}' | gh api -X POST "repos/$GH_REPO/releases" --input - --jq .html_url
+          notes=$(printf '%s\n\n%s\n\n%s\n\n%s' 'app.operit.test · ARM64 · DB34 · 自用预发布。' '息屏且所有工作结束后释放 Core CPU 锁；维持前台服务及 RTC_WAKEUP 系统闹钟。活动、等待工作及调度交接保持锁。未完成实机/OEM 耗电验证。' "APK SHA-256: $digest" "[APK build]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) · [Actions run]($run_url)")
+          jq -n --arg tag "$TAG" --arg sha "$SOURCE_SHA" --arg body "$notes" '{tag_name:$tag,target_commitish:$sha,name:"Operit Nova 2087 · 息屏空闲低耗版",body:$body,prerelease:true,make_latest:"false",draft:false}' | gh api -X POST "repos/$GH_REPO/releases" --input - --jq .html_url
           gh release upload "$TAG" SHA256SUMS nova-provenance.json nova-*.patch *.apk
           gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
           python3 - <<'PY'
