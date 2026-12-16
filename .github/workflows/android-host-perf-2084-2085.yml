@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-android-runtime:
-    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2084-2085'
+    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2084-2085' && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Nova 2087 publish verified R6:'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -3010,17 +3010,57 @@ jobs:
         shell: pwsh
         run: fvm flutter test test/structured_message_part_renderer_test.dart
 
+  verified-r6:
+    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2084-2085' && (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Nova 2087 publish verified R6:'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Verify the original build and successful Android and Flutter jobs before retrying publication
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json, os, subprocess
+          def api(path):
+              return json.loads(subprocess.check_output(['gh', 'api', 'repos/AvaEthan/Operit2/' + path]))
+          validation = '1ea6a68623becd2f85f95e808e79a1f60a91524f'
+          source = 'ab73fe3552dbf99407fbc7a3db8162c6e1c18aef'
+          jobs = {j['id']:j for j in api('actions/runs/49808177755/attempts/1/jobs')['jobs']}
+          for job_id in (153457857621, 153459640852, 153495564355):
+              j = jobs[job_id]
+              assert j['head_sha'] == validation and j['run_id'] == 49808177755 and j['run_attempt'] == 1
+              assert j['status'] == 'completed'
+          assert jobs[153457857621]['conclusion'] == jobs[153459640852]['conclusion'] == 'success'
+          def require(job_id, *names):
+              steps = {s['name']:s['conclusion'] for s in jobs[job_id]['steps']}
+              for name in names:
+                  assert steps[name] == 'success', name
+                  print(name, steps[name])
+          require(153459640852, 'Verify Nova release guard regressions', 'Select APK source',
+                  'Run Android CPU lease and schedule regressions', 'Run focused Flutter regressions')
+          require(153495564355, 'Verify release assets before creating release')
+          diff = api('compare/' + source + '...' + os.environ['GITHUB_SHA'])
+          assert diff['status'] == 'ahead' and diff['merge_base_commit']['sha'] == source
+          assert [f['filename'] for f in diff['files']] == ['.github/workflows/android-host-perf-2084-2085.yml']
+
   prerelease:
-    needs: build-android
-    if: github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2084-2085'
+    needs: [build-android, verified-r6]
+    if: >-
+      !cancelled() && github.repository == 'AvaEthan/Operit2' && github.ref == 'refs/heads/diag/host-perf-2084-2085' &&
+      ((needs.build-android.result == 'success' && needs.verified-r6.result == 'skipped') ||
+       (needs.build-android.result == 'skipped' && needs.verified-r6.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: write
       actions: read
     env:
-      SOURCE_SHA: ${{ needs.build-android.outputs.source }}
-      BUILD_RUN: ${{ needs.build-android.outputs.buildrun }}
+      SOURCE_SHA: ${{ needs.verified-r6.result == 'success' && 'ab73fe3552dbf99407fbc7a3db8162c6e1c18aef' || needs.build-android.outputs.source }}
+      BUILD_RUN: ${{ needs.verified-r6.result == 'success' && '49757645257' || needs.build-android.outputs.buildrun }}
+      VALIDATION_RUN: ${{ needs.verified-r6.result == 'success' && '49808177755' || github.run_id }}
     steps:
       - name: Download the exact verified build archive from GitHub
         env:
@@ -3046,17 +3086,35 @@ jobs:
           test "$(sha256sum nova-2087.patch | cut -d ' ' -f1)" = "e3c7a53f8b49635f2b0560df04f0a8bd596a978478519efc2554a540c8e120cd"
           test "$(sha256sum operit2-app-android-arm64-v8a-host-perf-2087.apk | cut -d ' ' -f1)" = "$(jq -er '.sha256' nova-provenance.json)"
           jq -e --arg sha "$SOURCE_SHA" '.applicationId == "app.operit.test" and (.versionCode|tostring) == "2087" and .workflowCommit == $sha and .diagnosticSourceTree == "6cc722139654a540f5111e48a1b8609925e51420" and .policyPatchSha256 == "e3c7a53f8b49635f2b0560df04f0a8bd596a978478519efc2554a540c8e120cd"' nova-provenance.json
+      - name: Create or verify the immutable original APK tag
+        if: env.SOURCE_SHA != github.sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json, os, subprocess
+          sha = os.environ['SOURCE_SHA']
+          assert sha == 'ab73fe3552dbf99407fbc7a3db8162c6e1c18aef'
+          suffix = 'tags/nova-idle-2087-' + sha
+          def git_api(path, *args):
+              return json.loads(subprocess.check_output(['gh', 'api', 'repos/AvaEthan/Operit2/git/' + path, *args]))
+          refs = git_api('matching-refs/' + suffix)
+          if not refs:
+              git_api('refs', '-X', 'POST', '-f', 'ref=refs/' + suffix, '-f', 'sha=' + sha)
+          ref = git_api('ref/' + suffix)
+          assert ref['ref'] == 'refs/' + suffix and ref['object']['type'] == 'commit' and ref['object']['sha'] == sha
+          print('Verified', suffix, sha)
       - name: Create unique 2087 pre-release, upload, and verify metadata and SHA-256
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: nova-idle-2087-${{ needs.build-android.outputs.source }}
+          TAG: nova-idle-2087-${{ needs.verified-r6.result == 'success' && 'ab73fe3552dbf99407fbc7a3db8162c6e1c18aef' || needs.build-android.outputs.source }}
         run: |
           set -euo pipefail
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           digest=$(jq -er .sha256 nova-provenance.json)
-          notes=$(printf '%s\n\n%s\n\n%s\n\n%s' 'app.operit.test · ARM64 · DB34 · 自用预发布。' '息屏且所有工作结束后释放 Core CPU 锁；维持前台服务及 RTC_WAKEUP 系统闹钟。活动、等待工作及调度交接保持锁。未完成实机/OEM 耗电验证。' "APK SHA-256: $digest" "[APK build]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) · [Actions run]($run_url)")
+          notes=$(printf '%s\n\n%s\n\n%s\n\n%s' 'app.operit.test · ARM64 · DB34 · 自用预发布。' '息屏且所有工作结束后释放 Core CPU 锁；维持前台服务及 RTC_WAKEUP 系统闹钟。活动、等待工作及调度交接保持锁。未完成实机/OEM 耗电验证。' "APK SHA-256: $digest" "[APK build]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) · [Android and Flutter tests]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN) · [Actions run]($run_url)")
           jq -n --arg tag "$TAG" --arg sha "$SOURCE_SHA" --arg body "$notes" '{tag_name:$tag,target_commitish:$sha,name:"Operit Nova 2087 · 息屏空闲低耗版",body:$body,prerelease:true,make_latest:"false",draft:false}' | gh api -X POST "repos/$GH_REPO/releases" --input - --jq .html_url
           gh release upload "$TAG" SHA256SUMS nova-provenance.json nova-*.patch *.apk
           gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
@@ -3064,6 +3122,7 @@ jobs:
           import hashlib,json,os,pathlib
           r=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'release.json').read_text())
           assert r['tag_name']==os.environ['TAG'] and r['prerelease'] and not r['draft']
+          assert r['target_commitish']==os.environ['SOURCE_SHA']
           a={x['name']:x for x in r['assets']}
           assert len(a)==7
           for f in pathlib.Path('.').iterdir():
